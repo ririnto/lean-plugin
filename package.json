@@ -25,7 +25,7 @@
     "fix": "run-p fix:*",
     "fix:markdownlint-cli2": "markdownlint-cli2 --fix",
     "fix:ultracite": "ultracite fix",
-    "prepack": "pnpm run build",
+    "prepack": "pnpm build",
     "prepare": "husky"
   },
   "dependencies": {
