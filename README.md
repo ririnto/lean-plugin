@@ -11,23 +11,27 @@ The package does not ship or download any of the following:
 ## Configure the server
 
 1. On Linux, install Bubblewrap at `/usr/bin/bwrap`.
-   Provision the [official Lean 4.36.0 Linux release][release].
-   Use the unpacked release directory, not an elan shim.
-2. Prepare one approved Lake workspace and its manifest.
-   Do this before allowing the adapter to run.
-   Keep these items out of the workspace:
 
-   - Tokens
-   - Environment files
-   - Sockets
-   - Unrelated source
+   - Provision the [official Lean 4.36.0 Linux release][release].
+   - Use the unpacked release directory, not an elan shim.
+
+2. Prepare one approved Lake workspace and its manifest.
+
+   - Do this before allowing the adapter to run.
+   - Keep these items out of the workspace:
+
+     - Tokens
+     - Environment files
+     - Sockets
+     - Unrelated source
 
 3. Install the package with Node.js 24 or later.
-   Configure your MCP client to start the installed `lean-plugin` executable.
-   Set these environment variables:
 
-   - `LEAN_PLUGIN_PROJECT`: Absolute path to the approved Lake workspace root.
-   - `LEAN_PLUGIN_TOOLCHAIN`: Absolute path to the unpacked Lean Linux release.
+   - Configure your MCP client to start the installed `lean-plugin` executable.
+   - Set these environment variables:
+
+     - `LEAN_PLUGIN_PROJECT`: Absolute path to the approved Lake workspace root.
+     - `LEAN_PLUGIN_TOOLCHAIN`: Absolute path to the unpacked Lean Linux release.
 
 This example uses the MCP TypeScript SDK to connect over stdio.
 It runs verification with a 300-second client timeout.
