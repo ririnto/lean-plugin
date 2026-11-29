@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import type { ExecFileException } from "node:child_process";
-import { cp, mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import { cp, lstat, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -114,21 +114,49 @@ const nestedPath = (root: string, descendant: string) => {
   );
 };
 
+const eligibleRequest = (file: string) =>
+  !path.isAbsolute(file) &&
+  file.endsWith(".lean") &&
+  !file.includes("\0") &&
+  !file
+    .split(process.platform === "win32" ? /[/\\]/u : path.sep)
+    .includes("..");
+
+const usesOrdinaryComponents = async (
+  parent: string,
+  [entry, ...rest]: string[]
+): Promise<boolean> => {
+  if (entry === undefined) {
+    return true;
+  }
+  const current = path.join(parent, entry);
+  return (
+    !(await lstat(current).then((info) => info.isSymbolicLink())) &&
+    (await usesOrdinaryComponents(current, rest))
+  );
+};
+
 const canonicalSource = async (project: string, file: string) => {
   const source = path.join(project, file);
-  if (
-    path.isAbsolute(file) ||
-    !file.endsWith(".lean") ||
-    !nestedPath(project, source)
-  ) {
+  try {
+    if (
+      nestedPath(project, source) &&
+      (await usesOrdinaryComponents(
+        project,
+        path.relative(project, source).split(path.sep)
+      ))
+    ) {
+      const canonical = await realpath(source);
+      if (canonical === source) {
+        return (await stat(canonical).then((info) => info.isFile()))
+          ? `/project/${path.relative(project, canonical)}`
+          : null;
+      }
+    }
+  } catch {
     return null;
   }
-  const canonical = await realpath(source).catch(() => null);
-  if (canonical !== source) {
-    return null;
-  }
-  const info = await stat(canonical);
-  return info.isFile() ? `/project/${path.relative(project, canonical)}` : null;
+  return null;
 };
 
 const whichAlternative = "/etc/alternatives/which";
@@ -185,14 +213,9 @@ const namespaceArgs = async (toolchain: string) => {
   ];
 };
 
-const approvedPaths = async (projectInput: string, toolchainInput: string) => {
-  const [project, toolchain] = await Promise.all([
-    realpath(projectInput),
-    realpath(toolchainInput)
-  ]);
+const approvedToolchain = async (project: string, toolchainInput: string) => {
+  const toolchain = await realpath(toolchainInput);
   if (
-    project === "/" ||
-    project === process.env.HOME ||
     toolchain === "/" ||
     project === toolchain ||
     nestedPath(project, toolchain) ||
@@ -213,7 +236,7 @@ const approvedPaths = async (projectInput: string, toolchainInput: string) => {
       }
     })
   );
-  return { project, toolchain };
+  return toolchain;
 };
 
 const probeProofSandbox = async (
@@ -313,66 +336,79 @@ const checkPackage = async (
   }
 };
 
+const invalidSource: Result = {
+  status: "invalid_input",
+  output:
+    "Choose an existing project-relative .lean file without symlink components."
+};
+const missingEnvironment: Result = {
+  status: "unavailable",
+  output:
+    "Configure absolute project and toolchain paths on Linux with Bubblewrap."
+};
+
 export const runLean = async (operation: Operation): Promise<Result> => {
   const {
     LEAN_PLUGIN_PROJECT: projectInput = "",
     LEAN_PLUGIN_TOOLCHAIN: toolchainInput = ""
   } = process.env;
-  if (
-    process.platform !== "linux" ||
-    !path.isAbsolute(projectInput) ||
-    !path.isAbsolute(toolchainInput)
-  ) {
-    return {
-      status: "unavailable",
-      output:
-        "Configure absolute project and toolchain paths on Linux with Bubblewrap."
-    };
+  if (operation.kind === "diagnostics" && !eligibleRequest(operation.file)) {
+    return invalidSource;
   }
-  try {
-    const { project, toolchain } = await approvedPaths(
-      projectInput,
-      toolchainInput
-    );
-    const source =
-      operation.kind === "diagnostics"
-        ? await canonicalSource(project, operation.file)
-        : null;
-    if (operation.kind === "diagnostics" && source === null) {
-      return {
-        status: "invalid_input",
-        output:
-          "Choose an existing project-relative .lean file without symlink components."
-      };
-    }
-    const namespace = await namespaceArgs(toolchain);
-    const probe = await execute("lean version", [
-      ...namespace,
-      "--",
-      "/toolchain/bin/lean",
-      "--version"
-    ]);
-    if (
-      probe.code !== 0 ||
-      !probe.output.startsWith(`Lean (version ${leanVersion},`)
-    ) {
-      return {
-        status: "unavailable",
-        output: `The Linux sandbox must start official Lean ${leanVersion}.`
-      };
-    }
-    if (operation.kind === "verify") {
-      const missing = await probeProofSandbox(namespace);
-      if (missing !== null) {
-        return missing;
+  if (path.isAbsolute(projectInput)) {
+    const environmentReady =
+      process.platform === "linux" && path.isAbsolute(toolchainInput);
+    try {
+      const project = await realpath(projectInput);
+      if (
+        !(await stat(project).then((info) => info.isDirectory())) ||
+        project === "/" ||
+        project === process.env.HOME
+      ) {
+        return missingEnvironment;
+      }
+      const source =
+        operation.kind === "diagnostics"
+          ? await canonicalSource(project, operation.file)
+          : null;
+      if (operation.kind === "diagnostics" && source === null) {
+        return invalidSource;
+      }
+      if (environmentReady) {
+        const toolchain = await approvedToolchain(project, toolchainInput);
+        const namespace = await namespaceArgs(toolchain);
+        const probe = await execute("lean version", [
+          ...namespace,
+          "--",
+          "/toolchain/bin/lean",
+          "--version"
+        ]);
+        if (
+          probe.code !== 0 ||
+          !probe.output.startsWith(`Lean (version ${leanVersion},`)
+        ) {
+          return {
+            status: "unavailable",
+            output: `The Linux sandbox must start official Lean ${leanVersion}.`
+          };
+        }
+        if (operation.kind === "verify") {
+          const missing = await probeProofSandbox(namespace);
+          if (missing !== null) {
+            return missing;
+          }
+        }
+        return await checkPackage(project, namespace, source);
+      }
+    } catch {
+      if (environmentReady) {
+        return {
+          status: "unavailable",
+          output:
+            "Check the Bubblewrap installation, unpacked Lean release, and prepared Lake workspace."
+        };
       }
     }
-    return await checkPackage(project, namespace, source);
-  } catch {
-    return {
-      status: "unavailable",
-      output:
-        "Check the Bubblewrap installation, unpacked Lean release, and prepared Lake workspace."
-    };
   }
+  return missingEnvironment;
 };

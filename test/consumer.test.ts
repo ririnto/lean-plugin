@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  symlink,
+  writeFile
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -167,10 +174,11 @@ await test(
     const call = async (
       label: string,
       name: "lean_diagnostics" | "lean_verify",
-      input: { file?: string }
+      input: { file?: string },
+      connection = client
     ) => {
       process.stderr.write(`[consumer] ${label} (${name})\n`);
-      const { content, isError } = await client.callTool(
+      const { content, isError } = await connection.callTool(
         {
           name,
           arguments: input
@@ -186,6 +194,135 @@ await test(
       assert.equal(isError, response.status !== "passed");
       return response;
     };
+
+    const outsideFile = path.join(consumer, "Outside.lean");
+    await writeFile(outsideFile, "theorem identity (n : Nat) : n = n := rfl\n");
+    await symlink(outsideFile, path.join(project, "Escaped.lean"));
+    const withIsolatedVerifier = async (
+      projectInput: string,
+      check: (connection: Client) => Promise<void>,
+      toolchainInput = ""
+    ) => {
+      const connection = new Client({
+        name: "lean-plugin-unavailable-consumer",
+        version: "0.0.0"
+      });
+      const unavailableTransport = new StdioClientTransport({
+        command: process.execPath,
+        args: [server],
+        env: {
+          LEAN_PLUGIN_PROJECT: projectInput,
+          LEAN_PLUGIN_TOOLCHAIN: toolchainInput,
+          LEAN_PLUGIN_TRACE: "1"
+        },
+        stderr: "pipe"
+      });
+      const unavailableStderr = unavailableTransport.stderr;
+      assert.ok(unavailableStderr instanceof Readable);
+      let unavailableTrace = "";
+      unavailableStderr.on("data", (chunk) => {
+        unavailableTrace += String(chunk);
+      });
+      try {
+        await connection.connect(unavailableTransport);
+        await check(connection);
+      } finally {
+        await connection.close();
+        await finished(unavailableStderr, { cleanup: true });
+      }
+      assert.equal(unavailableTrace, "");
+    };
+    await withIsolatedVerifier(
+      path.relative(process.cwd(), project),
+      async (connection) => {
+        const [invalid, eligible] = await Promise.all([
+          call(
+            "reject ineligible path with relative project",
+            "lean_diagnostics",
+            { file: "../Fixture.lean" },
+            connection
+          ),
+          call(
+            "eligible path with relative project",
+            "lean_diagnostics",
+            { file: "Fixture.lean" },
+            connection
+          )
+        ]);
+        assert.equal(eligible.status, "unavailable");
+        assert.equal(invalid.status, "invalid_input");
+      }
+    );
+    await withIsolatedVerifier(
+      path.join(consumer, "missing-project"),
+      async (connection) => {
+        assert.deepEqual(
+          await call(
+            "eligible path with missing absolute project",
+            "lean_diagnostics",
+            { file: "Fixture.lean" },
+            connection
+          ),
+          {
+            status: "unavailable",
+            output:
+              "Configure absolute project and toolchain paths on Linux with Bubblewrap."
+          }
+        );
+      }
+    );
+    const fixtureToolchain = path.join(consumer, "fixture-toolchain");
+    await mkdir(path.join(fixtureToolchain, "bin"), { recursive: true });
+    await Promise.all(
+      ["lean", "lake"].map(async (name) => {
+        await writeFile(path.join(fixtureToolchain, "bin", name), "");
+      })
+    );
+    await withIsolatedVerifier(
+      outsideFile,
+      async (connection) => {
+        assert.deepEqual(
+          await call(
+            "eligible path with a file configured as the project",
+            "lean_diagnostics",
+            { file: "Fixture.lean" },
+            connection
+          ),
+          {
+            status: "unavailable",
+            output:
+              "Configure absolute project and toolchain paths on Linux with Bubblewrap."
+          }
+        );
+      },
+      fixtureToolchain
+    );
+    await withIsolatedVerifier(project, async (connection) => {
+      await Promise.all(
+        [
+          "sub/../Fixture.lean",
+          "Escaped.lean",
+          outsideFile,
+          "Missing.lean"
+        ].map(async (file) => {
+          const response = await call(
+            "reject ineligible path without Lean",
+            "lean_diagnostics",
+            { file },
+            connection
+          );
+          assert.equal(response.status, "invalid_input", file);
+        })
+      );
+      const eligible = await call(
+        "eligible path without Lean",
+        "lean_diagnostics",
+        { file: "Fixture.lean" },
+        connection
+      );
+      assert.equal(eligible.status, "unavailable");
+    });
+    await rm(path.join(project, "Escaped.lean"));
 
     if (proofChecksUnavailable) {
       const proof = await call("unconfigured proof", "lean_verify", {});
