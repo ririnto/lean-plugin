@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
+import { constants } from "node:os";
 
 import { McpServer } from "@modelcontextprotocol/server";
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import {
+  serveStdio,
+  StdioServerTransport
+} from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
 
 import { runLean } from "./verifier.js";
@@ -24,7 +28,35 @@ const toolResult = (result: z.infer<typeof resultSchema>): CallToolResult => ({
   isError: result.status !== "passed"
 });
 
-serveStdio(() => {
+const shutdown = new AbortController();
+const activeChecks = new Set<ReturnType<typeof runLean>>();
+const runCheck = async (
+  operation: Parameters<typeof runLean>[0],
+  signal: AbortSignal
+) => {
+  const pending = runLean(
+    operation,
+    AbortSignal.any([signal, shutdown.signal])
+  );
+  activeChecks.add(pending);
+  try {
+    return toolResult(await pending);
+  } finally {
+    activeChecks.delete(pending);
+  }
+};
+
+const transport = new StdioServerTransport();
+const stopping = Promise.withResolvers<NodeJS.Signals | null>();
+const onInputEnd = () => {
+  stopping.resolve(null);
+};
+process.stdin.once("end", onInputEnd);
+process.stdin.once("close", onInputEnd);
+process.on("SIGINT", stopping.resolve);
+process.on("SIGTERM", stopping.resolve);
+
+const createServer = () => {
   const server = new McpServer({ name: "lean-plugin", version });
 
   server.registerResource(
@@ -84,7 +116,7 @@ serveStdio(() => {
       outputSchema: resultSchema
     },
     async ({ file }, { mcpReq }) =>
-      toolResult(await runLean({ kind: "diagnostics", file }, mcpReq.signal))
+      await runCheck({ kind: "diagnostics", file }, mcpReq.signal)
   );
 
   server.registerTool(
@@ -95,9 +127,27 @@ serveStdio(() => {
       inputSchema: z.object({}),
       outputSchema: resultSchema
     },
-    async (_, { mcpReq }) =>
-      toolResult(await runLean({ kind: "verify" }, mcpReq.signal))
+    async (_, { mcpReq }) => await runCheck({ kind: "verify" }, mcpReq.signal)
   );
 
   return server;
-});
+};
+serveStdio(createServer, { transport });
+
+try {
+  const signal = await stopping.promise;
+  shutdown.abort();
+  if (signal !== null) {
+    process.exitCode = 128 + constants.signals[signal];
+  }
+  try {
+    await transport.close();
+  } finally {
+    await Promise.allSettled(activeChecks);
+  }
+} finally {
+  process.stdin.off("end", onInputEnd);
+  process.stdin.off("close", onInputEnd);
+  process.off("SIGINT", stopping.resolve);
+  process.off("SIGTERM", stopping.resolve);
+}
