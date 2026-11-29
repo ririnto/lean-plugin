@@ -67,19 +67,13 @@ const waitFor = async <T>(
   return result ?? (await waitFor(probe, description, until));
 };
 
-const stagesWith = async (...markers: string[]) =>
-  await readdir("/tmp", { withFileTypes: true }).then((entries) =>
+const stagingRoots = async (parent: string) =>
+  await readdir(parent, { withFileTypes: true }).then((entries) =>
     entries
       .filter(
-        (directory) =>
-          directory.isDirectory() && directory.name.startsWith("lean-plugin-")
+        (entry) => entry.isDirectory() && entry.name.startsWith("lean-plugin-")
       )
-      .map((directory) => path.join("/tmp", directory.name))
-      .filter((staging) =>
-        markers.some((marker) =>
-          existsSync(path.join(staging, "project", marker))
-        )
-      )
+      .map((entry) => path.join(parent, entry.name))
   );
 
 const readProcessFile = async (filename: string) => {
@@ -118,8 +112,9 @@ await test(
     const project = path.join(fixture, "project");
     const toolchain = path.join(fixture, "toolchain");
     const bin = path.join(toolchain, "bin");
-    const marker = path.basename(fixture);
-    const bulk = `${marker}-bulk`;
+    const stagingParent = path.join(fixture, "staging");
+    const preload = path.join(fixture, "staging.mjs");
+    const bulk = "bulk";
     const repo = fileURLToPath(new URL("..", import.meta.url));
     const cleanup = new AsyncDisposableStack();
     context.after(async () => {
@@ -130,6 +125,7 @@ await test(
     });
     await Promise.all([
       mkdir(project),
+      mkdir(stagingParent),
       mkdir(bin, { recursive: true }),
       symlink(
         path.join(repo, "node_modules"),
@@ -141,7 +137,22 @@ await test(
       )
     ]);
     await Promise.all([
-      writeFile(path.join(project, marker), ""),
+      writeFile(
+        preload,
+        `import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { fileURLToPath } from "node:url";
+const { mkdtemp } = fs;
+fs.mkdtemp = async (prefix, options) =>
+  await mkdtemp(
+    prefix === "/tmp/lean-plugin-"
+      ? fileURLToPath(new URL("./staging/lean-plugin-", import.meta.url))
+      : prefix,
+    options
+  );
+syncBuiltinESMExports();
+`
+      ),
       writeFile(path.join(project, "Cancel.lean"), "def cancelled := 1\n"),
       writeFile(path.join(project, "Control.lean"), "def control := 2\n"),
       writeFile(
@@ -178,7 +189,7 @@ esac
     });
     const child = spawn(
       process.execPath,
-      [path.join(fixture, "dist", "server.js")],
+      ["--import", preload, path.join(fixture, "dist", "server.js")],
       {
         env: {
           ...getDefaultEnvironment(),
@@ -229,12 +240,6 @@ esac
           graceful || (await waitForClose(1000)),
           "The owned server did not emit close."
         );
-        const leftovers = await stagesWith(marker, bulk);
-        await Promise.all(
-          leftovers.map(async (staging) => {
-            await rm(staging, { recursive: true, force: true });
-          })
-        );
         assert.ok(graceful, "The owned server exceeded its shutdown deadline.");
         assert.deepEqual(errors, []);
       } finally {
@@ -270,7 +275,7 @@ esac
     try {
       const stage = await waitFor(
         async () =>
-          await stagesWith(marker).then(
+          await stagingRoots(stagingParent).then(
             (copies) =>
               copies.find((copy) =>
                 existsSync(path.join(copy, "project", "active"))
@@ -346,13 +351,13 @@ esac
     );
     try {
       const stage = await waitFor(async () => {
-        const [copy] = await stagesWith(bulk);
+        const [copy] = await stagingRoots(stagingParent);
+        const copiedBulk =
+          copy === undefined ? null : path.join(copy, "project", bulk);
         const count =
-          copy === undefined
-            ? copyEntries
-            : await readdir(path.join(copy, "project", bulk)).then(
-                (files) => files.length
-              );
+          copiedBulk !== null && existsSync(copiedBulk)
+            ? await readdir(copiedBulk).then((files) => files.length)
+            : 0;
         return copy !== undefined && count > 0 && count < copyEntries
           ? copy
           : null;
@@ -365,7 +370,7 @@ esac
       );
       await delay(50);
       assert.ok(!existsSync(stage));
-      assert.deepEqual(await stagesWith(bulk), []);
+      assert.deepEqual(await stagingRoots(stagingParent), []);
       assert.doesNotMatch(trace.join(""), /lake diagnostics started/u);
       assert.equal(
         await readFile(path.join(project, "Control.lean"), "utf-8"),

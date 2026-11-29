@@ -577,23 +577,17 @@ export const runLean = async (
             [...namespace, "--", "/toolchain/bin/lean", "--version"],
             signal
           );
-          if (
+          result =
             probe.code !== 0 ||
             !probe.output.startsWith(`Lean (version ${leanVersion},`)
-          ) {
-            result = {
-              status: "unavailable",
-              output: `The Linux sandbox must start official Lean ${leanVersion}.`
-            };
-          } else {
-            const missing =
-              operation.kind === "verify"
-                ? await probeProofSandbox(namespace, signal)
-                : null;
-            result =
-              missing ??
-              (await checkPackage(project, namespace, source, signal));
-          }
+              ? {
+                  status: "unavailable",
+                  output: `The Linux sandbox must start official Lean ${leanVersion}.`
+                }
+              : ((operation.kind === "verify"
+                  ? await probeProofSandbox(namespace, signal)
+                  : null) ??
+                (await checkPackage(project, namespace, source, signal)));
         }
       }
     } catch {
