@@ -31,6 +31,12 @@ The package does not ship or download any of the following:
 
 This example uses the MCP TypeScript SDK to connect over stdio.
 It runs verification with a 300-second client timeout.
+Install the client SDK before running the example.
+
+```sh
+npm install @modelcontextprotocol/client
+```
+
 Replace both path placeholders with absolute paths.
 
 ```js
@@ -38,16 +44,17 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 const client = new Client({ name: "lean-client", version: "1.0.0" });
-const transport = new StdioClientTransport({
-  command: "lean-plugin",
-  env: {
-    LEAN_PLUGIN_PROJECT: "<approved Lake workspace root>",
-    LEAN_PLUGIN_TOOLCHAIN: "<unpacked Lean Linux release root>"
-  }
-});
 
 try {
-  await client.connect(transport);
+  await client.connect(
+    new StdioClientTransport({
+      command: "lean-plugin",
+      env: {
+        LEAN_PLUGIN_PROJECT: "<approved Lake workspace root>",
+        LEAN_PLUGIN_TOOLCHAIN: "<unpacked Lean Linux release root>"
+      }
+    })
+  );
   console.log(
     await client.callTool(
       { name: "lean_verify", arguments: {} },
