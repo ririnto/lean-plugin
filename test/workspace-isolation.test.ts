@@ -84,35 +84,35 @@ const run = async (command: string, args: string[], cwd?: string) => {
   }
 };
 
-let skip: string | false = "Workspace isolation requires Linux and Bubblewrap.";
-if (process.platform === "linux") {
-  try {
-    await run("/usr/bin/bwrap", [
-      "--unshare-all",
-      "--die-with-parent",
-      "--new-session",
-      "--ro-bind",
-      "/usr",
-      "/usr",
-      "--ro-bind",
-      "/lib",
-      "/lib",
-      "--ro-bind-try",
-      "/lib64",
-      "/lib64",
-      "--",
-      "/usr/bin/true"
-    ]);
-    skip = false;
-  } catch (error) {
-    skip = `Bubblewrap cannot start: ${error instanceof Error ? error.message : String(error)}`;
-  }
-}
-
 await test(
   "the installed verifier checks a disposable workspace without exposing the host fixture",
   {
-    skip,
+    skip:
+      process.platform === "linux"
+        ? await (async () => {
+            try {
+              await run("/usr/bin/bwrap", [
+                "--unshare-all",
+                "--die-with-parent",
+                "--new-session",
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--ro-bind",
+                "/lib",
+                "/lib",
+                "--ro-bind-try",
+                "/lib64",
+                "/lib64",
+                "--",
+                "/usr/bin/true"
+              ]);
+              return false;
+            } catch (error) {
+              return `Bubblewrap cannot start: ${error instanceof Error ? error.message : String(error)}`;
+            }
+          })()
+        : "Workspace isolation requires Linux and Bubblewrap.",
     timeout: 60_000
   },
   async () => {
