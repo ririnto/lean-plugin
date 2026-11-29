@@ -103,10 +103,14 @@ The server runs checks only inside the required sandbox.
 
 ## Tools
 
-- `lean_diagnostics`:
-  Pass a project-relative `.lean` `file` for Lake elaboration diagnostics only.
-- `lean_verify`:
-  Pass `{}` for Lake kernel replay and standard-axiom checks on default targets.
+- While editing a file, use `lean_diagnostics` with a project-relative `.lean`
+  path in `file`.
+- Before relying on a proof, use `lean_verify` with `{}`.
+
+Diagnostics return Lake's elaboration messages for that file.
+A successful diagnostic check proves no theorem.
+Verification uses Lake to replay the default targets' proofs against the kernel.
+It also checks standard axioms on those targets.
 
 Both tools return `status` and `output` in `structuredContent`.
 They advertise the result schema in `tools/list`.
@@ -114,18 +118,19 @@ The single MCP text item in `content[0].text` carries the same result as JSON.
 The outer MCP result sets `isError` to `true` for every status except `passed`.
 Read `status` to distinguish a rejected check from an unavailable verifier.
 
-| Status | Meaning |
+| Status | Reading and action |
 | --- | --- |
-| `passed` | The requested check succeeded. |
-| `failed` | Lean or Lake ran and rejected the input. |
-| `unavailable` | The required verification environment is unavailable. |
-| `invalid_input` | The diagnostics request names an ineligible file. |
+| `passed` | Use the successful result within the requested check's scope. |
+| `failed` | Read `output` to fix what Lean or Lake rejected before retrying. |
+| `unavailable` | Restore the required environment before rerunning the check. |
+| `invalid_input` | Retry with an eligible project-relative `.lean` file. |
 
+Use an existing diagnostics file without symlink components.
 Diagnostics reject ineligible paths before checking the verifier's availability.
 If the approved project is accessible, diagnostics also check the file there.
 
-Use your agent environment's Lean skill to choose a check.
-It also explains how to relate a proof to implementation behavior.
+Each result covers the workspace copy made at the start of the check.
+Run the check again after an edit.
 
 ## What a verification result covers
 
