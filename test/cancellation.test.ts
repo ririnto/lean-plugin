@@ -104,10 +104,13 @@ const ownedDescendants = async (pid: number): Promise<number[]> => {
   ];
 };
 
+const testTimeout = 35_000;
+
 await test(
   "MCP cancellation stops running and preparing Lean checks and preserves a normal result",
-  { skip: bubblewrapSkip(), timeout: 35_000 },
+  { skip: bubblewrapSkip(), timeout: testTimeout },
   async (context) => {
+    const testDeadline = performance.now() + testTimeout;
     const fixture = await mkdtemp("/tmp/lean-cancellation-");
     const project = path.join(fixture, "project");
     const toolchain = path.join(fixture, "toolchain");
@@ -199,9 +202,9 @@ esac
         }
       }
     );
-    const closed = Promise.withResolvers<true>();
-    const onClose = () => {
-      closed.resolve(true);
+    const exited = Promise.withResolvers<true>();
+    const onExit = () => {
+      exited.resolve(true);
     };
     const errors: Error[] = [];
     const onError = (error: Error) => {
@@ -211,39 +214,45 @@ esac
     const appendTrace = (chunk: Buffer) => {
       trace.push(chunk.toString("utf-8"));
     };
-    child.once("close", onClose);
+    child.once("exit", onExit);
     child.on("error", onError);
     child.stderr.on("data", appendTrace);
     cleanup.defer(async () => {
       const deadline = new AbortController();
-      const waitForClose = async (timeout: number) =>
+      const waitForExit = async (until: number) =>
         await Promise.race([
-          closed.promise,
-          delay(timeout, false, { signal: deadline.signal })
+          exited.promise,
+          delay(Math.max(0, until - performance.now()), false, {
+            signal: deadline.signal
+          })
         ]);
       try {
         child.stdin.end();
-        const graceful = await waitForClose(5000);
-        if (!graceful) {
-          try {
+        if (child.pid !== undefined) {
+          const graceful = await waitForExit(
+            Math.min(testDeadline, performance.now() + 5000)
+          );
+          if (!graceful) {
             if (child.exitCode === null && child.signalCode === null) {
               child.kill("SIGKILL");
             }
-          } finally {
-            child.stdin.destroy();
-            child.stdout.destroy();
-            child.stderr.destroy();
+            assert.ok(
+              await waitForExit(testDeadline),
+              "The owned server child is still alive at the test deadline."
+            );
           }
+          assert.ok(
+            graceful,
+            "The owned server exceeded its shutdown grace period."
+          );
         }
-        assert.ok(
-          graceful || (await waitForClose(1000)),
-          "The owned server did not emit close."
-        );
-        assert.ok(graceful, "The owned server exceeded its shutdown deadline.");
         assert.deepEqual(errors, []);
       } finally {
         deadline.abort();
-        child.off("close", onClose);
+        child.stdin.destroy();
+        child.stdout.destroy();
+        child.stderr.destroy();
+        child.off("exit", onExit);
         child.off("error", onError);
         child.stdin.removeAllListeners();
         child.stdout.removeAllListeners();
