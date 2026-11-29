@@ -26,31 +26,61 @@ import { z } from "zod/v4";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const run = async (command: string, args: string[], cwd?: string) => {
+  const timeout = 15_000;
   const child = spawn(command, args, {
     cwd,
     stdio: ["ignore", "pipe", "pipe"],
-    timeout: 15_000,
+    timeout,
     killSignal: "SIGKILL"
   });
-  const [stdout, stderr, closed] = await Promise.allSettled([
+  const timer = new AbortController();
+  const deadline = delay(timeout + 5000, null, { signal: timer.signal });
+  const exited = Promise.allSettled([
+    once(child, "exit", { signal: timer.signal })
+  ]);
+  const output = Promise.allSettled([
     text(child.stdout),
     text(child.stderr),
-    once(child, "close")
+    once(child, "close", { signal: timer.signal })
   ]);
-  if (closed.status === "rejected") {
-    throw closed.reason instanceof Error
-      ? closed.reason
-      : new Error(`Could not run ${command}.`, { cause: closed.reason });
-  }
-  if (stdout.status !== "fulfilled" || stderr.status !== "fulfilled") {
-    throw new Error(`Could not read output from ${command}.`);
-  }
-  if (child.exitCode !== 0) {
-    throw new Error(
-      stderr.value.trim() ||
-        stdout.value.trim() ||
-        `${command} exited with ${String(child.exitCode ?? child.signalCode)}.`
-    );
+  try {
+    const [exit] = (await Promise.race([exited, deadline])) ?? [null];
+    if (exit === null) {
+      throw new Error(
+        `Timed out waiting for ${command} to exit after SIGKILL.`
+      );
+    }
+    if (exit.status === "rejected") {
+      throw exit.reason instanceof Error
+        ? exit.reason
+        : new Error(`Could not run ${command}.`, { cause: exit.reason });
+    }
+    const drained = await Promise.race([output, deadline]);
+    if (drained === null) {
+      throw new Error(
+        `Timed out draining stdout and stderr and waiting for close from ${command}.`
+      );
+    }
+    const [stdout, stderr, closed] = drained;
+    if (closed.status === "rejected") {
+      throw closed.reason instanceof Error
+        ? closed.reason
+        : new Error(`Could not close ${command}.`, { cause: closed.reason });
+    }
+    if (stdout.status !== "fulfilled" || stderr.status !== "fulfilled") {
+      throw new Error(`Could not read output from ${command}.`);
+    }
+    if (child.exitCode !== 0) {
+      throw new Error(
+        stderr.value.trim() ||
+          stdout.value.trim() ||
+          `${command} exited with ${String(child.exitCode ?? child.signalCode)}.`
+      );
+    }
+  } finally {
+    timer.abort();
+    child.stdout.destroy();
+    child.stderr.destroy();
   }
 };
 
