@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { cp, lstat, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 
 const bubblewrap = "/usr/bin/bwrap";
 const leanVersion = "4.36.0";
@@ -61,21 +62,104 @@ const tracePhase = (message: string) => {
 };
 
 const truncationNotice = "[output truncated]";
+const diagnosticHeader =
+  /^(?:error:|[^\r\n]+\.lean:\d+:\d+(?:[-:]\d+:\d+)?: error(?:\[[\w.]+\]|\([\w.]+\))?:)/u;
 
-const captureOutput = () => {
+interface Diagnostic {
+  readonly start: number;
+  readonly headerEnd: number;
+  readonly lines: string[];
+}
+
+const captureDiagnostics = () => {
+  const line = Buffer.alloc(1024);
+  const records: Diagnostic[] = [];
+  let active: Diagnostic | null = null;
+  let position = 0;
+  let lineStart = 0;
+  let length = 0;
+  let overflow = false;
+  const finishLine = () => {
+    const text = line.toString("utf-8", 0, length);
+    if (diagnosticHeader.test(stripVTControlCharacters(text))) {
+      if (records.length < 16) {
+        active = { start: lineStart, headerEnd: position, lines: [] };
+        records.push(active);
+      } else {
+        active = null;
+        overflow = true;
+      }
+    }
+    if (active !== null) {
+      active.lines.push(
+        position - lineStart > line.length
+          ? `${text} [diagnostic line truncated]`
+          : text
+      );
+      if (active.lines.length === 3) {
+        active = null;
+      }
+    }
+    length = 0;
+    lineStart = position + 1;
+  };
+  return {
+    append(chunk: Buffer) {
+      let offset = 0;
+      while (offset < chunk.length) {
+        const newline = chunk.indexOf(10, offset);
+        const end = newline === -1 ? chunk.length : newline;
+        length += chunk.copy(
+          line,
+          length,
+          offset,
+          Math.min(end, offset + line.length - length)
+        );
+        position += end - offset;
+        if (newline === -1) {
+          offset = end;
+        } else {
+          finishLine();
+          position += 1;
+          offset = end + 1;
+        }
+      }
+    },
+    text(headEnd: number, tailSize: number) {
+      if (length > 0) {
+        finishLine();
+      }
+      const middle = records
+        .filter(
+          ({ start, headerEnd }) =>
+            start < position - tailSize && headerEnd > headEnd
+        )
+        .flatMap(({ lines }) => lines);
+      if (overflow) {
+        middle.push("[diagnostic capture limit reached]");
+      }
+      return middle.length === 0
+        ? ""
+        : `\n[retained diagnostics]\n${middle.join("\n")}\n[end retained diagnostics]`;
+    }
+  };
+};
+
+const captureOutput = (collectDiagnostics: boolean) => {
   const buffer = Buffer.alloc(512 * 1024);
   const headSize = 64 * 1024;
   const tail = buffer.subarray(headSize);
+  const diagnostics = collectDiagnostics ? captureDiagnostics() : null;
   let headLength = 0;
   let tailLength = 0;
   let tailOffset = 0;
   let truncated = false;
-
   return {
     get truncated() {
       return truncated;
     },
     append: (chunk: Buffer) => {
+      diagnostics?.append(chunk);
       const headBytes = chunk.copy(
         buffer,
         headLength,
@@ -86,22 +170,27 @@ const captureOutput = () => {
       const remaining = chunk.subarray(headBytes);
       truncated ||= tailLength + remaining.length > tail.length;
       tailLength = Math.min(tailLength + remaining.length, tail.length);
-
       const retained = remaining.subarray(-tail.length);
       const first = Math.min(retained.length, tail.length - tailOffset);
       retained.copy(tail, tailOffset, 0, first);
       retained.copy(tail, 0, first);
       tailOffset = (tailOffset + retained.length) % tail.length;
     },
-    text() {
-      if (!truncated) {
-        return buffer.toString("utf-8", 0, headLength + tailLength);
+    text(failed: boolean) {
+      let output: string;
+      if (truncated) {
+        const middle = failed
+          ? (diagnostics?.text(headSize, tail.length) ?? "")
+          : "";
+        const ending = Buffer.concat([
+          tail.subarray(tailOffset),
+          tail.subarray(0, tailOffset)
+        ]).toString("utf-8");
+        output = `${buffer.toString("utf-8", 0, headSize)}\n${truncationNotice}${middle}\n${ending}`;
+      } else {
+        output = buffer.toString("utf-8", 0, headLength + tailLength);
       }
-      const ending = Buffer.concat([
-        tail.subarray(tailOffset),
-        tail.subarray(0, tailOffset)
-      ]).toString("utf-8");
-      return `${buffer.toString("utf-8", 0, headSize)}\n${truncationNotice}\n${ending}`;
+      return output;
     }
   };
 };
@@ -113,11 +202,12 @@ const execute = async (
   const started = performance.now();
   tracePhase(`${phase} started (limit ${phaseTimeout[phase]} ms)`);
   const child = spawn(bubblewrap, args, { env: {} });
-  const stdout = captureOutput();
-  const stderr = captureOutput();
+  const collectDiagnostics =
+    phase === "lake check" || phase === "lake diagnostics";
+  const stdout = captureOutput(collectDiagnostics);
+  const stderr = captureOutput(collectDiagnostics);
   child.stdout.on("data", stdout.append);
   child.stderr.on("data", stderr.append);
-
   let timedOut = false;
   const timeout = setTimeout(() => {
     timedOut = true;
@@ -125,18 +215,18 @@ const execute = async (
     child.stderr.destroy();
     child.kill("SIGKILL");
   }, phaseTimeout[phase]);
-
   let code: unknown;
   try {
-    const closed: unknown[] = await once(child, "close");
-    [code] = closed;
+    [code] = (await once(child, "close")) as unknown[];
   } catch {
     child.stdout.destroy();
     child.stderr.destroy();
   } finally {
     clearTimeout(timeout);
   }
-  const output = `${stdout.text()}${stderr.text()}`.trim();
+  const failed =
+    !timedOut && typeof code === "number" && code !== 0 && code !== 2;
+  const output = `${stdout.text(failed)}${stderr.text(failed)}`.trim();
   const elapsed = Math.round(performance.now() - started);
   if (timedOut || typeof code !== "number") {
     tracePhase(`${phase} did not complete (${elapsed} ms)`);

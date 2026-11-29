@@ -13,7 +13,7 @@ import { z } from "zod/v4";
 
 const longLog = "head -c 1048699 /dev/zero | tr '\\000' x";
 const truncationNotice = "[output truncated]";
-const resultShape = z.object({ status: z.string(), output: z.string() });
+const bubblewrap = "/usr/bin/bwrap";
 
 const writeStub = async (executable: string, body: string) => {
   await writeFile(executable, `#!/bin/sh\n${body}\n`, { mode: 0o700 });
@@ -21,17 +21,14 @@ const writeStub = async (executable: string, body: string) => {
 
 await test(
   "bounded output preserves Lean check results",
-  { timeout: 30_000 },
+  {
+    skip:
+      (process.platform !== "linux" &&
+        "Lean verification requires Linux and Bubblewrap.") ||
+      (!existsSync(bubblewrap) && `Bubblewrap is absent at ${bubblewrap}.`),
+    timeout: 30_000
+  },
   async (context) => {
-    if (process.platform !== "linux") {
-      context.skip("Lean verification requires Linux and Bubblewrap.");
-      return;
-    }
-    const bubblewrap = "/usr/bin/bwrap";
-    if (!existsSync(bubblewrap)) {
-      context.skip(`Bubblewrap is absent at ${bubblewrap}.`);
-      return;
-    }
     const sandbox = spawnSync(
       bubblewrap,
       [
@@ -52,7 +49,6 @@ await test(
       context.skip(`Bubblewrap could not start: ${reason}`);
       return;
     }
-
     const fixture = await mkdtemp(path.join(tmpdir(), "lean-plugin-limits-"));
     const project = path.join(fixture, "project");
     const toolchain = path.join(fixture, "toolchain");
@@ -78,7 +74,10 @@ await test(
         path.join(repo, "node_modules"),
         path.join(fixture, "node_modules")
       ),
-      writeFile(path.join(fixture, "package.json"), '{"type":"module"}\n')
+      writeFile(
+        path.join(fixture, "package.json"),
+        '{"type":"module","version":"0.0.0"}\n'
+      )
     ]);
     await writeStub(lean, "printf 'Lean (version 4.36.0, stub)\\n'");
     execFileSync("pnpm", ["build", "--outDir", path.join(fixture, "dist")], {
@@ -89,7 +88,10 @@ await test(
       new StdioClientTransport({
         command: process.execPath,
         args: [path.join(fixture, "dist", "server.js")],
-        env: { LEAN_PLUGIN_PROJECT: project, LEAN_PLUGIN_TOOLCHAIN: toolchain }
+        env: {
+          LEAN_PLUGIN_PROJECT: project,
+          LEAN_PLUGIN_TOOLCHAIN: toolchain
+        }
       })
     );
     const verify = async () => {
@@ -97,9 +99,10 @@ await test(
         name: "lean_verify",
         arguments: {}
       });
-      return resultShape.parse(structuredContent);
+      return z
+        .object({ status: z.string(), output: z.string() })
+        .parse(structuredContent);
     };
-
     await context.test("success with a long log", async () => {
       await writeStub(
         lake,
@@ -112,7 +115,6 @@ await test(
       assert.ok(result.output.endsWith("\ncheck complete"));
       assert.ok(Buffer.byteLength(result.output) <= 512 * 1024 + 64);
     });
-
     await context.test("failure with long logs and diagnostics", async () => {
       await writeStub(
         lake,
@@ -129,6 +131,48 @@ await test(
       );
       assert.ok(result.output.endsWith("\nexpected a proof of True"));
       assert.ok(Buffer.byteLength(result.output) <= 1024 * 1024 + 64);
+    });
+
+    await context.test(
+      "retains middle diagnostics from both streams",
+      async () => {
+        await writeStub(
+          lake,
+          `(${longLog}; printf '\\nerror: Fixture.lean:9:2: failed replay\\nexpected True\\nreplay details\\n'; ${longLog})\n` +
+            `(${longLog}; printf '\\nFixture.lean:12:4: error: type mismatch\\n  expected Nat\\n  got String\\n'; ${longLog}) >&2\nexit 1`
+        );
+        const result = await verify();
+        assert.equal(result.status, "failed");
+        assert.equal(result.output.split("[retained diagnostics]").length, 3);
+        assert.ok(
+          result.output.includes(
+            "error: Fixture.lean:9:2: failed replay\nexpected True"
+          )
+        );
+        assert.ok(
+          result.output.includes(
+            "Fixture.lean:12:4: error: type mismatch\n  expected Nat"
+          )
+        );
+        assert.ok(Buffer.byteLength(result.output) <= 1024 * 1024 + 512);
+      }
+    );
+
+    await context.test("reports diagnostic capture limits", async () => {
+      await writeStub(
+        lake,
+        `${longLog}\nprintf '\\nerror: oversized diagnostic ';${longLog}; printf '\\n'\n` +
+          'for number in 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17; do echo "error: fixture diagnostic $number"; done\n' +
+          `${longLog}\nexit 1`
+      );
+      const result = await verify();
+      assert.equal(result.status, "failed");
+      assert.ok(result.output.includes("error: oversized diagnostic "));
+      assert.ok(result.output.includes("[diagnostic line truncated]"));
+      assert.ok(result.output.includes("error: fixture diagnostic 16"));
+      assert.ok(!result.output.includes("error: fixture diagnostic 17"));
+      assert.ok(result.output.includes("[diagnostic capture limit reached]"));
+      assert.ok(Buffer.byteLength(result.output) <= 512 * 1024 + 49 * 1024);
     });
 
     await context.test("short output is unchanged", async () => {
