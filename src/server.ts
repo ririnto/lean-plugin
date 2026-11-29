@@ -79,7 +79,7 @@ serveStdio(() => {
     "lean_diagnostics",
     {
       description:
-        "Elaborate a project-relative Lean source file in the approved Lake workspace.",
+        "Elaborate one project-relative Lean source file in the approved Lake workspace. A successful result is not proof verification.",
       inputSchema: z.object({ file: z.string().min(1) }),
       outputSchema: resultSchema
     },
@@ -90,7 +90,7 @@ serveStdio(() => {
     "lean_verify",
     {
       description:
-        "Run sandboxed Lake proof verification on the approved package's default targets.",
+        "Check the approved Lake package's default targets and report the results of sandboxed kernel replay and standard-axiom checks.",
       inputSchema: z.object({}),
       outputSchema: resultSchema
     },
