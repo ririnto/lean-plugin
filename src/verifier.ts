@@ -1,8 +1,8 @@
-import { execFile } from "node:child_process";
-import type { ExecFileException } from "node:child_process";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { cp, lstat, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
+import { stripVTControlCharacters } from "node:util";
 
 const bubblewrap = "/usr/bin/bwrap";
 const leanVersion = "4.36.0";
@@ -61,48 +61,208 @@ const tracePhase = (message: string) => {
   }
 };
 
-const execute = promisify(
-  (
-    phase: Phase,
-    args: readonly string[],
-    done: (error: null, result: CommandResult) => void
-  ) => {
-    const started = performance.now();
-    tracePhase(`${phase} started (limit ${phaseTimeout[phase]} ms)`);
-    const onExit = (
-      error: ExecFileException | null,
-      stdout: string,
-      stderr: string
-    ) => {
-      const output = `${stdout}${stderr}`.trim();
-      const elapsed = Math.round(performance.now() - started);
-      if (error !== null && typeof error.code !== "number") {
-        tracePhase(`${phase} did not complete (${elapsed} ms)`);
-        done(null, {
-          code: null,
-          output:
-            `${phase} could not start or exceeded its execution limits.\n${output.slice(-2048)}`.trim()
-        });
+const truncationNotice = "[output truncated]";
+const diagnosticHeader =
+  /^(?:error:|[^\r\n]+\.lean:\d+:\d+(?:[-:]\d+:\d+)?: error(?:\[[\w.]+\]|\([\w.]+\))?:)/u;
+
+const diagnosticBudget = 48 * 1024;
+const diagnosticLineBytes = 1024;
+const diagnosticLines = 3;
+const clippedLineNotice = Buffer.from(" [diagnostic line truncated]");
+
+const captureDiagnostics = (headSize: number) => {
+  const retained = Buffer.alloc(diagnosticBudget);
+  const line = Buffer.alloc(diagnosticLineBytes);
+  const record = Buffer.alloc(
+    diagnosticLines * (line.length + clippedLineNotice.length + 1)
+  );
+  let used = 0;
+  let dropped = 0;
+  let recordSize = 0;
+  let recordLines = 0;
+  let position = 0;
+  let lineStart = 0;
+  let length = 0;
+  let middleEnd = Number.POSITIVE_INFINITY;
+  const finishRecord = () => {
+    if (recordSize > 0) {
+      if (recordSize <= retained.length - used) {
+        used += record.copy(retained, used, 0, recordSize);
       } else {
-        const code = typeof error?.code === "number" ? error.code : 0;
-        tracePhase(`${phase} exited ${code} (${elapsed} ms)`);
-        done(null, { code, output });
+        dropped += 1;
       }
-    };
-    execFile(
-      bubblewrap,
-      args,
-      {
-        encoding: "utf-8",
-        env: {},
-        killSignal: "SIGKILL",
-        maxBuffer: 512 * 1024,
-        timeout: phaseTimeout[phase]
-      },
-      onExit
+      recordSize = 0;
+      recordLines = 0;
+    }
+  };
+  const finishLine = () => {
+    const header = diagnosticHeader.test(
+      stripVTControlCharacters(line.toString("utf-8", 0, length))
     );
+    if (header) {
+      finishRecord();
+    }
+    if (
+      (header && position > headSize && lineStart < middleEnd) ||
+      recordSize > 0
+    ) {
+      recordSize += line.copy(record, recordSize, 0, length);
+      if (position - lineStart > line.length) {
+        recordSize += clippedLineNotice.copy(record, recordSize);
+      }
+      record[recordSize] = 10;
+      recordSize += 1;
+      recordLines += 1;
+      if (recordLines === diagnosticLines) {
+        finishRecord();
+      }
+    }
+    length = 0;
+    lineStart = position + 1;
+  };
+  const append = (chunk: Buffer) => {
+    let offset = 0;
+    while (offset < chunk.length) {
+      const newline = chunk.indexOf(10, offset);
+      const end = newline === -1 ? chunk.length : newline;
+      length += chunk.copy(
+        line,
+        length,
+        offset,
+        Math.min(end, offset + line.length - length)
+      );
+      position += end - offset;
+      if (newline === -1) {
+        offset = end;
+      } else {
+        finishLine();
+        position += 1;
+        offset = end + 1;
+      }
+    }
+  };
+  return {
+    append,
+    text(tailStart: Buffer, tailEnd: Buffer) {
+      middleEnd = position;
+      append(tailStart);
+      append(tailEnd);
+      if (length > 0) {
+        finishLine();
+      }
+      finishRecord();
+      return used === 0 && dropped === 0
+        ? ""
+        : `\n[retained diagnostics]\n${retained.toString("utf-8", 0, used)}${
+            dropped === 0
+              ? ""
+              : `[diagnostics dropped by byte budget: ${dropped}]\n`
+          }[end retained diagnostics]`;
+    }
+  };
+};
+
+const captureOutput = (collectDiagnostics: boolean) => {
+  const buffer = Buffer.alloc(512 * 1024);
+  const headSize = 64 * 1024;
+  const tail = buffer.subarray(headSize);
+  const diagnostics = collectDiagnostics ? captureDiagnostics(headSize) : null;
+  let headLength = 0;
+  let tailLength = 0;
+  let tailOffset = 0;
+  let truncated = false;
+  return {
+    get truncated() {
+      return truncated;
+    },
+    append: (chunk: Buffer) => {
+      const headBytes = chunk.copy(
+        buffer,
+        headLength,
+        0,
+        Math.min(chunk.length, headSize - headLength)
+      );
+      headLength += headBytes;
+      const remaining = chunk.subarray(headBytes);
+      const evicted = tailLength + remaining.length - tail.length;
+      diagnostics?.append(chunk.subarray(0, headBytes));
+      if (diagnostics !== null && evicted > 0) {
+        const oldest = tailLength === tail.length ? tailOffset : 0;
+        const fromTail = Math.min(evicted, tailLength);
+        const first = Math.min(fromTail, tail.length - oldest);
+        diagnostics.append(tail.subarray(oldest, oldest + first));
+        diagnostics.append(tail.subarray(0, fromTail - first));
+        diagnostics.append(remaining.subarray(0, evicted - fromTail));
+      }
+      truncated ||= evicted > 0;
+      tailLength = Math.min(tailLength + remaining.length, tail.length);
+      const retained = remaining.subarray(-tail.length);
+      const first = Math.min(retained.length, tail.length - tailOffset);
+      retained.copy(tail, tailOffset, 0, first);
+      retained.copy(tail, 0, first);
+      tailOffset = (tailOffset + retained.length) % tail.length;
+    },
+    text(failed: boolean) {
+      const parts = truncated
+        ? ([tail.subarray(tailOffset), tail.subarray(0, tailOffset)] as const)
+        : null;
+      return parts === null
+        ? buffer.toString("utf-8", 0, headLength + tailLength)
+        : `${buffer.toString("utf-8", 0, headSize)}\n${truncationNotice}${
+            failed ? (diagnostics?.text(...parts) ?? "") : ""
+          }\n${Buffer.concat(parts).toString("utf-8")}`;
+    }
+  };
+};
+
+const execute = async (
+  phase: Phase,
+  args: readonly string[]
+): Promise<CommandResult> => {
+  const started = performance.now();
+  tracePhase(`${phase} started (limit ${phaseTimeout[phase]} ms)`);
+  const child = spawn(bubblewrap, args, { env: {} });
+  const collectDiagnostics =
+    phase === "lake check" || phase === "lake diagnostics";
+  const stdout = captureOutput(collectDiagnostics);
+  const stderr = captureOutput(collectDiagnostics);
+  child.stdout.on("data", stdout.append);
+  child.stderr.on("data", stderr.append);
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    child.stdout.destroy();
+    child.stderr.destroy();
+    child.kill("SIGKILL");
+  }, phaseTimeout[phase]);
+  let code: unknown = null;
+  try {
+    [code] = (await once(child, "close")) as unknown[];
+  } catch {
+    child.stdout.destroy();
+    child.stderr.destroy();
+  } finally {
+    clearTimeout(timeout);
   }
-);
+  const failed =
+    !timedOut && typeof code === "number" && code !== 0 && code !== 2;
+  const output = `${stdout.text(failed)}${stderr.text(failed)}`.trim();
+  const elapsed = Math.round(performance.now() - started);
+  const resultCode = timedOut || typeof code !== "number" ? null : code;
+  tracePhase(
+    resultCode === null
+      ? `${phase} did not complete (${elapsed} ms)`
+      : `${phase} exited ${resultCode} (${elapsed} ms)`
+  );
+  return resultCode === null
+    ? {
+        code: null,
+        output: `${phase} could not start or exceeded its execution limits.\n${
+          stdout.truncated || stderr.truncated ? `${truncationNotice}\n` : ""
+        }${output.slice(-2048)}`.trim()
+      }
+    : { code: resultCode, output };
+};
 
 const nestedPath = (root: string, descendant: string) => {
   const child = path.relative(root, descendant);
