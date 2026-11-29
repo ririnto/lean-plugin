@@ -57,13 +57,6 @@ const phaseTimeout = {
 
 type Phase = keyof typeof phaseTimeout;
 
-const describeTimeout = (phase: Phase) =>
-  `${phase} timed out after ${phaseTimeout[phase] / 1000} seconds.${
-    phase === "lake check"
-      ? ` Set LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS to a whole number from ${defaultLakeCheckSeconds} to ${maxLakeCheckSeconds} seconds to change this limit.`
-      : ""
-  }`;
-
 const tracePhase = (message: string) => {
   if (process.env.LEAN_PLUGIN_TRACE === "1") {
     process.stderr.write(`[lean-plugin] ${message}\n`);
@@ -294,7 +287,13 @@ const execute = async (
       ? `${phase} did not complete (${elapsed} ms)`
       : `${phase} exited ${resultCode} (${elapsed} ms)`
   );
-  const timeoutNotice = timedOut ? describeTimeout(phase) : null;
+  const timeoutNotice = timedOut
+    ? `${phase} timed out after ${phaseTimeout[phase] / 1000} seconds.${
+        phase === "lake check"
+          ? ` Set LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS to a whole number from ${defaultLakeCheckSeconds} to ${maxLakeCheckSeconds} seconds to change this limit.`
+          : ""
+      }`
+    : null;
   return {
     code: resultCode,
     missingExecutable: !timedOut && missingExecutable,

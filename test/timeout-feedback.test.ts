@@ -311,9 +311,8 @@ const exercise = async (
       ? []
       : waitFor(
           async () => {
-            const pids = await ownedDescendants(pid);
             const running = await Promise.all(
-              pids.map(async (id) => ({
+              Array.from(await ownedDescendants(pid), async (id) => ({
                 id,
                 command: await readProcessFile(`/proc/${id}/cmdline`)
               }))
@@ -354,16 +353,21 @@ const exercise = async (
   assert.ok(performance.now() - started >= scenario.limit);
   assert.deepEqual(await readdir(fixture.staging), []);
   await waitFor(
-    async () => {
-      const remaining = await ownedDescendants(pid);
-      const gone = await Promise.all(
-        processes.value.map(
-          async ({ id, command }) =>
-            (await readProcessFile(`/proc/${id}/cmdline`)) !== command
+    async () =>
+      [
+        Object.keys(await ownedDescendants(pid)).length === 0,
+        Array.prototype.every.call(
+          await Promise.all(
+            processes.value.map(
+              async ({ id, command }) =>
+                (await readProcessFile(`/proc/${id}/cmdline`)) !== command
+            )
+          ),
+          Boolean
         )
-      );
-      return remaining.length === 0 && gone.every(Boolean) ? true : null;
-    },
+      ].every(Boolean)
+        ? true
+        : null,
     "the owned toolchain processes to end",
     Math.min(deadline, performance.now() + 5000)
   );
