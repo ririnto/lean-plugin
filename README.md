@@ -82,7 +82,7 @@ npm run verify-lean
 Lean core and Std are the verified default.
 Mathlib support through the offline MCP is unverified.
 The server runs Lake without network access.
-It excludes `.git` metadata from its workspace copy.
+See [what the check copies](#what-a-verification-result-covers).
 A populated `.lake/packages` alone does not verify dependency resolution.
 A build cache alone does not verify dependency resolution either.
 
@@ -125,17 +125,25 @@ Read `status` to distinguish a rejected check from an unavailable verifier.
 | `unavailable` | Restore the required environment before rerunning the check. |
 | `invalid_input` | Retry with an eligible project-relative `.lean` file. |
 
-Use an existing diagnostics file without symlink components.
+`lean_diagnostics` rejects any requested path with a symbolic link component.
 Diagnostics reject ineligible paths before checking the verifier's availability.
 If the approved project is accessible, diagnostics also check the file there.
 
-Each result covers the workspace copy made at the start of the check.
-Run the check again after an edit.
-
 ## What a verification result covers
 
-The server checks a copy of the workspace.
+The server makes a separate copy of the workspace for each check.
+The recursive copy skips entries named `.git` and anything under them.
+The copy includes existing `.lake` contents under the same rules.
+Symbolic links stay links in the copy.
+The sandbox determines which targets those links can reach.
+
+Each check writes its workspace output files to its own copy.
+The server removes the copy and those files when the check ends.
+
+The result describes the check on that copy.
 Edits during copying can leave files from different points in time in the copy.
+The result identifies no Git commit.
+It provides no proof about files in the original workspace.
 Run verification again to check later edits.
 
 ## Thread verification report
