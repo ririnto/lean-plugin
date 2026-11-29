@@ -180,16 +180,21 @@ fi
       name: "lean-concurrent-checks-test",
       version: "1.0.0"
     });
+    const transport = new StdioClientTransport({
+      command: path.join(fixture, "node_modules/.bin/lean-plugin"),
+      env: {
+        LEAN_PLUGIN_PROJECT: project,
+        LEAN_PLUGIN_TOOLCHAIN: toolchain
+      }
+    });
+    const childClosed = Promise.withResolvers<null>();
+    Object.assign(client, {
+      onclose: () => {
+        childClosed.resolve(null);
+      }
+    });
     try {
-      await client.connect(
-        new StdioClientTransport({
-          command: path.join(fixture, "node_modules/.bin/lean-plugin"),
-          env: {
-            LEAN_PLUGIN_PROJECT: project,
-            LEAN_PLUGIN_TOOLCHAIN: toolchain
-          }
-        })
-      );
+      await client.connect(transport);
       const completed = new Set<string>();
       const check = async (file: string) => {
         try {
@@ -232,12 +237,12 @@ fi
         const secondStage = stageByInput.get(`/project/${secondFile}`) ?? null;
         assert.ok(firstStage !== null && secondStage !== null);
         assert.equal(completed.size, 0);
-        const { tools } = await client.listTools({}, { timeout: 5000 });
-        assert.deepEqual(tools.map(({ name }) => name).toSorted(), [
-          "lean_diagnostics",
-          "lean_open_verification",
-          "lean_verify"
-        ]);
+        assert.deepEqual(
+          await client
+            .listTools({}, { timeout: 5000 })
+            .then((result) => result.tools.map(({ name }) => name).toSorted()),
+          ["lean_diagnostics", "lean_open_verification", "lean_verify"]
+        );
         assert.equal(
           completed.size,
           0,
@@ -283,7 +288,22 @@ fi
         await settled;
       }
     } finally {
-      await client.close();
+      const childWasRunning = transport.pid !== null;
+      const closeDeadline = new AbortController();
+      try {
+        await client.close();
+        if (childWasRunning) {
+          await Promise.race([
+            childClosed.promise,
+            delay(5000, null, { signal: closeDeadline.signal }).then(() => {
+              throw new Error("The installed server did not emit close.");
+            })
+          ]);
+        }
+      } finally {
+        closeDeadline.abort();
+        delete client.onclose;
+      }
     }
   }
 );
