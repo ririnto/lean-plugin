@@ -340,12 +340,14 @@ const exercise = async (
     );
     const descendants = await waitFor(
       async () => {
-        const pids = await ownedDescendants(pid);
-        const processes = await Promise.all(
-          pids.map(async (id) => ({
-            id,
-            command: await readProcessFile(`/proc/${id}/cmdline`)
-          }))
+        const processes = await ownedDescendants(pid).then(
+          async (ids) =>
+            await Promise.all(
+              ids.map(async (id) => ({
+                id,
+                command: await readProcessFile(`/proc/${id}/cmdline`)
+              }))
+            )
         );
         return processes.filter(
           ({ command }) => command === "sleep\u000060\u0000"
@@ -367,15 +369,13 @@ const exercise = async (
     );
     assert.deepEqual(await readdir(fixture.staging), []);
     await waitFor(
-      async () => {
-        const ended = await Promise.all(
+      async () =>
+        await Promise.all(
           descendants.map(
             async ({ id, command }) =>
               (await readProcessFile(`/proc/${id}/cmdline`)) !== command
           )
-        );
-        return ended.every(Boolean) ? true : null;
-      },
+        ).then((states) => (states.every(Boolean) ? true : null)),
       "the owned toolchain processes to end",
       Math.min(deadline, performance.now() + 5000)
     );
