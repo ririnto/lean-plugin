@@ -140,7 +140,7 @@ The sandbox determines which targets those links can reach.
 Each check writes its workspace output files to its own copy.
 The server removes the copy and those files when the check ends.
 
-The result describes the check on that copy.
+Each result covers the workspace copy made when the check starts.
 Edits during copying can leave files from different points in time in the copy.
 The result identifies no Git commit.
 It provides no proof about files in the original workspace.
