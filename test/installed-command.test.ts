@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cp, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  rm,
+  symlink,
+  writeFile
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -21,11 +28,23 @@ await test(
       await rm(consumer, { recursive: true, force: true });
     });
     const source = path.join(consumer, "source");
-    await cp(repo, source, {
-      recursive: true,
-      filter: (file) =>
-        ![".git", "dist", "node_modules"].includes(path.relative(repo, file))
-    });
+    await Promise.all(
+      [
+        "LICENSE",
+        "README.md",
+        "assets/verification.html",
+        "package.json",
+        "pnpm-workspace.yaml",
+        "src/server.ts",
+        "src/tsconfig.build.json",
+        "src/verifier.ts",
+        "tsconfig.json"
+      ].map(async (file) => {
+        const destination = path.join(source, file);
+        await mkdir(path.dirname(destination), { recursive: true });
+        await copyFile(path.join(repo, file), destination);
+      })
+    );
     await Promise.all([
       symlink(
         path.join(repo, "node_modules"),
