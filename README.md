@@ -67,8 +67,11 @@ Read `status` to distinguish a rejected check from an unavailable verifier.
 | --- | --- |
 | `passed` | The requested check succeeded. |
 | `failed` | Lean or Lake ran and rejected the input. |
-| `unavailable` | Neither a proof failure nor a pass. |
-| `invalid_input` | The file is not eligible for diagnostics. |
+| `unavailable` | The required verification environment is unavailable. |
+| `invalid_input` | The diagnostics request names an ineligible file. |
+
+Diagnostics reject ineligible paths before checking the verifier's availability.
+If the approved project is accessible, diagnostics also check the file there.
 
 Use your agent environment's Lean skill to choose a check.
 It also explains how to relate a proof to implementation behavior.

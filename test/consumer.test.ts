@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  symlink,
+  writeFile
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -167,10 +174,11 @@ await test(
     const call = async (
       label: string,
       name: "lean_diagnostics" | "lean_verify",
-      input: { file?: string }
+      input: { file?: string },
+      connection = client
     ) => {
       process.stderr.write(`[consumer] ${label} (${name})\n`);
-      const { content, isError } = await client.callTool(
+      const { content, isError } = await connection.callTool(
         {
           name,
           arguments: input
@@ -186,6 +194,61 @@ await test(
       assert.equal(isError, response.status !== "passed");
       return response;
     };
+
+    const outsideFile = path.join(consumer, "Outside.lean");
+    await writeFile(outsideFile, "theorem identity (n : Nat) : n = n := rfl\n");
+    await symlink(outsideFile, path.join(project, "Escaped.lean"));
+    const unavailableClient = new Client({
+      name: "lean-plugin-unavailable-consumer",
+      version: "0.0.0"
+    });
+    const unavailableTransport = new StdioClientTransport({
+      command: process.execPath,
+      args: [server],
+      env: {
+        LEAN_PLUGIN_PROJECT: project,
+        LEAN_PLUGIN_TOOLCHAIN: "",
+        LEAN_PLUGIN_TRACE: "1"
+      },
+      stderr: "pipe"
+    });
+    const unavailableStderr = unavailableTransport.stderr;
+    assert.ok(unavailableStderr instanceof Readable);
+    let unavailableTrace = "";
+    unavailableStderr.on("data", (chunk) => {
+      unavailableTrace += String(chunk);
+    });
+    try {
+      await unavailableClient.connect(unavailableTransport);
+      await Promise.all(
+        [
+          "sub/../Fixture.lean",
+          "Escaped.lean",
+          outsideFile,
+          "Missing.lean"
+        ].map(async (file) => {
+          const response = await call(
+            "reject ineligible path without Lean",
+            "lean_diagnostics",
+            { file },
+            unavailableClient
+          );
+          assert.equal(response.status, "invalid_input", file);
+        })
+      );
+      const eligible = await call(
+        "eligible path without Lean",
+        "lean_diagnostics",
+        { file: "Fixture.lean" },
+        unavailableClient
+      );
+      assert.equal(eligible.status, "unavailable");
+    } finally {
+      await unavailableClient.close();
+      await finished(unavailableStderr, { cleanup: true });
+      await rm(path.join(project, "Escaped.lean"));
+    }
+    assert.equal(unavailableTrace, "");
 
     if (proofChecksUnavailable) {
       const proof = await call("unconfigured proof", "lean_verify", {});
