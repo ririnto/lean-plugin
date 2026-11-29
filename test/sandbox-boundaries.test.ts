@@ -103,8 +103,7 @@ await test(
     await once(listener, "listening");
     const address = listener.address();
     assert.ok(address !== null && typeof address === "object");
-    const { port } = address;
-    const control = createConnection({ host: "127.0.0.1", port });
+    const control = createConnection({ host: "127.0.0.1", port: address.port });
     const onControlTimeout = () => {
       control.destroy(new Error("The host loopback control did not respond."));
     };
@@ -158,7 +157,7 @@ await test(
 set -eu
 test "$1" = lean
 test "$2" = /project/Input.lean
-if detail=$(timeout 3 bash -c 'printf "probe\\n" > /dev/tcp/127.0.0.1/${port}' 2>&1); then
+if detail=$(timeout 3 bash -c 'printf "probe\\n" > /dev/tcp/127.0.0.1/${address.port}' 2>&1); then
   printf 'network: reachable\\n'
 else
   printf 'network: blocked\\n%s\\n' "$detail"
@@ -266,14 +265,14 @@ printf 'project write: %s\\n' "$(cat /project/staged-marker)"
     await client.connect(new StdioServerTransport(child.stdout, child.stdin), {
       timeout: 5000
     });
-    const { isError, structuredContent } = await client.callTool(
+    const result = await client.callTool(
       { name: "lean_diagnostics", arguments: { file: "Input.lean" } },
       { timeout: 15_000 }
     );
-    assert.equal(isError, false);
+    assert.equal(result.isError, false);
     const { output } = z
       .object({ status: z.literal("passed"), output: z.string() })
-      .parse(structuredContent);
+      .parse(result.structuredContent);
     assert.match(output, /^network: blocked$/mu);
     assert.match(output, /Connection refused|Network is unreachable/u);
     assert.match(output, /^environment: dummy variable is absent$/mu);
