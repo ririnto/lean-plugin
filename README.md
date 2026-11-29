@@ -11,23 +11,73 @@ The package does not ship or download any of the following:
 ## Configure the server
 
 1. On Linux, install Bubblewrap at `/usr/bin/bwrap`.
-   Provision the [official Lean 4.36.0 Linux release][release].
-   Use the unpacked release directory, not an elan shim.
-2. Prepare one approved Lake workspace and its manifest.
-   Do this before allowing the adapter to run.
-   Keep these items out of the workspace:
 
-   - Tokens
-   - Environment files
-   - Sockets
-   - Unrelated source
+   - Provision the [official Lean 4.36.0 Linux release][release].
+   - Use the unpacked release directory, not an elan shim.
+
+2. Prepare one approved Lake workspace and its manifest.
+
+   - Do this before allowing the adapter to run.
+   - Keep these items out of the workspace:
+
+     - Tokens
+     - Environment files
+     - Sockets
+     - Unrelated source
 
 3. Install the package with Node.js 24 or later.
-   Configure your MCP client to start the installed `lean-plugin` executable.
-   Set these environment variables:
 
-   - `LEAN_PLUGIN_PROJECT`: Absolute path to the approved Lake workspace root.
-   - `LEAN_PLUGIN_TOOLCHAIN`: Absolute path to the unpacked Lean Linux release.
+   - Configure your MCP client to start the installed `lean-plugin` executable.
+   - Set these environment variables:
+
+     - `LEAN_PLUGIN_PROJECT`: Absolute path to the approved Lake workspace root.
+     - `LEAN_PLUGIN_TOOLCHAIN`: Absolute path to the unpacked Lean Linux release.
+
+This example uses the MCP TypeScript SDK to connect over stdio.
+It runs verification with a 300-second client timeout.
+Create a local npm package and install both dependencies in it.
+
+```sh
+npm init -y
+npm install @ririnto/lean-plugin @modelcontextprotocol/client
+npm pkg set 'scripts.verify-lean=node lean-client.mjs'
+```
+
+Replace both path placeholders with absolute paths.
+Save the example as `lean-client.mjs` in the local npm package.
+
+```js
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+
+const client = new Client({ name: "lean-client", version: "1.0.0" });
+
+try {
+  await client.connect(
+    new StdioClientTransport({
+      command: "lean-plugin",
+      env: {
+        LEAN_PLUGIN_PROJECT: "<approved Lake workspace root>",
+        LEAN_PLUGIN_TOOLCHAIN: "<unpacked Lean Linux release root>"
+      }
+    })
+  );
+  console.log(
+    await client.callTool(
+      { name: "lean_verify", arguments: {} },
+      { timeout: 300_000 }
+    )
+  );
+} finally {
+  await client.close();
+}
+```
+
+Run the npm script so npm puts the local `lean-plugin` executable on `PATH`.
+
+```sh
+npm run verify-lean
+```
 
 Lean core and Std are the verified default.
 Mathlib support through the offline MCP is unverified.
@@ -47,8 +97,8 @@ A server-side timeout returns `unavailable`.
 
 For local editing, use elan and the [official Lean 4 extension for VS Code][editor].
 The server needs Linux isolation and the exact toolchain for verification.
-If either is missing, it reports verification as unavailable.
-It does not run Lean directly as a fallback.
+On a host other than Linux, verification returns `unavailable`.
+The server runs checks only inside the required sandbox.
 
 ## Tools
 
