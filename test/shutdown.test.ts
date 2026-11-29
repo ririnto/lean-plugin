@@ -184,10 +184,15 @@ const readProcessFile = async (filename: string) => {
 };
 
 const ownedDescendants = async (pid: number): Promise<number[]> => {
-  const contents = await readProcessFile(`/proc/${pid}/task/${pid}/children`);
-  const children = contents.trim().split(/\s+/u).filter(Boolean).map(Number);
-  const trees = await Promise.all(children.map(ownedDescendants));
-  return [...children, ...trees.flat()];
+  const children = String.prototype.trim
+    .call(await readProcessFile(`/proc/${pid}/task/${pid}/children`))
+    .split(/\s+/u)
+    .filter(Boolean)
+    .map(Number);
+  return [
+    children,
+    ...(await Promise.all(children.map(ownedDescendants)))
+  ].flat();
 };
 
 const waitFor = async <T>(
@@ -333,9 +338,8 @@ const exercise = async (
     );
     const descendants = await waitFor(
       async () => {
-        const ids = await ownedDescendants(pid);
         const processes = await Promise.all(
-          ids.map(async (id) => ({
+          Array.from(await ownedDescendants(pid), async (id) => ({
             id,
             command: await readProcessFile(`/proc/${id}/cmdline`)
           }))
@@ -360,15 +364,18 @@ const exercise = async (
     );
     assert.deepEqual(await readdir(fixture.staging), []);
     await waitFor(
-      async () => {
-        const states = await Promise.all(
-          descendants.map(
-            async ({ id, command }) =>
-              (await readProcessFile(`/proc/${id}/cmdline`)) !== command
-          )
-        );
-        return states.every(Boolean) ? true : null;
-      },
+      async () =>
+        Array.prototype.every.call(
+          await Promise.all(
+            descendants.map(
+              async ({ id, command }) =>
+                (await readProcessFile(`/proc/${id}/cmdline`)) !== command
+            )
+          ),
+          Boolean
+        )
+          ? true
+          : null,
       "the owned toolchain processes to end",
       Math.min(deadline, performance.now() + 5000)
     );
