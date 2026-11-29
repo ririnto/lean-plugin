@@ -56,4 +56,4 @@ jobs:
       - name: Check the installed MCP package without Lean
         run: |
           pnpm install --frozen-lockfile
-          node --test test/consumer.test.ts
+          node --test test/consumer.test.ts test/installed-command.test.ts
