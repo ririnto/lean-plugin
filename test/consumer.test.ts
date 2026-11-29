@@ -198,9 +198,10 @@ await test(
     const outsideFile = path.join(consumer, "Outside.lean");
     await writeFile(outsideFile, "theorem identity (n : Nat) : n = n := rfl\n");
     await symlink(outsideFile, path.join(project, "Escaped.lean"));
-    const withUnavailableToolchain = async (
+    const withIsolatedVerifier = async (
       projectInput: string,
-      check: (connection: Client) => Promise<void>
+      check: (connection: Client) => Promise<void>,
+      toolchainInput = ""
     ) => {
       const connection = new Client({
         name: "lean-plugin-unavailable-consumer",
@@ -211,7 +212,7 @@ await test(
         args: [server],
         env: {
           LEAN_PLUGIN_PROJECT: projectInput,
-          LEAN_PLUGIN_TOOLCHAIN: "",
+          LEAN_PLUGIN_TOOLCHAIN: toolchainInput,
           LEAN_PLUGIN_TRACE: "1"
         },
         stderr: "pipe"
@@ -231,7 +232,7 @@ await test(
       }
       assert.equal(unavailableTrace, "");
     };
-    await withUnavailableToolchain(
+    await withIsolatedVerifier(
       path.relative(process.cwd(), project),
       async (connection) => {
         const [invalid, eligible] = await Promise.all([
@@ -252,7 +253,7 @@ await test(
         assert.equal(invalid.status, "invalid_input");
       }
     );
-    await withUnavailableToolchain(
+    await withIsolatedVerifier(
       path.join(consumer, "missing-project"),
       async (connection) => {
         assert.deepEqual(
@@ -270,7 +271,33 @@ await test(
         );
       }
     );
-    await withUnavailableToolchain(project, async (connection) => {
+    const fixtureToolchain = path.join(consumer, "fixture-toolchain");
+    await mkdir(path.join(fixtureToolchain, "bin"), { recursive: true });
+    await Promise.all(
+      ["lean", "lake"].map(async (name) => {
+        await writeFile(path.join(fixtureToolchain, "bin", name), "");
+      })
+    );
+    await withIsolatedVerifier(
+      outsideFile,
+      async (connection) => {
+        assert.deepEqual(
+          await call(
+            "eligible path with a file configured as the project",
+            "lean_diagnostics",
+            { file: "Fixture.lean" },
+            connection
+          ),
+          {
+            status: "unavailable",
+            output:
+              "Configure absolute project and toolchain paths on Linux with Bubblewrap."
+          }
+        );
+      },
+      fixtureToolchain
+    );
+    await withIsolatedVerifier(project, async (connection) => {
       await Promise.all(
         [
           "sub/../Fixture.lean",

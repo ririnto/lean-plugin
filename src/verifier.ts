@@ -374,42 +374,40 @@ export const runLean = async (operation: Operation): Promise<Result> => {
       if (operation.kind === "diagnostics" && source === null) {
         return invalidSource;
       }
-      if (!environmentReady) {
-        return missingEnvironment;
+      if (environmentReady) {
+        const toolchain = await approvedToolchain(project, toolchainInput);
+        const namespace = await namespaceArgs(toolchain);
+        const probe = await execute("lean version", [
+          ...namespace,
+          "--",
+          "/toolchain/bin/lean",
+          "--version"
+        ]);
+        if (
+          probe.code !== 0 ||
+          !probe.output.startsWith(`Lean (version ${leanVersion},`)
+        ) {
+          return {
+            status: "unavailable",
+            output: `The Linux sandbox must start official Lean ${leanVersion}.`
+          };
+        }
+        if (operation.kind === "verify") {
+          const missing = await probeProofSandbox(namespace);
+          if (missing !== null) {
+            return missing;
+          }
+        }
+        return await checkPackage(project, namespace, source);
       }
-      const toolchain = await approvedToolchain(project, toolchainInput);
-      const namespace = await namespaceArgs(toolchain);
-      const probe = await execute("lean version", [
-        ...namespace,
-        "--",
-        "/toolchain/bin/lean",
-        "--version"
-      ]);
-      if (
-        probe.code !== 0 ||
-        !probe.output.startsWith(`Lean (version ${leanVersion},`)
-      ) {
+    } catch {
+      if (environmentReady) {
         return {
           status: "unavailable",
-          output: `The Linux sandbox must start official Lean ${leanVersion}.`
+          output:
+            "Check the Bubblewrap installation, unpacked Lean release, and prepared Lake workspace."
         };
       }
-      if (operation.kind === "verify") {
-        const missing = await probeProofSandbox(namespace);
-        if (missing !== null) {
-          return missing;
-        }
-      }
-      return await checkPackage(project, namespace, source);
-    } catch {
-      if (!environmentReady) {
-        return missingEnvironment;
-      }
-      return {
-        status: "unavailable",
-        output:
-          "Check the Bubblewrap installation, unpacked Lean release, and prepared Lake workspace."
-      };
     }
   }
   return missingEnvironment;
