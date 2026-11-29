@@ -1,8 +1,7 @@
-import { execFile } from "node:child_process";
-import type { ExecFileException } from "node:child_process";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { cp, lstat, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
 
 const bubblewrap = "/usr/bin/bwrap";
 const leanVersion = "4.36.0";
@@ -61,48 +60,96 @@ const tracePhase = (message: string) => {
   }
 };
 
-const execute = promisify(
-  (
-    phase: Phase,
-    args: readonly string[],
-    done: (error: null, result: CommandResult) => void
-  ) => {
-    const started = performance.now();
-    tracePhase(`${phase} started (limit ${phaseTimeout[phase]} ms)`);
-    const onExit = (
-      error: ExecFileException | null,
-      stdout: string,
-      stderr: string
-    ) => {
-      const output = `${stdout}${stderr}`.trim();
-      const elapsed = Math.round(performance.now() - started);
-      if (error !== null && typeof error.code !== "number") {
-        tracePhase(`${phase} did not complete (${elapsed} ms)`);
-        done(null, {
-          code: null,
-          output:
-            `${phase} could not start or exceeded its execution limits.\n${output.slice(-2048)}`.trim()
-        });
-      } else {
-        const code = typeof error?.code === "number" ? error.code : 0;
-        tracePhase(`${phase} exited ${code} (${elapsed} ms)`);
-        done(null, { code, output });
+const truncationNotice = "[output truncated]";
+
+const captureOutput = () => {
+  const buffer = Buffer.alloc(512 * 1024);
+  const headSize = 64 * 1024;
+  const tail = buffer.subarray(headSize);
+  let headLength = 0;
+  let tailLength = 0;
+  let tailOffset = 0;
+  let truncated = false;
+
+  return {
+    get truncated() {
+      return truncated;
+    },
+    append: (chunk: Buffer) => {
+      const headBytes = chunk.copy(
+        buffer,
+        headLength,
+        0,
+        Math.min(chunk.length, headSize - headLength)
+      );
+      headLength += headBytes;
+      const remaining = chunk.subarray(headBytes);
+      truncated ||= tailLength + remaining.length > tail.length;
+      tailLength = Math.min(tailLength + remaining.length, tail.length);
+
+      const retained = remaining.subarray(-tail.length);
+      const first = Math.min(retained.length, tail.length - tailOffset);
+      retained.copy(tail, tailOffset, 0, first);
+      retained.copy(tail, 0, first);
+      tailOffset = (tailOffset + retained.length) % tail.length;
+    },
+    text() {
+      if (!truncated) {
+        return buffer.toString("utf-8", 0, headLength + tailLength);
       }
-    };
-    execFile(
-      bubblewrap,
-      args,
-      {
-        encoding: "utf-8",
-        env: {},
-        killSignal: "SIGKILL",
-        maxBuffer: 512 * 1024,
-        timeout: phaseTimeout[phase]
-      },
-      onExit
-    );
+      const ending = Buffer.concat([
+        tail.subarray(tailOffset),
+        tail.subarray(0, tailOffset)
+      ]).toString("utf-8");
+      return `${buffer.toString("utf-8", 0, headSize)}\n${truncationNotice}\n${ending}`;
+    }
+  };
+};
+
+const execute = async (
+  phase: Phase,
+  args: readonly string[]
+): Promise<CommandResult> => {
+  const started = performance.now();
+  tracePhase(`${phase} started (limit ${phaseTimeout[phase]} ms)`);
+  const child = spawn(bubblewrap, args, { env: {} });
+  const stdout = captureOutput();
+  const stderr = captureOutput();
+  child.stdout.on("data", stdout.append);
+  child.stderr.on("data", stderr.append);
+
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    child.stdout.destroy();
+    child.stderr.destroy();
+    child.kill("SIGKILL");
+  }, phaseTimeout[phase]);
+
+  let code: unknown;
+  try {
+    const closed: unknown[] = await once(child, "close");
+    [code] = closed;
+  } catch {
+    child.stdout.destroy();
+    child.stderr.destroy();
+  } finally {
+    clearTimeout(timeout);
   }
-);
+  const output = `${stdout.text()}${stderr.text()}`.trim();
+  const elapsed = Math.round(performance.now() - started);
+  if (timedOut || typeof code !== "number") {
+    tracePhase(`${phase} did not complete (${elapsed} ms)`);
+    return {
+      code: null,
+      output: `${phase} could not start or exceeded its execution limits.\n${
+        stdout.truncated || stderr.truncated ? `${truncationNotice}\n` : ""
+      }${output.slice(-2048)}`.trim()
+    };
+  }
+  tracePhase(`${phase} exited ${code} (${elapsed} ms)`);
+  return { code, output };
+};
 
 const nestedPath = (root: string, descendant: string) => {
   const child = path.relative(root, descendant);
