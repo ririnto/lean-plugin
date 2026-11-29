@@ -26,18 +26,23 @@
     <main>
       <h1>Lean verification</h1>
       <p>Run the sandboxed Lake check for this package's default targets.</p>
-      <p id="status" role="status">Waiting for the MCP Apps host…</p>
+      <p id="status" role="status" tabindex="-1">
+        Waiting for the MCP Apps host…
+      </p>
       <button id="verify" type="button" disabled>Verify</button>
+      <button id="stop" type="button" hidden>Stop waiting</button>
       <pre id="output" hidden></pre>
     </main>
     <script>
       const status = document.getElementById("status");
       const button = document.getElementById("verify");
+      const stop = document.getElementById("stop");
       const output = document.getElementById("output");
       let nextId = 1;
       let targetOrigin = "*";
       let connection = "connecting";
       let pending = null;
+      let abandoned = false;
 
       const isRecord = (value) =>
         value !== null && typeof value === "object" && !Array.isArray(value);
@@ -137,6 +142,7 @@
         window.removeEventListener("message", receive);
         window.removeEventListener("pagehide", disconnect);
         button.disabled = true;
+        stop.hidden = true;
         const message = "Connection to the MCP Apps host closed.";
         pending?.reject(new Error(message));
         show(message);
@@ -144,9 +150,21 @@
       window.addEventListener("message", receive);
       window.addEventListener("pagehide", disconnect);
 
+      stop.addEventListener("click", () => {
+        if (!stop.hidden && pending) {
+          abandoned = true;
+          stop.hidden = true;
+          pending.reject(new Error("Stopped waiting."));
+          show(
+            "Stopped waiting. The check might still be running. Reopen this report to verify again."
+          );
+          status.focus();
+        }
+      });
       button.addEventListener("click", async () => {
         if (!button.disabled) {
           button.disabled = true;
+          stop.hidden = false;
           show("Verification is running…");
           const notice = window.setTimeout(
             () =>
@@ -191,7 +209,7 @@
               );
             }
           } catch (error) {
-            if (connection === "ready") {
+            if (connection === "ready" && !abandoned) {
               show(
                 "The verification request could not be completed.",
                 error instanceof Error
@@ -201,63 +219,65 @@
             }
           } finally {
             window.clearTimeout(notice);
-            button.disabled = connection !== "ready";
+            stop.hidden = true;
+            button.disabled = connection !== "ready" || abandoned;
           }
         }
       });
 
-      const connect = async () => {
+      (async () => {
         if (window.parent === window) {
           show("Open this report in an MCP Apps host to enable verification.");
-          return;
-        }
-        try {
-          const { result, origin } = await request({
-            method: "ui/initialize",
-            params: {
-              appInfo: { name: "Lean verification", version: "1.0.0" },
-              appCapabilities: {},
-              protocolVersion: "2026-01-26"
-            },
-            origin: "*",
-            timeout: 15_000
-          });
-          if (
-            !isRecord(result) ||
-            typeof result.protocolVersion !== "string" ||
-            result.protocolVersion.length === 0
-          ) {
-            throw new Error("The host returned an invalid MCP Apps handshake.");
-          }
-          targetOrigin = origin === "null" || origin === "" ? "*" : origin;
-          window.parent.postMessage(
-            {
-              jsonrpc: "2.0",
-              method: "ui/notifications/initialized",
-              params: {}
-            },
-            targetOrigin
-          );
-          connection = "ready";
-          if (!isRecord(result.hostCapabilities?.serverTools)) {
-            throw new Error(
-              "This host does not support app-initiated server tool calls."
+        } else {
+          try {
+            const { result, origin } = await request({
+              method: "ui/initialize",
+              params: {
+                appInfo: { name: "Lean verification", version: "1.0.0" },
+                appCapabilities: {},
+                protocolVersion: "2026-01-26"
+              },
+              origin: "*",
+              timeout: 15_000
+            });
+            if (
+              !isRecord(result) ||
+              typeof result.protocolVersion !== "string" ||
+              result.protocolVersion.length === 0
+            ) {
+              throw new Error(
+                "The host returned an invalid MCP Apps handshake."
+              );
+            }
+            targetOrigin = origin === "null" || origin === "" ? "*" : origin;
+            window.parent.postMessage(
+              {
+                jsonrpc: "2.0",
+                method: "ui/notifications/initialized",
+                params: {}
+              },
+              targetOrigin
             );
-          }
-          button.disabled = false;
-          show("Ready. Select Verify to run the package check.");
-        } catch (error) {
-          if (connection !== "closed") {
-            show(
-              "Lean verification is unavailable.",
-              error instanceof Error
-                ? error.message
-                : "The MCP Apps host returned an error."
-            );
+            connection = "ready";
+            if (!isRecord(result.hostCapabilities?.serverTools)) {
+              throw new Error(
+                "This host does not support app-initiated server tool calls."
+              );
+            }
+            button.disabled = false;
+            show("Ready. Select Verify to run the package check.");
+          } catch (error) {
+            if (connection !== "closed") {
+              show(
+                "Lean verification is unavailable.",
+                error instanceof Error
+                  ? error.message
+                  : "The MCP Apps host returned an error."
+              );
+            }
           }
         }
-      };
-      connect();
+      })();
     </script>
   </body>
 </html>
