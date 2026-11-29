@@ -77,7 +77,130 @@ const run = async (file: string, args: string[], cwd?: string) => {
   return stdout.value;
 };
 
-const hostPage = `<!doctype html>
+await test(
+  "the packaged verification report follows the MCP Apps host lifecycle",
+  { timeout: 60_000 },
+  async (context) => {
+    let skip: string | false = "The report cases require Linux.";
+    if (process.platform === "linux") {
+      try {
+        await run("/usr/bin/bwrap", [
+          "--unshare-all",
+          "--die-with-parent",
+          "--new-session",
+          "--ro-bind",
+          "/usr",
+          "/usr",
+          "--ro-bind",
+          "/lib",
+          "/lib",
+          "--ro-bind-try",
+          "/lib64",
+          "/lib64",
+          "--",
+          "/usr/bin/true"
+        ]);
+        skip =
+          browserPath === null
+            ? "No installed Chrome or Chromium found. Set CHROME_BIN to its executable."
+            : false;
+      } catch (error) {
+        if (error instanceof assert.AssertionError) {
+          throw error;
+        }
+        skip = `Bubblewrap cannot start: ${
+          error instanceof Error
+            ? (error.message.trim().split("\n").at(-1) ?? error.message)
+            : String(error)
+        }`;
+      }
+    }
+    await using cleanup = new AsyncDisposableStack();
+    let fixture: { browser: Browser; report: string } | null = null;
+    if (skip === false) {
+      assert.ok(browserPath !== null);
+      const packageDirectory = await mkdtemp(
+        path.join(tmpdir(), "lean-report-")
+      );
+      cleanup.defer(async () => {
+        await rm(packageDirectory, { recursive: true, force: true });
+      });
+      const repo = fileURLToPath(new URL("..", import.meta.url));
+      const copyErrors: unknown[] = [];
+      for (const result of await Promise.allSettled([
+        ...[
+          "assets",
+          "package.json",
+          "pnpm-workspace.yaml",
+          "src",
+          "tsconfig.json"
+        ].map(async (entry) => {
+          await cp(path.join(repo, entry), path.join(packageDirectory, entry), {
+            recursive: true
+          });
+        }),
+        symlink(
+          path.join(repo, "node_modules"),
+          path.join(packageDirectory, "node_modules"),
+          "junction"
+        )
+      ])) {
+        if (result.status === "rejected") {
+          copyErrors.push(result.reason);
+        }
+      }
+      if (copyErrors.length > 0) {
+        throw new AggregateError(
+          copyErrors,
+          "Could not prepare the report package fixture."
+        );
+      }
+      const tarball = path.join(packageDirectory, "lean-plugin.tgz");
+      await run("pnpm", ["pack", "--out", tarball], packageDirectory);
+      fixture = {
+        report: await run("tar", [
+          "-xOf",
+          tarball,
+          "package/assets/verification.html"
+        ]),
+        browser: await (async () => {
+          const server = await chromium.launchServer({
+            executablePath: browserPath,
+            timeout: 15_000
+          });
+          const confirmExit = observeExit(server.process());
+          cleanup.defer(async () => {
+            try {
+              await server.close();
+            } finally {
+              confirmExit();
+            }
+          });
+          const browser = await chromium.connect(server.wsEndpoint(), {
+            timeout: 5000
+          });
+          cleanup.defer(async () => {
+            await browser.close();
+          });
+          return browser;
+        })()
+      };
+    }
+    const openReport = async (
+      subtest: TestContext,
+      colorScheme: "light" | "dark" = "light"
+    ) => {
+      assert.ok(fixture !== null);
+      const page = await fixture.browser.newPage({ colorScheme });
+      subtest.after(async () => {
+        await page.close();
+      });
+      await page.clock.install();
+      await page.route("http://host.test/**", async (route) => {
+        await route.fulfill({
+          body: route.request().url().endsWith("/report")
+            ? fixture.report
+            : `<!doctype html>
   <meta charset="utf-8">
   <meta name="color-scheme" content="light dark">
   <iframe title="Lean verification" src="/report" sandbox="allow-scripts"
@@ -145,116 +268,7 @@ const hostPage = `<!doctype html>
       id: "teardown", method: "ui/resource-teardown", params: {}
     });
     document.getElementById("ping").onclick = () => send({ id: "ping", method: "ping" });
-  </script>`;
-
-await test(
-  "the packaged verification report follows the MCP Apps host lifecycle",
-  { timeout: 60_000 },
-  async (context) => {
-    let skip: string | false = "The report cases require Linux.";
-    if (process.platform === "linux") {
-      try {
-        await run("/usr/bin/bwrap", [
-          "--unshare-all",
-          "--die-with-parent",
-          "--new-session",
-          "--ro-bind",
-          "/usr",
-          "/usr",
-          "--ro-bind",
-          "/lib",
-          "/lib",
-          "--ro-bind-try",
-          "/lib64",
-          "/lib64",
-          "--",
-          "/usr/bin/true"
-        ]);
-        skip =
-          browserPath === null
-            ? "No installed Chrome or Chromium found. Set CHROME_BIN to its executable."
-            : false;
-      } catch (error) {
-        if (error instanceof assert.AssertionError) {
-          throw error;
-        }
-        skip = `Bubblewrap cannot start: ${
-          error instanceof Error
-            ? (error.message.trim().split("\n").at(-1) ?? error.message)
-            : String(error)
-        }`;
-      }
-    }
-    await using cleanup = new AsyncDisposableStack();
-    let fixture: { browser: Browser; report: string } | null = null;
-    if (skip === false) {
-      assert.ok(browserPath !== null);
-      const packageDirectory = await mkdtemp(
-        path.join(tmpdir(), "lean-report-")
-      );
-      cleanup.defer(async () => {
-        await rm(packageDirectory, { recursive: true, force: true });
-      });
-      const repo = fileURLToPath(new URL("..", import.meta.url));
-      await Promise.all([
-        ...[
-          "assets",
-          "package.json",
-          "pnpm-workspace.yaml",
-          "src",
-          "tsconfig.json"
-        ].map(async (entry) => {
-          await cp(path.join(repo, entry), path.join(packageDirectory, entry), {
-            recursive: true
-          });
-        }),
-        symlink(
-          path.join(repo, "node_modules"),
-          path.join(packageDirectory, "node_modules"),
-          "junction"
-        )
-      ]);
-      const tarball = path.join(packageDirectory, "lean-plugin.tgz");
-      await run("pnpm", ["pack", "--out", tarball], packageDirectory);
-      const report = await run("tar", [
-        "-xOf",
-        tarball,
-        "package/assets/verification.html"
-      ]);
-      const server = await chromium.launchServer({
-        executablePath: browserPath,
-        timeout: 15_000
-      });
-      const confirmExit = observeExit(server.process());
-      cleanup.defer(async () => {
-        try {
-          await server.close();
-        } finally {
-          confirmExit();
-        }
-      });
-      const browser = await chromium.connect(server.wsEndpoint(), {
-        timeout: 5000
-      });
-      cleanup.defer(async () => {
-        await browser.close();
-      });
-      fixture = { browser, report };
-    }
-    const openReport = async (
-      subtest: TestContext,
-      colorScheme: "light" | "dark" = "light"
-    ) => {
-      assert.ok(fixture !== null);
-      const { browser, report } = fixture;
-      const page = await browser.newPage({ colorScheme });
-      subtest.after(async () => {
-        await page.close();
-      });
-      await page.clock.install();
-      await page.route("http://host.test/**", async (route) => {
-        await route.fulfill({
-          body: route.request().url().endsWith("/report") ? report : hostPage,
+  </script>`,
           contentType: "text/html"
         });
       });

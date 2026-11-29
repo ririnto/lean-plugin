@@ -225,58 +225,59 @@
         }
       });
 
-      const connect = async () => {
+      (async () => {
         if (window.parent === window) {
           show("Open this report in an MCP Apps host to enable verification.");
-          return;
-        }
-        try {
-          const { result, origin } = await request({
-            method: "ui/initialize",
-            params: {
-              appInfo: { name: "Lean verification", version: "1.0.0" },
-              appCapabilities: {},
-              protocolVersion: "2026-01-26"
-            },
-            origin: "*",
-            timeout: 15_000
-          });
-          if (
-            !isRecord(result) ||
-            typeof result.protocolVersion !== "string" ||
-            result.protocolVersion.length === 0
-          ) {
-            throw new Error("The host returned an invalid MCP Apps handshake.");
-          }
-          targetOrigin = origin === "null" || origin === "" ? "*" : origin;
-          window.parent.postMessage(
-            {
-              jsonrpc: "2.0",
-              method: "ui/notifications/initialized",
-              params: {}
-            },
-            targetOrigin
-          );
-          connection = "ready";
-          if (!isRecord(result.hostCapabilities?.serverTools)) {
-            throw new Error(
-              "This host does not support app-initiated server tool calls."
+        } else {
+          try {
+            const { result, origin } = await request({
+              method: "ui/initialize",
+              params: {
+                appInfo: { name: "Lean verification", version: "1.0.0" },
+                appCapabilities: {},
+                protocolVersion: "2026-01-26"
+              },
+              origin: "*",
+              timeout: 15_000
+            });
+            if (
+              !isRecord(result) ||
+              typeof result.protocolVersion !== "string" ||
+              result.protocolVersion.length === 0
+            ) {
+              throw new Error(
+                "The host returned an invalid MCP Apps handshake."
+              );
+            }
+            targetOrigin = origin === "null" || origin === "" ? "*" : origin;
+            window.parent.postMessage(
+              {
+                jsonrpc: "2.0",
+                method: "ui/notifications/initialized",
+                params: {}
+              },
+              targetOrigin
             );
-          }
-          button.disabled = false;
-          show("Ready. Select Verify to run the package check.");
-        } catch (error) {
-          if (connection !== "closed") {
-            show(
-              "Lean verification is unavailable.",
-              error instanceof Error
-                ? error.message
-                : "The MCP Apps host returned an error."
-            );
+            connection = "ready";
+            if (!isRecord(result.hostCapabilities?.serverTools)) {
+              throw new Error(
+                "This host does not support app-initiated server tool calls."
+              );
+            }
+            button.disabled = false;
+            show("Ready. Select Verify to run the package check.");
+          } catch (error) {
+            if (connection !== "closed") {
+              show(
+                "Lean verification is unavailable.",
+                error instanceof Error
+                  ? error.message
+                  : "The MCP Apps host returned an error."
+              );
+            }
           }
         }
-      };
-      connect();
+      })();
     </script>
   </body>
 </html>
