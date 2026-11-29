@@ -103,10 +103,10 @@ The server runs checks only inside the required sandbox.
 
 ## Tools
 
-- `lean_diagnostics`: Pass a project-relative `.lean` path as `file`.
-  Get Lake elaboration diagnostics, not a proof certificate.
-- `lean_verify`: Pass an empty object.
-  Get Lake's kernel replay and standard-axiom check for the default targets.
+- `lean_diagnostics`:
+  Pass a project-relative `.lean` `file` for Lake elaboration diagnostics only.
+- `lean_verify`:
+  Pass `{}` for Lake kernel replay and standard-axiom checks on default targets.
 
 Both tools return `status` and `output` in `structuredContent`.
 They advertise the result schema in `tools/list`.
@@ -126,6 +126,12 @@ If the approved project is accessible, diagnostics also check the file there.
 
 Use your agent environment's Lean skill to choose a check.
 It also explains how to relate a proof to implementation behavior.
+
+## What a verification result covers
+
+The server checks a copy of the workspace.
+Edits during copying can leave files from different points in time in the copy.
+Run verification again to check later edits.
 
 ## Thread verification report
 
