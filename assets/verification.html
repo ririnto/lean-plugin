@@ -41,6 +41,10 @@
 
       const isRecord = (value) =>
         value !== null && typeof value === "object" && !Array.isArray(value);
+      const isReport = (value) =>
+        isRecord(value) &&
+        typeof value.status === "string" &&
+        typeof value.output === "string";
       const show = (message, details = "") => {
         status.textContent = message;
         output.textContent = details;
@@ -162,20 +166,30 @@
                 ? result.content
                 : []
             ).find((item) => isRecord(item) && item.type === "text")?.text;
-            if (typeof text !== "string") {
-              throw new Error("The host returned no verification report.");
+            const toolError = isRecord(result) && result.isError === true;
+            let report = isRecord(result)
+              ? (result.structuredContent ?? null)
+              : null;
+            if (!isReport(report) && typeof text === "string") {
+              try {
+                report = JSON.parse(text);
+              } catch (error) {
+                if (!toolError) {
+                  throw error;
+                }
+              }
             }
-            const report = JSON.parse(text);
-            if (
-              !isRecord(report) ||
-              typeof report.status !== "string" ||
-              typeof report.output !== "string"
-            ) {
+            if (isReport(report)) {
+              show(`Verification ${report.status}.`, report.output);
+            } else if (typeof text !== "string") {
+              throw new Error("The host returned no verification report.");
+            } else if (toolError) {
+              show("The verification tool returned an error.", text);
+            } else {
               throw new Error(
                 "The host returned an unreadable verification report."
               );
             }
-            show(`Verification ${report.status}.`, report.output);
           } catch (error) {
             if (connection === "ready") {
               show(
