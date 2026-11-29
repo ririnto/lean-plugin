@@ -196,8 +196,7 @@ esac
           LEAN_PLUGIN_PROJECT: project,
           LEAN_PLUGIN_TOOLCHAIN: toolchain,
           LEAN_PLUGIN_TRACE: "1"
-        },
-        stdio: ["pipe", "pipe", "pipe"]
+        }
       }
     );
     const closed = Promise.withResolvers<true>();
@@ -318,6 +317,15 @@ esac
             : null,
         "termination of the sandbox processes and deletion of the stage"
       );
+      assert.equal(
+        await readFile(path.join(project, "Cancel.lean"), "utf-8"),
+        "def cancelled := 1\n"
+      );
+      assert.equal(
+        await readFile(path.join(project, "Control.lean"), "utf-8"),
+        "def control := 2\n"
+      );
+      assert.deepEqual(await stagingRoots(stagingParent), []);
     } finally {
       if (!running.signal.aborted) {
         running.abort(new Error("cancel running check"));
@@ -372,6 +380,10 @@ esac
       assert.ok(!existsSync(stage));
       assert.deepEqual(await stagingRoots(stagingParent), []);
       assert.doesNotMatch(trace.join(""), /lake diagnostics started/u);
+      assert.equal(
+        await readFile(path.join(project, "Cancel.lean"), "utf-8"),
+        "def cancelled := 1\n"
+      );
       assert.equal(
         await readFile(path.join(project, "Control.lean"), "utf-8"),
         "def control := 2\n"
