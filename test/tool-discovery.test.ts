@@ -80,8 +80,7 @@ const discoverTools = async () => {
           ]
         })
       );
-      const { tools: discovered } = await client.listTools();
-      return discovered;
+      return await client.listTools().then(({ tools }) => tools);
     } finally {
       await client.close();
     }
