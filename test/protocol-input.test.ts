@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  symlink,
+  writeFile
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createInterface } from "node:readline";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { z } from "zod/v4";
+
+const repo = fileURLToPath(new URL("..", import.meta.url));
+const response = z.object({
+  jsonrpc: z.literal("2.0"),
+  id: z.number(),
+  result: z.unknown().optional(),
+  error: z.object({ code: z.number() }).optional()
+});
+const toolError = z.object({
+  isError: z.literal(true),
+  content: z.tuple([z.object({ type: z.literal("text"), text: z.string() })])
+});
+
+await test(
+  "the installed stdio server rejects malformed tool calls",
+  { timeout: 60_000 },
+  async (context) => {
+    const consumer = await mkdtemp(
+      path.join(tmpdir(), "lean-plugin-protocol-")
+    );
+    context.after(async () => {
+      await rm(consumer, { recursive: true, force: true });
+    });
+    const source = path.join(consumer, "source");
+    await mkdir(source);
+    await Promise.all([
+      ...[
+        "assets",
+        "package.json",
+        "pnpm-workspace.yaml",
+        "src",
+        "tsconfig.json"
+      ].map(async (entry) => {
+        await cp(path.join(repo, entry), path.join(source, entry), {
+          recursive: true
+        });
+      }),
+      symlink(
+        path.join(repo, "node_modules"),
+        path.join(source, "node_modules"),
+        "junction"
+      ),
+      writeFile(path.join(consumer, "package.json"), "{}\n")
+    ]);
+    execFileSync("pnpm", ["pack", "--pack-destination", consumer], {
+      cwd: source,
+      stdio: "pipe"
+    });
+    const entries = await readdir(consumer);
+    const artifact = entries.find((entry) => entry.endsWith(".tgz")) ?? null;
+    assert.ok(typeof artifact === "string");
+    execFileSync(
+      "npm",
+      [
+        "install",
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+        path.join(consumer, artifact)
+      ],
+      { cwd: consumer, stdio: "pipe" }
+    );
+    const server = spawn(
+      process.execPath,
+      [path.join(consumer, "node_modules/@ririnto/lean-plugin/dist/server.js")],
+      {
+        env: { LEAN_PLUGIN_TRACE: "1" },
+        signal: context.signal
+      }
+    );
+    const closed = once(server, "close");
+    const reader = createInterface({ input: server.stdout });
+    const lines = reader[Symbol.asyncIterator]();
+    let trace = "";
+    server.stderr.on("data", (chunk: Buffer) => {
+      trace += chunk.toString();
+    });
+    let id = 0;
+    const request = async (method: string, params: Record<string, unknown>) => {
+      id += 1;
+      server.stdin.write(
+        `${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`
+      );
+      const line = await lines.next();
+      assert.equal(line.done, false);
+      assert.ok(typeof line.value === "string");
+      const reply = response.parse(JSON.parse(line.value));
+      assert.equal(reply.id, id);
+      return reply;
+    };
+    const diagnosticError = async (params: Record<string, unknown>) => {
+      const reply = await request("tools/call", {
+        name: "lean_diagnostics",
+        ...params
+      });
+      assert.equal(reply.error, undefined);
+      assert.match(
+        toolError.parse(reply.result).content[0].text,
+        /Input validation error: .*lean_diagnostics: file:/u
+      );
+    };
+    const invalidRequest = async (params: Record<string, unknown>) => {
+      const reply = await request("tools/call", params);
+      assert.equal(reply.error?.code, -32_602);
+      assert.equal(reply.result, undefined);
+    };
+    try {
+      const initialized = await request("initialize", {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "lean-plugin-protocol-test", version: "0.0.0" }
+      });
+      assert.equal(initialized.error, undefined);
+      server.stdin.write(
+        '{"jsonrpc":"2.0","method":"notifications/initialized"}\n'
+      );
+      await diagnosticError({});
+      await diagnosticError({ arguments: { file: "" } });
+      await diagnosticError({ arguments: { file: 42 } });
+      await invalidRequest({ name: "lean_verify", arguments: "" });
+      await invalidRequest({ name: "lean_verify", arguments: 42 });
+      await invalidRequest({ name: "unknown_tool", arguments: {} });
+      const verification = await request("tools/call", { name: "lean_verify" });
+      assert.equal(verification.error, undefined);
+      assert.equal(
+        z
+          .object({ status: z.string() })
+          .parse(
+            JSON.parse(toolError.parse(verification.result).content[0].text)
+          ).status,
+        "unavailable"
+      );
+      assert.deepEqual(await request("ping", {}), {
+        jsonrpc: "2.0",
+        id,
+        result: {}
+      });
+    } finally {
+      server.stdin.end();
+      reader.close();
+      await closed;
+    }
+    assert.equal(trace, "");
+  }
+);
