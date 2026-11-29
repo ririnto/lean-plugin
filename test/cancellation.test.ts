@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import {
   mkdir,
@@ -11,13 +12,13 @@ import {
   writeFile
 } from "node:fs/promises";
 import path from "node:path";
-import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 
 const bubblewrapSkip = (): string | false => {
   let result: string | false =
@@ -66,15 +67,19 @@ const waitFor = async <T>(
   return result ?? (await waitFor(probe, description, until));
 };
 
-const stagesWith = async (entry: string) =>
+const stagesWith = async (...markers: string[]) =>
   await readdir("/tmp", { withFileTypes: true }).then((entries) =>
     entries
       .filter(
         (directory) =>
           directory.isDirectory() && directory.name.startsWith("lean-plugin-")
       )
-      .map((directory) => path.join("/tmp", directory.name, "project"))
-      .filter((project) => existsSync(path.join(project, entry)))
+      .map((directory) => path.join("/tmp", directory.name))
+      .filter((staging) =>
+        markers.some((marker) =>
+          existsSync(path.join(staging, "project", marker))
+        )
+      )
   );
 
 const readProcessFile = async (filename: string) => {
@@ -114,36 +119,14 @@ await test(
     const toolchain = path.join(fixture, "toolchain");
     const bin = path.join(toolchain, "bin");
     const marker = path.basename(fixture);
+    const bulk = `${marker}-bulk`;
     const repo = fileURLToPath(new URL("..", import.meta.url));
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [path.join(fixture, "dist", "server.js")],
-      env: {
-        LEAN_PLUGIN_PROJECT: project,
-        LEAN_PLUGIN_TOOLCHAIN: toolchain,
-        LEAN_PLUGIN_TRACE: "1"
-      },
-      stderr: "pipe"
-    });
-    const client = new Client({
-      name: "lean-cancellation-test",
-      version: "1.0.0"
-    });
-    const trace: string[] = [];
-    const appendTrace = (chunk: Buffer) => {
-      trace.push(chunk.toString("utf-8"));
-    };
-    const { stderr } = transport;
-    assert.ok(stderr instanceof PassThrough);
-    stderr.on("data", appendTrace);
+    const cleanup = new AsyncDisposableStack();
     context.after(async () => {
-      try {
-        await client.close();
-      } finally {
-        stderr.off("data", appendTrace);
-        stderr.destroy();
-        await rm(fixture, { recursive: true, force: true });
-      }
+      await cleanup.disposeAsync();
+    });
+    cleanup.defer(async () => {
+      await rm(fixture, { recursive: true, force: true });
     });
     await Promise.all([
       mkdir(project),
@@ -193,9 +176,89 @@ esac
       stdio: "pipe",
       timeout: 10_000
     });
-    await client.connect(transport);
-    const serverPid = transport.pid;
-    assert.ok(serverPid !== null);
+    const child = spawn(
+      process.execPath,
+      [path.join(fixture, "dist", "server.js")],
+      {
+        env: {
+          ...getDefaultEnvironment(),
+          LEAN_PLUGIN_PROJECT: project,
+          LEAN_PLUGIN_TOOLCHAIN: toolchain,
+          LEAN_PLUGIN_TRACE: "1"
+        },
+        stdio: ["pipe", "pipe", "pipe"]
+      }
+    );
+    const closed = Promise.withResolvers<true>();
+    const onClose = () => {
+      closed.resolve(true);
+    };
+    const errors: Error[] = [];
+    const onError = (error: Error) => {
+      errors.push(error);
+    };
+    const trace: string[] = [];
+    const appendTrace = (chunk: Buffer) => {
+      trace.push(chunk.toString("utf-8"));
+    };
+    child.once("close", onClose);
+    child.on("error", onError);
+    child.stderr.on("data", appendTrace);
+    cleanup.defer(async () => {
+      const deadline = new AbortController();
+      const waitForClose = async (timeout: number) =>
+        await Promise.race([
+          closed.promise,
+          delay(timeout, false, { signal: deadline.signal })
+        ]);
+      try {
+        child.stdin.end();
+        const graceful = await waitForClose(5000);
+        if (!graceful) {
+          try {
+            if (child.exitCode === null && child.signalCode === null) {
+              child.kill("SIGKILL");
+            }
+          } finally {
+            child.stdin.destroy();
+            child.stdout.destroy();
+            child.stderr.destroy();
+          }
+        }
+        assert.ok(
+          graceful || (await waitForClose(1000)),
+          "The owned server did not emit close."
+        );
+        const leftovers = await stagesWith(marker, bulk);
+        await Promise.all(
+          leftovers.map(async (staging) => {
+            await rm(staging, { recursive: true, force: true });
+          })
+        );
+        assert.ok(graceful, "The owned server exceeded its shutdown deadline.");
+        assert.deepEqual(errors, []);
+      } finally {
+        deadline.abort();
+        child.off("close", onClose);
+        child.off("error", onError);
+        child.stdin.removeAllListeners();
+        child.stdout.removeAllListeners();
+        child.stderr.off("data", appendTrace);
+      }
+    });
+    const client = new Client({
+      name: "lean-cancellation-test",
+      version: "1.0.0"
+    });
+    cleanup.defer(async () => {
+      await client.close();
+    });
+    await once(child, "spawn");
+    await client.connect(new StdioServerTransport(child.stdout, child.stdin), {
+      timeout: 5000
+    });
+    const { pid: serverPid } = child;
+    assert.ok(serverPid !== undefined);
     const running = new AbortController();
     const cancelRunning = assert.rejects(
       client.callTool(
@@ -209,18 +272,21 @@ esac
         async () =>
           await stagesWith(marker).then(
             (copies) =>
-              copies.find((copy) => existsSync(path.join(copy, "active"))) ??
-              null
+              copies.find((copy) =>
+                existsSync(path.join(copy, "project", "active"))
+              ) ?? null
           ),
         "the running stub in its staged copy"
       );
       const processes = await waitFor(async () => {
-        const descendants = await ownedDescendants(serverPid);
-        const owned = await Promise.all(
-          descendants.map(async (pid) => ({
-            pid,
-            command: await readProcessFile(`/proc/${pid}/cmdline`)
-          }))
+        const owned = await ownedDescendants(serverPid).then(
+          async (descendants) =>
+            await Promise.all(
+              descendants.map(async (pid) => ({
+                pid,
+                command: await readProcessFile(`/proc/${pid}/cmdline`)
+              }))
+            )
         );
         return owned.some(({ command }) =>
           command.includes("/toolchain/bin/lake")
@@ -262,7 +328,6 @@ esac
         .then((result) => result.structuredContent),
       { status: "passed", output: "def control := 2" }
     );
-    const bulk = `${marker}-bulk`;
     await mkdir(path.join(project, bulk));
     const copyEntries = 1500;
     await Promise.all(
@@ -285,7 +350,7 @@ esac
         const count =
           copy === undefined
             ? copyEntries
-            : await readdir(path.join(copy, bulk)).then(
+            : await readdir(path.join(copy, "project", bulk)).then(
                 (files) => files.length
               );
         return copy !== undefined && count > 0 && count < copyEntries
@@ -299,6 +364,7 @@ esac
         "deletion of the partial stage"
       );
       await delay(50);
+      assert.ok(!existsSync(stage));
       assert.deepEqual(await stagesWith(bulk), []);
       assert.doesNotMatch(trace.join(""), /lake diagnostics started/u);
       assert.equal(
