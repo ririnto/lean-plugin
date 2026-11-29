@@ -31,13 +31,16 @@ The package does not ship or download any of the following:
 
 This example uses the MCP TypeScript SDK to connect over stdio.
 It runs verification with a 300-second client timeout.
-Install the client SDK before running the example.
+Create a local npm package and install both dependencies in it.
 
 ```sh
-npm install @modelcontextprotocol/client
+npm init -y
+npm install @ririnto/lean-plugin @modelcontextprotocol/client
+npm pkg set 'scripts.verify-lean=node lean-client.mjs'
 ```
 
 Replace both path placeholders with absolute paths.
+Save the example as `lean-client.mjs` in the local npm package.
 
 ```js
 import { Client } from "@modelcontextprotocol/client";
@@ -64,6 +67,12 @@ try {
 } finally {
   await client.close();
 }
+```
+
+Run the npm script so npm puts the local `lean-plugin` executable on `PATH`.
+
+```sh
+npm run verify-lean
 ```
 
 Lean core and Std are the verified default.
