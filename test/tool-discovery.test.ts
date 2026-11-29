@@ -11,7 +11,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { Client } from "@modelcontextprotocol/client";
@@ -20,16 +20,9 @@ import { z } from "zod/v4";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 
-await test(
-  "the installed tools describe the checks they perform",
-  { timeout: 60_000 },
-  async (context) => {
-    const consumer = await mkdtemp(
-      path.join(tmpdir(), "lean-plugin-discovery-")
-    );
-    context.after(async () => {
-      await rm(consumer, { recursive: true, force: true });
-    });
+const discoverTools = async () => {
+  const consumer = await mkdtemp(path.join(tmpdir(), "lean-plugin-discovery-"));
+  try {
     const source = path.join(consumer, "source");
     await mkdir(source);
     await Promise.all([
@@ -87,40 +80,79 @@ await test(
           ]
         })
       );
-      const { tools } = await client.listTools();
-      const diagnostics = tools.find(
-        (tool) => tool.name === "lean_diagnostics"
-      );
-      const verification = tools.find((tool) => tool.name === "lean_verify");
-      assert.ok(diagnostics);
-      assert.ok(verification);
-      assert.deepEqual(diagnostics.inputSchema.properties, {
-        file: { type: "string", minLength: 1 }
-      });
-      assert.deepEqual(verification.inputSchema.properties, {});
-      for (const tool of [diagnostics, verification]) {
-        assert.equal(tool.inputSchema.type, "object");
-        assert.equal(tool.outputSchema?.type, "object");
-        assert.deepEqual(
-          z.array(z.string()).parse(tool.outputSchema?.required).toSorted(),
-          ["output", "status"]
-        );
-      }
-      assert.match(
-        diagnostics.description ?? "",
-        /elaborate one .* Lean source file/iu
-      );
-      assert.match(
-        diagnostics.description ?? "",
-        /successful result is not proof verification/iu
-      );
-      assert.match(verification.description ?? "", /default targets/iu);
-      assert.match(
-        verification.description ?? "",
-        /kernel replay and standard-axiom checks/iu
-      );
+      const { tools: discovered } = await client.listTools();
+      return discovered;
     } finally {
       await client.close();
     }
+  } finally {
+    await rm(consumer, { recursive: true, force: true });
   }
+};
+
+let tools: Awaited<ReturnType<typeof discoverTools>> = [];
+
+before(
+  async () => {
+    tools = await discoverTools();
+  },
+  { timeout: 60_000 }
 );
+
+const findTool = (name: string) => {
+  const tool = tools.find((candidate) => candidate.name === name);
+  assert.ok(tool, `Expected to discover ${name}`);
+  return tool;
+};
+
+await test("tool discovery preserves the names and schemas", () => {
+  assert.deepEqual(tools.map(({ name }) => name).toSorted(), [
+    "lean_diagnostics",
+    "lean_open_verification",
+    "lean_verify"
+  ]);
+  const diagnostics = findTool("lean_diagnostics");
+  const report = findTool("lean_open_verification");
+  const verification = findTool("lean_verify");
+  assert.deepEqual(diagnostics.inputSchema.properties, {
+    file: { type: "string", minLength: 1 }
+  });
+  assert.equal(report.inputSchema.type, "object");
+  assert.deepEqual(report.inputSchema.properties, {});
+  assert.equal(report.inputSchema.required, undefined);
+  assert.equal(Object.hasOwn(report, "outputSchema"), false);
+  assert.deepEqual(verification.inputSchema.properties, {});
+  for (const tool of [diagnostics, verification]) {
+    assert.equal(tool.inputSchema.type, "object");
+    assert.equal(tool.outputSchema?.type, "object");
+    assert.deepEqual(
+      z.array(z.string()).parse(tool.outputSchema?.required).toSorted(),
+      ["output", "status"]
+    );
+  }
+});
+
+await test("diagnostic description identifies one Lean source file", () => {
+  assert.match(
+    findTool("lean_diagnostics").description ?? "",
+    /elaborate (?:a|one) project-relative Lean source file/iu
+  );
+});
+
+await test("diagnostic description distinguishes proof verification", () => {
+  assert.match(
+    findTool("lean_diagnostics").description ?? "",
+    /successful result is not proof verification/iu
+  );
+});
+
+await test("verification description identifies the default targets", () => {
+  assert.match(findTool("lean_verify").description ?? "", /default targets/iu);
+});
+
+await test("verification description reports kernel replay and standard axioms", () => {
+  assert.match(
+    findTool("lean_verify").description ?? "",
+    /kernel replay and standard-axiom checks/iu
+  );
+});
