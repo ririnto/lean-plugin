@@ -83,7 +83,8 @@ serveStdio(() => {
       inputSchema: z.object({ file: z.string().min(1) }),
       outputSchema: resultSchema
     },
-    async ({ file }) => toolResult(await runLean({ kind: "diagnostics", file }))
+    async ({ file }, { mcpReq }) =>
+      toolResult(await runLean({ kind: "diagnostics", file }, mcpReq.signal))
   );
 
   server.registerTool(
@@ -94,7 +95,8 @@ serveStdio(() => {
       inputSchema: z.object({}),
       outputSchema: resultSchema
     },
-    async () => toolResult(await runLean({ kind: "verify" }))
+    async (_, { mcpReq }) =>
+      toolResult(await runLean({ kind: "verify" }, mcpReq.signal))
   );
 
   return server;

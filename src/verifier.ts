@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { addAbortListener } from "node:events";
 import { cp, lstat, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
@@ -217,38 +217,58 @@ const captureOutput = (collectDiagnostics: boolean) => {
 
 const execute = async (
   phase: Phase,
-  args: readonly string[]
+  args: readonly string[],
+  signal: AbortSignal
 ): Promise<CommandResult> => {
+  signal.throwIfAborted();
   const started = performance.now();
   tracePhase(`${phase} started (limit ${phaseTimeout[phase]} ms)`);
-  const child = spawn(bubblewrap, args, { env: {} });
+  const child = spawn(bubblewrap, args, { detached: true, env: {} });
   const collectDiagnostics =
     phase === "lake check" || phase === "lake diagnostics";
   const stdout = captureOutput(collectDiagnostics);
   const stderr = captureOutput(collectDiagnostics);
   child.stdout.on("data", stdout.append);
   child.stderr.on("data", stderr.append);
+  const stop = () => {
+    const { pid, exitCode, signalCode } = child;
+    if (pid !== undefined && exitCode === null && signalCode === null) {
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch (error) {
+        if (
+          !(error instanceof Error && "code" in error && error.code === "ESRCH")
+        ) {
+          child.kill("SIGKILL");
+        }
+      }
+    }
+  };
+  let childFailed = false;
+  const onError = () => {
+    childFailed = true;
+  };
+  child.on("error", onError);
+  const closed = Promise.withResolvers<number | null>();
+  child.once("close", closed.resolve);
+  using cancellation = addAbortListener(signal, stop);
   let timedOut = false;
   const timeout = setTimeout(() => {
     timedOut = true;
-    child.stdout.destroy();
-    child.stderr.destroy();
-    child.kill("SIGKILL");
+    stop();
   }, phaseTimeout[phase]);
-  let code: unknown = null;
+  let code: number | null = null;
   try {
-    [code] = (await once(child, "close")) as unknown[];
-  } catch {
-    child.stdout.destroy();
-    child.stderr.destroy();
+    code = await closed.promise;
   } finally {
     clearTimeout(timeout);
+    child.off("error", onError);
   }
-  const failed =
-    !timedOut && typeof code === "number" && code !== 0 && code !== 2;
+  signal.throwIfAborted();
+  const resultCode = timedOut || childFailed ? null : code;
+  const failed = resultCode !== null && resultCode !== 0 && resultCode !== 2;
   const output = `${stdout.text(failed)}${stderr.text(failed)}`.trim();
   const elapsed = Math.round(performance.now() - started);
-  const resultCode = timedOut || typeof code !== "number" ? null : code;
   tracePhase(
     resultCode === null
       ? `${phase} did not complete (${elapsed} ms)`
@@ -334,7 +354,6 @@ const namespaceArgs = async (toolchain: string) => {
   return [
     "--unshare-all",
     "--die-with-parent",
-    "--new-session",
     "--clearenv",
     "--proc",
     "/proc",
@@ -400,75 +419,85 @@ const approvedToolchain = async (project: string, toolchainInput: string) => {
 };
 
 const probeProofSandbox = async (
-  namespace: readonly string[]
+  namespace: readonly string[],
+  signal: AbortSignal
 ): Promise<Result | null> => {
-  const lookup = await execute("bubblewrap lookup", [
-    ...namespace,
-    "--",
-    "which",
-    bubblewrap
-  ]);
+  const lookup = await execute(
+    "bubblewrap lookup",
+    [...namespace, "--", "which", bubblewrap],
+    signal
+  );
+  let result: Result | null = null;
   if (lookup.code !== 0 || lookup.output !== bubblewrap) {
-    return {
+    result = {
       status: "unavailable",
       output: `Lake cannot resolve Bubblewrap inside the outer sandbox. ${
         lookup.output
       }`
     };
-  }
-
-  const nested = await execute("nested bubblewrap", [
-    ...namespace,
-    "--",
-    bubblewrap,
-    "--unshare-all",
-    "--die-with-parent",
-    "--new-session",
-    "--ro-bind",
-    "/",
-    "/",
-    "--tmpfs",
-    "/home",
-    "--tmpfs",
-    "/root",
-    "--tmpfs",
-    "/run/user",
-    "--tmpfs",
-    "/run",
-    "--tmpfs",
-    "/var",
-    "--tmpfs",
-    "/tmp",
-    "--dev",
-    "/dev",
-    "--proc",
-    "/proc",
-    "--chdir",
-    "/",
-    "--",
-    "/bin/true"
-  ]);
-  return nested.code === 0
-    ? null
-    : {
+  } else {
+    const nested = await execute(
+      "nested bubblewrap",
+      [
+        ...namespace,
+        "--",
+        bubblewrap,
+        "--unshare-all",
+        "--die-with-parent",
+        "--new-session",
+        "--ro-bind",
+        "/",
+        "/",
+        "--tmpfs",
+        "/home",
+        "--tmpfs",
+        "/root",
+        "--tmpfs",
+        "/run/user",
+        "--tmpfs",
+        "/run",
+        "--tmpfs",
+        "/var",
+        "--tmpfs",
+        "/tmp",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--chdir",
+        "/",
+        "--",
+        "/bin/true"
+      ],
+      signal
+    );
+    if (nested.code !== 0) {
+      result = {
         status: "unavailable",
         output: `Lake's nested Bubblewrap sandbox could not start. ${nested.output}`
       };
+    }
+  }
+  return result;
 };
 
 const checkPackage = async (
   project: string,
   namespace: readonly string[],
-  source: string | null
+  source: string | null,
+  signal: AbortSignal
 ): Promise<Result> => {
+  signal.throwIfAborted();
   const staging = await mkdtemp("/tmp/lean-plugin-");
   try {
     const copy = path.join(staging, "project");
     await cp(project, copy, {
       recursive: true,
       verbatimSymlinks: true,
-      filter: (entry) =>
-        !path.relative(project, entry).split(path.sep).includes(".git")
+      filter: (entry) => {
+        signal.throwIfAborted();
+        return !path.relative(project, entry).split(path.sep).includes(".git");
+      }
     });
     const { code, output } = await execute(
       source === null ? "lake check" : "lake diagnostics",
@@ -482,15 +511,16 @@ const checkPackage = async (
         "--",
         "/toolchain/bin/lake",
         ...(source === null ? ["check"] : ["lean", source])
-      ]
+      ],
+      signal
     );
+    let status: Result["status"] = "failed";
     if (code === 0) {
-      return { status: "passed", output };
+      status = "passed";
+    } else if (code === null || code === 2 || output.startsWith("bwrap:")) {
+      status = "unavailable";
     }
-    if (code === null || code === 2 || output.startsWith("bwrap:")) {
-      return { status: "unavailable", output };
-    }
-    return { status: "failed", output };
+    return { status, output };
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
@@ -507,62 +537,69 @@ const missingEnvironment: Result = {
     "Configure absolute project and toolchain paths on Linux with Bubblewrap."
 };
 
-export const runLean = async (operation: Operation): Promise<Result> => {
+export const runLean = async (
+  operation: Operation,
+  signal: AbortSignal
+): Promise<Result> => {
+  signal.throwIfAborted();
   const {
     LEAN_PLUGIN_PROJECT: projectInput = "",
     LEAN_PLUGIN_TOOLCHAIN: toolchainInput = ""
   } = process.env;
+  let result = missingEnvironment;
   if (operation.kind === "diagnostics" && !eligibleRequest(operation.file)) {
-    return invalidSource;
-  }
-  if (path.isAbsolute(projectInput)) {
+    result = invalidSource;
+  } else if (path.isAbsolute(projectInput)) {
     const environmentReady =
       process.platform === "linux" && path.isAbsolute(toolchainInput);
     try {
       const project = await realpath(projectInput);
+      signal.throwIfAborted();
       if (
-        !(await stat(project).then((info) => info.isDirectory())) ||
-        project === "/" ||
-        project === process.env.HOME
+        (await stat(project).then((info) => info.isDirectory())) &&
+        project !== "/" &&
+        project !== process.env.HOME
       ) {
-        return missingEnvironment;
-      }
-      const source =
-        operation.kind === "diagnostics"
-          ? await canonicalSource(project, operation.file)
-          : null;
-      if (operation.kind === "diagnostics" && source === null) {
-        return invalidSource;
-      }
-      if (environmentReady) {
-        const toolchain = await approvedToolchain(project, toolchainInput);
-        const namespace = await namespaceArgs(toolchain);
-        const probe = await execute("lean version", [
-          ...namespace,
-          "--",
-          "/toolchain/bin/lean",
-          "--version"
-        ]);
-        if (
-          probe.code !== 0 ||
-          !probe.output.startsWith(`Lean (version ${leanVersion},`)
-        ) {
-          return {
-            status: "unavailable",
-            output: `The Linux sandbox must start official Lean ${leanVersion}.`
-          };
-        }
-        if (operation.kind === "verify") {
-          const missing = await probeProofSandbox(namespace);
-          if (missing !== null) {
-            return missing;
+        signal.throwIfAborted();
+        const source =
+          operation.kind === "diagnostics"
+            ? await canonicalSource(project, operation.file)
+            : null;
+        signal.throwIfAborted();
+        if (operation.kind === "diagnostics" && source === null) {
+          result = invalidSource;
+        } else if (environmentReady) {
+          const toolchain = await approvedToolchain(project, toolchainInput);
+          signal.throwIfAborted();
+          const namespace = await namespaceArgs(toolchain);
+          const probe = await execute(
+            "lean version",
+            [...namespace, "--", "/toolchain/bin/lean", "--version"],
+            signal
+          );
+          if (
+            probe.code !== 0 ||
+            !probe.output.startsWith(`Lean (version ${leanVersion},`)
+          ) {
+            result = {
+              status: "unavailable",
+              output: `The Linux sandbox must start official Lean ${leanVersion}.`
+            };
+          } else {
+            const missing =
+              operation.kind === "verify"
+                ? await probeProofSandbox(namespace, signal)
+                : null;
+            result =
+              missing ??
+              (await checkPackage(project, namespace, source, signal));
           }
         }
-        return await checkPackage(project, namespace, source);
       }
     } catch {
+      signal.throwIfAborted();
       if (environmentReady) {
-        return {
+        result = {
           status: "unavailable",
           output:
             "Check the Bubblewrap installation, unpacked Lean release, and prepared Lake workspace."
@@ -570,5 +607,6 @@ export const runLean = async (operation: Operation): Promise<Result> => {
       }
     }
   }
-  return missingEnvironment;
+  signal.throwIfAborted();
+  return result;
 };
