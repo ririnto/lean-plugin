@@ -29,6 +29,36 @@ The package does not ship or download any of the following:
    - `LEAN_PLUGIN_PROJECT`: Absolute path to the approved Lake workspace root.
    - `LEAN_PLUGIN_TOOLCHAIN`: Absolute path to the unpacked Lean Linux release.
 
+This example uses the MCP TypeScript SDK to connect over stdio.
+It runs verification with a 300-second client timeout.
+Replace both path placeholders with absolute paths.
+
+```js
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+
+const client = new Client({ name: "lean-client", version: "1.0.0" });
+const transport = new StdioClientTransport({
+  command: "lean-plugin",
+  env: {
+    LEAN_PLUGIN_PROJECT: "<approved Lake workspace root>",
+    LEAN_PLUGIN_TOOLCHAIN: "<unpacked Lean Linux release root>"
+  }
+});
+
+try {
+  await client.connect(transport);
+  console.log(
+    await client.callTool(
+      { name: "lean_verify", arguments: {} },
+      { timeout: 300_000 }
+    )
+  );
+} finally {
+  await client.close();
+}
+```
+
 Lean core and Std are the verified default.
 Mathlib support through the offline MCP is unverified.
 The server runs Lake without network access.
@@ -47,8 +77,8 @@ A server-side timeout returns `unavailable`.
 
 For local editing, use elan and the [official Lean 4 extension for VS Code][editor].
 The server needs Linux isolation and the exact toolchain for verification.
-If either is missing, it reports verification as unavailable.
-It does not run Lean directly as a fallback.
+On a host other than Linux, verification returns `unavailable`.
+The server runs checks only inside the required sandbox.
 
 ## Tools
 
