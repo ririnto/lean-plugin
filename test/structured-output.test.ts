@@ -19,9 +19,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { z } from "zod/v4";
 
 const toolNames = ["lean_diagnostics", "lean_verify"] as const;
-const statuses = ["failed", "invalid_input", "passed", "unavailable"];
 const repo = fileURLToPath(new URL("..", import.meta.url));
-const resultShape = z.object({ status: z.string(), output: z.string() });
 
 const checkResult = async (
   client: Client,
@@ -40,7 +38,9 @@ const checkResult = async (
   assert.ok(message?.type === "text");
   assert.deepEqual(structuredContent, JSON.parse(message.text));
   assert.equal(
-    resultShape.parse(structuredContent).status,
+    z
+      .object({ status: z.string(), output: z.string() })
+      .parse(structuredContent).status,
     status,
     message.text
   );
@@ -97,8 +97,10 @@ await test(
       cwd: source,
       stdio: "pipe"
     });
-    const entries = await readdir(consumer);
-    const artifact = entries.find((entry) => entry.endsWith(".tgz")) ?? null;
+    const artifact =
+      (await readdir(consumer).then((entries) =>
+        entries.find((entry) => entry.endsWith(".tgz"))
+      )) ?? null;
     assert.ok(typeof artifact === "string");
     execFileSync(
       "npm",
@@ -155,7 +157,10 @@ await test(
           .parse(schema.properties);
         assert.deepEqual(
           properties.status,
-          { type: "string", enum: statuses },
+          {
+            type: "string",
+            enum: ["failed", "invalid_input", "passed", "unavailable"]
+          },
           "status schema"
         );
         assert.deepEqual(properties.output, { type: "string" });
