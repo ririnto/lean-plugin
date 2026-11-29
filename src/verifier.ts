@@ -267,7 +267,16 @@ const execute = async (
   signal.throwIfAborted();
   const resultCode = timedOut || childFailed ? null : code;
   const failed = resultCode !== null && resultCode !== 0 && resultCode !== 2;
-  const output = `${stdout.text(failed)}${stderr.text(failed)}`.trim();
+  const stdoutText = stdout.text(failed);
+  const stderrText = stderr.text(failed);
+  const output = `${stdoutText}${
+    stdoutText !== "" &&
+    stderrText !== "" &&
+    !stdoutText.endsWith("\n") &&
+    !stderrText.startsWith("\n")
+      ? "\n"
+      : ""
+  }${stderrText}`.trim();
   const elapsed = Math.round(performance.now() - started);
   tracePhase(
     resultCode === null
