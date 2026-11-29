@@ -94,7 +94,6 @@ This setting does not change diagnostics or sandbox probe limits.
 Add 25 seconds to the selected limit to account for sandbox probes.
 For direct tool calls, set the MCP client timeout above that sum.
 Allow extra time for copying the workspace.
-The verification report waits as long as the host keeps its request open.
 A server-side timeout returns `unavailable`.
 
 For local editing, use elan and the [official Lean 4 extension for VS Code][editor].

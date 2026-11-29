@@ -50,35 +50,37 @@
         new Promise((resolve, reject) => {
           if (pending) {
             reject(new Error("Another host request is in progress."));
-            return;
-          }
-          const id = nextId++;
-          let timer = null;
-          const finish = (handler, value) => {
-            window.clearTimeout(timer);
-            pending = null;
-            handler(value);
-          };
-          pending = {
-            id,
-            origin,
-            resolve: (value) => finish(resolve, value),
-            reject: (error) => finish(reject, error)
-          };
-          if (timeout !== null) {
-            timer = window.setTimeout(
-              () =>
-                pending.reject(new Error("The host did not respond in time.")),
-              timeout
-            );
-          }
-          try {
-            window.parent.postMessage(
-              { jsonrpc: "2.0", id, method, params },
-              origin
-            );
-          } catch (error) {
-            pending.reject(error);
+          } else {
+            const id = nextId++;
+            let timer = null;
+            const finish = (handler, value) => {
+              window.clearTimeout(timer);
+              pending = null;
+              handler(value);
+            };
+            pending = {
+              id,
+              origin,
+              resolve: (value) => finish(resolve, value),
+              reject: (error) => finish(reject, error)
+            };
+            if (timeout !== null) {
+              timer = window.setTimeout(
+                () =>
+                  pending.reject(
+                    new Error("The host did not respond in time.")
+                  ),
+                timeout
+              );
+            }
+            try {
+              window.parent.postMessage(
+                { jsonrpc: "2.0", id, method, params },
+                origin
+              );
+            } catch (error) {
+              pending.reject(error);
+            }
           }
         });
 
@@ -105,28 +107,25 @@
           if (data.method === "ui/resource-teardown") {
             disconnect();
           }
-          return;
-        }
-        if (
-          !pending ||
-          typeof data.method === "string" ||
-          data.id !== pending.id ||
-          (pending.origin !== "*" && event.origin !== pending.origin)
+        } else if (
+          pending &&
+          typeof data.method !== "string" &&
+          data.id === pending.id &&
+          (pending.origin === "*" || event.origin === pending.origin)
         ) {
-          return;
-        }
-        if (isRecord(data.error)) {
-          pending.reject(
-            new Error(
-              typeof data.error.message === "string"
-                ? data.error.message
-                : "Host request failed."
-            )
-          );
-        } else if (Object.hasOwn(data, "result")) {
-          pending.resolve({ result: data.result, origin: event.origin });
-        } else {
-          pending.reject(new Error("The host returned an invalid response."));
+          if (isRecord(data.error)) {
+            pending.reject(
+              new Error(
+                typeof data.error.message === "string"
+                  ? data.error.message
+                  : "Host request failed."
+              )
+            );
+          } else if (Object.hasOwn(data, "result")) {
+            pending.resolve({ result: data.result, origin: event.origin });
+          } else {
+            pending.reject(new Error("The host returned an invalid response."));
+          }
         }
       };
       const disconnect = () => {
@@ -158,13 +157,11 @@
               params: { name: "lean_verify", arguments: {} },
               origin: targetOrigin
             });
-            const content =
+            const text = (
               isRecord(result) && Array.isArray(result.content)
                 ? result.content
-                : [];
-            const text = content.find(
-              (item) => isRecord(item) && item.type === "text"
-            )?.text;
+                : []
+            ).find((item) => isRecord(item) && item.type === "text")?.text;
             if (typeof text !== "string") {
               throw new Error("The host returned no verification report.");
             }
