@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { cp, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { text } from "node:stream/consumers";
+import type { TestContext } from "node:test";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import type { Browser } from "playwright-core";
 import { chromium } from "playwright-core";
 
 const browserPath =
@@ -25,6 +30,52 @@ const browserPath =
   null;
 
 const toolError = "Install the <em>Lean toolchain</em> before retrying.";
+
+const observeExit = (child: ChildProcess) => {
+  let exited = false;
+  const onExit = () => {
+    exited = true;
+  };
+  child.once("exit", onExit);
+  return () => {
+    child.off("exit", onExit);
+    assert.ok(
+      child.pid === undefined || exited,
+      `No exit event was observed for child ${child.pid}.`
+    );
+  };
+};
+
+const run = async (file: string, args: string[], cwd?: string) => {
+  const child = spawn(file, args, {
+    cwd,
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 15_000,
+    killSignal: "SIGKILL"
+  });
+  const confirmExit = observeExit(child);
+  const [stdout, stderr, closed] = await Promise.allSettled([
+    text(child.stdout),
+    text(child.stderr),
+    once(child, "close")
+  ]);
+  confirmExit();
+  if (closed.status === "rejected") {
+    throw closed.reason instanceof Error
+      ? closed.reason
+      : new Error(`Could not run ${file}.`, { cause: closed.reason });
+  }
+  if (stdout.status !== "fulfilled" || stderr.status !== "fulfilled") {
+    throw new Error(`Could not read output from ${file}.`);
+  }
+  if (child.exitCode !== 0) {
+    throw new Error(
+      stderr.value.trim() ||
+        `${file} exited with ${String(child.exitCode ?? child.signalCode)}.`
+    );
+  }
+  return stdout.value;
+};
 
 const hostPage = `<!doctype html>
   <meta charset="utf-8">
@@ -58,6 +109,8 @@ const hostPage = `<!doctype html>
         trace.calls = String(Number(trace.calls) + 1);
         trace.params = JSON.stringify(data.params);
         call = data.id;
+      } else if (data.method === "notifications/cancelled") {
+        trace.cancelled = "true";
       } else if (data.id === "teardown" || data.id === "ping") {
         trace[data.id] = JSON.stringify(data.result);
       }
@@ -96,56 +149,108 @@ const hostPage = `<!doctype html>
 
 await test(
   "the packaged verification report follows the MCP Apps host lifecycle",
-  {
-    skip:
-      browserPath === null &&
-      !(
-        process.platform === "linux" && process.env.GITHUB_ACTIONS === "true"
-      ) &&
-      "No installed Chrome or Chromium found. Set CHROME_BIN to its executable.",
-    timeout: 60_000
-  },
+  { timeout: 60_000 },
   async (context) => {
-    assert.ok(
-      browserPath !== null,
-      "The hosted Linux check requires installed Chrome."
-    );
-    const packageDirectory = await mkdtemp(path.join(tmpdir(), "lean-report-"));
-    context.after(async () => {
-      await rm(packageDirectory, { recursive: true, force: true });
-    });
-    const repo = fileURLToPath(new URL("..", import.meta.url));
-    await Promise.all([
-      ...[
-        "assets",
-        "package.json",
-        "pnpm-workspace.yaml",
-        "src",
-        "tsconfig.json"
-      ].map(async (entry) => {
-        await cp(path.join(repo, entry), path.join(packageDirectory, entry), {
-          recursive: true
-        });
-      }),
-      symlink(
-        path.join(repo, "node_modules"),
-        path.join(packageDirectory, "node_modules"),
-        "junction"
-      )
-    ]);
-    const tarball = path.join(packageDirectory, "lean-plugin.tgz");
-    execFileSync("pnpm", ["pack", "--out", tarball], { cwd: packageDirectory });
-    const report = execFileSync(
-      "tar",
-      ["-xOf", tarball, "package/assets/verification.html"],
-      { encoding: "utf-8" }
-    );
-    const browser = await chromium.launch({ executablePath: browserPath });
-    context.after(async () => {
-      await browser.close();
-    });
-    const openReport = async (colorScheme: "light" | "dark" = "light") => {
+    let skip: string | false = "The report cases require Linux.";
+    if (process.platform === "linux") {
+      try {
+        await run("/usr/bin/bwrap", [
+          "--unshare-all",
+          "--die-with-parent",
+          "--new-session",
+          "--ro-bind",
+          "/usr",
+          "/usr",
+          "--ro-bind",
+          "/lib",
+          "/lib",
+          "--ro-bind-try",
+          "/lib64",
+          "/lib64",
+          "--",
+          "/usr/bin/true"
+        ]);
+        skip =
+          browserPath === null
+            ? "No installed Chrome or Chromium found. Set CHROME_BIN to its executable."
+            : false;
+      } catch (error) {
+        if (error instanceof assert.AssertionError) {
+          throw error;
+        }
+        skip = `Bubblewrap cannot start: ${
+          error instanceof Error
+            ? (error.message.trim().split("\n").at(-1) ?? error.message)
+            : String(error)
+        }`;
+      }
+    }
+    await using cleanup = new AsyncDisposableStack();
+    let fixture: { browser: Browser; report: string } | null = null;
+    if (skip === false) {
+      assert.ok(browserPath !== null);
+      const packageDirectory = await mkdtemp(
+        path.join(tmpdir(), "lean-report-")
+      );
+      cleanup.defer(async () => {
+        await rm(packageDirectory, { recursive: true, force: true });
+      });
+      const repo = fileURLToPath(new URL("..", import.meta.url));
+      await Promise.all([
+        ...[
+          "assets",
+          "package.json",
+          "pnpm-workspace.yaml",
+          "src",
+          "tsconfig.json"
+        ].map(async (entry) => {
+          await cp(path.join(repo, entry), path.join(packageDirectory, entry), {
+            recursive: true
+          });
+        }),
+        symlink(
+          path.join(repo, "node_modules"),
+          path.join(packageDirectory, "node_modules"),
+          "junction"
+        )
+      ]);
+      const tarball = path.join(packageDirectory, "lean-plugin.tgz");
+      await run("pnpm", ["pack", "--out", tarball], packageDirectory);
+      const report = await run("tar", [
+        "-xOf",
+        tarball,
+        "package/assets/verification.html"
+      ]);
+      const server = await chromium.launchServer({
+        executablePath: browserPath,
+        timeout: 15_000
+      });
+      const confirmExit = observeExit(server.process());
+      cleanup.defer(async () => {
+        try {
+          await server.close();
+        } finally {
+          confirmExit();
+        }
+      });
+      const browser = await chromium.connect(server.wsEndpoint(), {
+        timeout: 5000
+      });
+      cleanup.defer(async () => {
+        await browser.close();
+      });
+      fixture = { browser, report };
+    }
+    const openReport = async (
+      subtest: TestContext,
+      colorScheme: "light" | "dark" = "light"
+    ) => {
+      assert.ok(fixture !== null);
+      const { browser, report } = fixture;
       const page = await browser.newPage({ colorScheme });
+      subtest.after(async () => {
+        await page.close();
+      });
       await page.clock.install();
       await page.route("http://host.test/**", async (route) => {
         await route.fulfill({
@@ -179,9 +284,14 @@ await test(
       );
       return { page, frame, status, trace, verify, waitForStatus };
     };
-    const checkLongVerification = async (color: "light" | "dark") => {
-      const { page, frame, trace, verify, waitForStatus } =
-        await openReport(color);
+    const checkLongVerification = async (
+      subtest: TestContext,
+      color: "light" | "dark"
+    ) => {
+      const { page, frame, trace, verify, waitForStatus } = await openReport(
+        subtest,
+        color
+      );
       await page.clock.fastForward(31_000);
       await waitForStatus("Verification is still running after 30 seconds.");
       await page.clock.fastForward(660_000);
@@ -209,20 +319,63 @@ await test(
     };
     await context.test(
       "a long verification stays pending in light mode",
-      async () => {
-        await checkLongVerification("light");
+      { skip },
+      async (subtest) => {
+        await checkLongVerification(subtest, "light");
       }
     );
     await context.test(
       "a long verification stays pending in dark mode",
-      async () => {
-        await checkLongVerification("dark");
+      { skip },
+      async (subtest) => {
+        await checkLongVerification(subtest, "dark");
+      }
+    );
+    await context.test(
+      "stopping a wait ignores its old result and requires reopening",
+      { skip },
+      async (subtest) => {
+        const { page, frame, status, trace, verify, waitForStatus } =
+          await openReport(subtest);
+        const stop = frame.getByRole("button", {
+          name: "Stop waiting",
+          includeHidden: true
+        });
+        const abandoned =
+          "Stopped waiting. The check might still be running. Reopen this report to verify again.";
+        await stop.press("Enter");
+        await waitForStatus(abandoned);
+        assert.ok(await stop.isHidden());
+        assert.equal(await status.and(frame.locator(":focus")).count(), 1);
+        await page.clock.fastForward(31_000);
+        await page.locator("#result").click();
+        await verify.dispatchEvent("click");
+        await page.locator("#ping").click();
+        await page
+          .locator('#trace[data-ping="{}"]')
+          .waitFor({ state: "attached" });
+        assert.equal(await status.textContent(), abandoned);
+        assert.ok(await frame.locator("pre").isHidden());
+        assert.ok(await verify.isDisabled());
+        assert.equal(await trace.getAttribute("data-cancelled"), null);
+        assert.equal(await trace.getAttribute("data-calls"), "1");
+        await page.reload();
+        await waitForStatus("Ready. Select Verify to run the package check.");
+        assert.ok(await stop.isHidden());
+        await verify.click();
+        await page
+          .locator('#trace[data-calls="1"]')
+          .waitFor({ state: "attached" });
+        await page.locator("#result").click();
+        await waitForStatus("Verification passed.");
       }
     );
     await context.test(
       "a short response completes without a later notice",
-      async () => {
-        const { page, status, verify, waitForStatus } = await openReport();
+      { skip },
+      async (subtest) => {
+        const { page, status, verify, waitForStatus } =
+          await openReport(subtest);
         await page.locator("#result").click();
         await waitForStatus("Verification passed.");
         await page.clock.fastForward(31_000);
@@ -232,8 +385,10 @@ await test(
     );
     await context.test(
       "a structured verification result keeps its status and output",
-      async () => {
-        const { page, frame, verify, waitForStatus } = await openReport();
+      { skip },
+      async (subtest) => {
+        const { page, frame, verify, waitForStatus } =
+          await openReport(subtest);
         await page.locator("#structured-result").click();
         await waitForStatus("Verification unavailable.");
         assert.equal(
@@ -245,9 +400,10 @@ await test(
     );
     await context.test(
       "a tool execution error appears as literal text",
-      async () => {
+      { skip },
+      async (subtest) => {
         const { page, frame, status, verify, waitForStatus } =
-          await openReport();
+          await openReport(subtest);
         assert.ok(await verify.isDisabled());
         await page.locator("#tool-error").click();
         await waitForStatus("The verification tool returned an error.");
@@ -264,8 +420,10 @@ await test(
     );
     await context.test(
       "a host error appears after the long-wait notice",
-      async () => {
-        const { page, frame, verify, waitForStatus } = await openReport();
+      { skip },
+      async (subtest) => {
+        const { page, frame, verify, waitForStatus } =
+          await openReport(subtest);
         await page.clock.fastForward(31_000);
         await waitForStatus("Verification is still running after 30 seconds.");
         await page.locator("#error").click();
@@ -277,39 +435,48 @@ await test(
         assert.ok(await verify.isEnabled());
       }
     );
-    await context.test("teardown closes a pending verification", async () => {
-      const { page, status, trace, verify, waitForStatus } = await openReport();
-      await page.locator("#teardown").click();
-      await waitForStatus("Connection to the MCP Apps host closed.");
-      await page
-        .locator('#trace[data-teardown="{}"]')
-        .waitFor({ state: "attached" });
-      await page.clock.fastForward(660_000);
-      await page.locator("#result").click();
-      await verify.dispatchEvent("click");
-      assert.equal(
-        await status.textContent(),
-        "Connection to the MCP Apps host closed."
-      );
-      assert.ok(await verify.isDisabled());
-      assert.equal(await trace.getAttribute("data-calls"), "1");
-    });
-    await context.test("pagehide closes a pending connection", async () => {
-      const { page, frame, status, trace, verify, waitForStatus } =
-        await openReport();
-      await frame
-        .locator("body")
-        .evaluate("window.dispatchEvent(new Event('pagehide'))");
-      await waitForStatus("Connection to the MCP Apps host closed.");
-      await page.clock.fastForward(660_000);
-      await page.locator("#result").click();
-      await verify.dispatchEvent("click");
-      assert.equal(
-        await status.textContent(),
-        "Connection to the MCP Apps host closed."
-      );
-      assert.ok(await verify.isDisabled());
-      assert.equal(await trace.getAttribute("data-calls"), "1");
-    });
+    await context.test(
+      "teardown closes a pending verification",
+      { skip },
+      async (subtest) => {
+        const { page, status, trace, verify, waitForStatus } =
+          await openReport(subtest);
+        await page.locator("#teardown").click();
+        await waitForStatus("Connection to the MCP Apps host closed.");
+        await page
+          .locator('#trace[data-teardown="{}"]')
+          .waitFor({ state: "attached" });
+        await page.clock.fastForward(660_000);
+        await page.locator("#result").click();
+        await verify.dispatchEvent("click");
+        assert.equal(
+          await status.textContent(),
+          "Connection to the MCP Apps host closed."
+        );
+        assert.ok(await verify.isDisabled());
+        assert.equal(await trace.getAttribute("data-calls"), "1");
+      }
+    );
+    await context.test(
+      "pagehide closes a pending connection",
+      { skip },
+      async (subtest) => {
+        const { page, frame, status, trace, verify, waitForStatus } =
+          await openReport(subtest);
+        await frame
+          .locator("body")
+          .evaluate("window.dispatchEvent(new Event('pagehide'))");
+        await waitForStatus("Connection to the MCP Apps host closed.");
+        await page.clock.fastForward(660_000);
+        await page.locator("#result").click();
+        await verify.dispatchEvent("click");
+        assert.equal(
+          await status.textContent(),
+          "Connection to the MCP Apps host closed."
+        );
+        assert.ok(await verify.isDisabled());
+        assert.equal(await trace.getAttribute("data-calls"), "1");
+      }
+    );
   }
 );
