@@ -184,17 +184,10 @@ const readProcessFile = async (filename: string) => {
 };
 
 const ownedDescendants = async (pid: number): Promise<number[]> => {
-  const children = await readProcessFile(
-    `/proc/${pid}/task/${pid}/children`
-  ).then((contents) =>
-    contents.trim().split(/\s+/u).filter(Boolean).map(Number)
-  );
-  return [
-    ...children,
-    ...(await Promise.all(children.map(ownedDescendants)).then((trees) =>
-      trees.flat()
-    ))
-  ];
+  const contents = await readProcessFile(`/proc/${pid}/task/${pid}/children`);
+  const children = contents.trim().split(/\s+/u).filter(Boolean).map(Number);
+  const trees = await Promise.all(children.map(ownedDescendants));
+  return [...children, ...trees.flat()];
 };
 
 const waitFor = async <T>(
@@ -340,14 +333,12 @@ const exercise = async (
     );
     const descendants = await waitFor(
       async () => {
-        const processes = await ownedDescendants(pid).then(
-          async (ids) =>
-            await Promise.all(
-              ids.map(async (id) => ({
-                id,
-                command: await readProcessFile(`/proc/${id}/cmdline`)
-              }))
-            )
+        const ids = await ownedDescendants(pid);
+        const processes = await Promise.all(
+          ids.map(async (id) => ({
+            id,
+            command: await readProcessFile(`/proc/${id}/cmdline`)
+          }))
         );
         return processes.filter(
           ({ command }) => command === "sleep\u000060\u0000"
@@ -369,13 +360,15 @@ const exercise = async (
     );
     assert.deepEqual(await readdir(fixture.staging), []);
     await waitFor(
-      async () =>
-        await Promise.all(
+      async () => {
+        const states = await Promise.all(
           descendants.map(
             async ({ id, command }) =>
               (await readProcessFile(`/proc/${id}/cmdline`)) !== command
           )
-        ).then((states) => (states.every(Boolean) ? true : null)),
+        );
+        return states.every(Boolean) ? true : null;
+      },
       "the owned toolchain processes to end",
       Math.min(deadline, performance.now() + 5000)
     );
