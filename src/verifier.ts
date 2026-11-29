@@ -151,13 +151,13 @@ const captureDiagnostics = (headSize: number) => {
         finishLine();
       }
       finishRecord();
-      const droppedNotice =
-        dropped === 0
-          ? ""
-          : `[diagnostics dropped by byte budget: ${dropped}]\n`;
       return used === 0 && dropped === 0
         ? ""
-        : `\n[retained diagnostics]\n${retained.toString("utf-8", 0, used)}${droppedNotice}[end retained diagnostics]`;
+        : `\n[retained diagnostics]\n${retained.toString("utf-8", 0, used)}${
+            dropped === 0
+              ? ""
+              : `[diagnostics dropped by byte budget: ${dropped}]\n`
+          }[end retained diagnostics]`;
     }
   };
 };
@@ -203,18 +203,14 @@ const captureOutput = (collectDiagnostics: boolean) => {
       tailOffset = (tailOffset + retained.length) % tail.length;
     },
     text(failed: boolean) {
-      let output: string;
-      if (truncated) {
-        const tailStart = tail.subarray(tailOffset);
-        const tailEnd = tail.subarray(0, tailOffset);
-        const middle = failed
-          ? (diagnostics?.text(tailStart, tailEnd) ?? "")
-          : "";
-        output = `${buffer.toString("utf-8", 0, headSize)}\n${truncationNotice}${middle}\n${Buffer.concat([tailStart, tailEnd]).toString("utf-8")}`;
-      } else {
-        output = buffer.toString("utf-8", 0, headLength + tailLength);
-      }
-      return output;
+      const parts = truncated
+        ? ([tail.subarray(tailOffset), tail.subarray(0, tailOffset)] as const)
+        : null;
+      return parts === null
+        ? buffer.toString("utf-8", 0, headLength + tailLength)
+        : `${buffer.toString("utf-8", 0, headSize)}\n${truncationNotice}${
+            failed ? (diagnostics?.text(...parts) ?? "") : ""
+          }\n${Buffer.concat(parts).toString("utf-8")}`;
     }
   };
 };
@@ -252,17 +248,20 @@ const execute = async (
     !timedOut && typeof code === "number" && code !== 0 && code !== 2;
   const output = `${stdout.text(failed)}${stderr.text(failed)}`.trim();
   const elapsed = Math.round(performance.now() - started);
-  if (timedOut || typeof code !== "number") {
-    tracePhase(`${phase} did not complete (${elapsed} ms)`);
-    return {
-      code: null,
-      output: `${phase} could not start or exceeded its execution limits.\n${
-        stdout.truncated || stderr.truncated ? `${truncationNotice}\n` : ""
-      }${output.slice(-2048)}`.trim()
-    };
-  }
-  tracePhase(`${phase} exited ${code} (${elapsed} ms)`);
-  return { code, output };
+  const resultCode = timedOut || typeof code !== "number" ? null : code;
+  tracePhase(
+    resultCode === null
+      ? `${phase} did not complete (${elapsed} ms)`
+      : `${phase} exited ${resultCode} (${elapsed} ms)`
+  );
+  return resultCode === null
+    ? {
+        code: null,
+        output: `${phase} could not start or exceeded its execution limits.\n${
+          stdout.truncated || stderr.truncated ? `${truncationNotice}\n` : ""
+        }${output.slice(-2048)}`.trim()
+      }
+    : { code: resultCode, output };
 };
 
 const nestedPath = (root: string, descendant: string) => {

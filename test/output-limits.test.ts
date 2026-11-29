@@ -248,8 +248,7 @@ await test(
         async () => {
           await writeStub(lean, `${longLog}\nsleep 20`);
           const started = performance.now();
-          const result = await verify();
-          assert.deepEqual(result, {
+          assert.deepEqual(await verify(), {
             status: "unavailable",
             output: "The Linux sandbox must start official Lean 4.36.0."
           });
