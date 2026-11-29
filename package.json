@@ -1,6 +1,6 @@
 {
   "name": "@ririnto/lean-plugin",
-  "version": "0.1.0",
+  "version": "2026.11.29-1",
   "description": "Run Lean diagnostics and package proof checks over MCP stdio.",
   "license": "MIT",
   "repository": {

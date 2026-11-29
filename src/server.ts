@@ -2,6 +2,7 @@
 import { readFile } from "node:fs/promises";
 
 import { McpServer } from "@modelcontextprotocol/server";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
 
@@ -13,6 +14,15 @@ const metadata: unknown = JSON.parse(
 const { version } = z.object({ version: z.string() }).parse(metadata);
 const verificationResourceUri = "ui://lean-plugin/verification";
 const verificationMimeType = "text/html;profile=mcp-app";
+const resultSchema = z.object({
+  status: z.enum(["failed", "invalid_input", "passed", "unavailable"]),
+  output: z.string()
+});
+const toolResult = (result: z.infer<typeof resultSchema>): CallToolResult => ({
+  content: [{ type: "text", text: JSON.stringify(result) }],
+  structuredContent: result,
+  isError: result.status !== "passed"
+});
 
 serveStdio(() => {
   const server = new McpServer({ name: "lean-plugin", version });
@@ -70,15 +80,10 @@ serveStdio(() => {
     {
       description:
         "Elaborate a project-relative Lean source file in the approved Lake workspace.",
-      inputSchema: z.object({ file: z.string().min(1) })
+      inputSchema: z.object({ file: z.string().min(1) }),
+      outputSchema: resultSchema
     },
-    async ({ file }) => {
-      const result = await runLean({ kind: "diagnostics", file });
-      return {
-        content: [{ type: "text", text: JSON.stringify(result) }],
-        isError: result.status !== "passed"
-      };
-    }
+    async ({ file }) => toolResult(await runLean({ kind: "diagnostics", file }))
   );
 
   server.registerTool(
@@ -86,18 +91,10 @@ serveStdio(() => {
     {
       description:
         "Run sandboxed Lake proof verification on the approved package's default targets.",
-      inputSchema: z.object({})
+      inputSchema: z.object({}),
+      outputSchema: resultSchema
     },
-    async (): Promise<{
-      content: { type: "text"; text: string }[];
-      isError: boolean;
-    }> => {
-      const result = await runLean({ kind: "verify" });
-      return {
-        content: [{ type: "text", text: JSON.stringify(result) }],
-        isError: result.status !== "passed"
-      };
-    }
+    async () => toolResult(await runLean({ kind: "verify" }))
   );
 
   return server;
