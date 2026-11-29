@@ -111,7 +111,7 @@ const createServer = () => {
     "lean_diagnostics",
     {
       description:
-        "Elaborate one project-relative Lean source file in the approved Lake workspace. A successful result is not proof verification.",
+        "Elaborate one project-relative Lean source file in the approved Lake workspace. A successful result is not proof verification. The Lake diagnostics phase has a fixed 120-second limit. Set the client timeout to also cover workspace copying and the Lean version probe.",
       inputSchema: z.object({ file: z.string().min(1) }),
       outputSchema: resultSchema
     },
@@ -123,7 +123,7 @@ const createServer = () => {
     "lean_verify",
     {
       description:
-        "Check the approved Lake package's default targets and report the results of sandboxed kernel replay and standard-axiom checks.",
+        "Check the approved Lake package's default targets and report the results of sandboxed kernel replay and standard-axiom checks. The Lake check phase defaults to 240 seconds and can be set to 240–600 seconds at server startup with LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS. Set the client timeout above the selected limit plus 25 seconds for sandbox probes, and allow additional time for workspace copying.",
       inputSchema: z.object({}),
       outputSchema: resultSchema
     },
