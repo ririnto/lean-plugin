@@ -65,82 +65,99 @@ const truncationNotice = "[output truncated]";
 const diagnosticHeader =
   /^(?:error:|[^\r\n]+\.lean:\d+:\d+(?:[-:]\d+:\d+)?: error(?:\[[\w.]+\]|\([\w.]+\))?:)/u;
 
-interface Diagnostic {
-  readonly start: number;
-  readonly headerEnd: number;
-  readonly lines: string[];
-}
+const diagnosticBudget = 48 * 1024;
+const diagnosticLineBytes = 1024;
+const diagnosticLines = 3;
+const clippedLineNotice = Buffer.from(" [diagnostic line truncated]");
 
-const captureDiagnostics = () => {
-  const line = Buffer.alloc(1024);
-  const records: Diagnostic[] = [];
-  let active: Diagnostic | null = null;
+const captureDiagnostics = (headSize: number) => {
+  const retained = Buffer.alloc(diagnosticBudget);
+  const line = Buffer.alloc(diagnosticLineBytes);
+  const record = Buffer.alloc(
+    diagnosticLines * (line.length + clippedLineNotice.length + 1)
+  );
+  let used = 0;
+  let dropped = 0;
+  let recordSize = 0;
+  let recordLines = 0;
   let position = 0;
   let lineStart = 0;
   let length = 0;
-  let overflow = false;
-  const finishLine = () => {
-    const text = line.toString("utf-8", 0, length);
-    if (diagnosticHeader.test(stripVTControlCharacters(text))) {
-      if (records.length < 16) {
-        active = { start: lineStart, headerEnd: position, lines: [] };
-        records.push(active);
+  let middleEnd = Number.POSITIVE_INFINITY;
+  const finishRecord = () => {
+    if (recordSize > 0) {
+      if (recordSize <= retained.length - used) {
+        used += record.copy(retained, used, 0, recordSize);
       } else {
-        active = null;
-        overflow = true;
+        dropped += 1;
       }
+      recordSize = 0;
+      recordLines = 0;
     }
-    if (active !== null) {
-      active.lines.push(
-        position - lineStart > line.length
-          ? `${text} [diagnostic line truncated]`
-          : text
-      );
-      if (active.lines.length === 3) {
-        active = null;
+  };
+  const finishLine = () => {
+    const header = diagnosticHeader.test(
+      stripVTControlCharacters(line.toString("utf-8", 0, length))
+    );
+    if (header) {
+      finishRecord();
+    }
+    if (
+      (header && position > headSize && lineStart < middleEnd) ||
+      recordSize > 0
+    ) {
+      recordSize += line.copy(record, recordSize, 0, length);
+      if (position - lineStart > line.length) {
+        recordSize += clippedLineNotice.copy(record, recordSize);
+      }
+      record[recordSize] = 10;
+      recordSize += 1;
+      recordLines += 1;
+      if (recordLines === diagnosticLines) {
+        finishRecord();
       }
     }
     length = 0;
     lineStart = position + 1;
   };
-  return {
-    append(chunk: Buffer) {
-      let offset = 0;
-      while (offset < chunk.length) {
-        const newline = chunk.indexOf(10, offset);
-        const end = newline === -1 ? chunk.length : newline;
-        length += chunk.copy(
-          line,
-          length,
-          offset,
-          Math.min(end, offset + line.length - length)
-        );
-        position += end - offset;
-        if (newline === -1) {
-          offset = end;
-        } else {
-          finishLine();
-          position += 1;
-          offset = end + 1;
-        }
+  const append = (chunk: Buffer) => {
+    let offset = 0;
+    while (offset < chunk.length) {
+      const newline = chunk.indexOf(10, offset);
+      const end = newline === -1 ? chunk.length : newline;
+      length += chunk.copy(
+        line,
+        length,
+        offset,
+        Math.min(end, offset + line.length - length)
+      );
+      position += end - offset;
+      if (newline === -1) {
+        offset = end;
+      } else {
+        finishLine();
+        position += 1;
+        offset = end + 1;
       }
-    },
-    text(headEnd: number, tailSize: number) {
+    }
+  };
+  return {
+    append,
+    text(tailStart: Buffer, tailEnd: Buffer) {
+      middleEnd = position;
+      append(tailStart);
+      append(tailEnd);
       if (length > 0) {
         finishLine();
       }
-      const middle = records
-        .filter(
-          ({ start, headerEnd }) =>
-            start < position - tailSize && headerEnd > headEnd
-        )
-        .flatMap(({ lines }) => lines);
-      if (overflow) {
-        middle.push("[diagnostic capture limit reached]");
-      }
-      return middle.length === 0
+      finishRecord();
+      const droppedNotice =
+        dropped === 0
+          ? ""
+          : `[diagnostics dropped by byte budget: ${dropped}]\n`;
+      return used === 0 && dropped === 0
         ? ""
-        : `\n[retained diagnostics]\n${middle.join("\n")}\n[end retained diagnostics]`;
+        : `\n[retained diagnostics]\n${retained.toString("utf-8", 0, used)}${droppedNotice}[end retained diagnostics]`;
     }
   };
 };
@@ -149,7 +166,7 @@ const captureOutput = (collectDiagnostics: boolean) => {
   const buffer = Buffer.alloc(512 * 1024);
   const headSize = 64 * 1024;
   const tail = buffer.subarray(headSize);
-  const diagnostics = collectDiagnostics ? captureDiagnostics() : null;
+  const diagnostics = collectDiagnostics ? captureDiagnostics(headSize) : null;
   let headLength = 0;
   let tailLength = 0;
   let tailOffset = 0;
@@ -159,7 +176,6 @@ const captureOutput = (collectDiagnostics: boolean) => {
       return truncated;
     },
     append: (chunk: Buffer) => {
-      diagnostics?.append(chunk);
       const headBytes = chunk.copy(
         buffer,
         headLength,
@@ -168,7 +184,17 @@ const captureOutput = (collectDiagnostics: boolean) => {
       );
       headLength += headBytes;
       const remaining = chunk.subarray(headBytes);
-      truncated ||= tailLength + remaining.length > tail.length;
+      const evicted = tailLength + remaining.length - tail.length;
+      diagnostics?.append(chunk.subarray(0, headBytes));
+      if (diagnostics !== null && evicted > 0) {
+        const oldest = tailLength === tail.length ? tailOffset : 0;
+        const fromTail = Math.min(evicted, tailLength);
+        const first = Math.min(fromTail, tail.length - oldest);
+        diagnostics.append(tail.subarray(oldest, oldest + first));
+        diagnostics.append(tail.subarray(0, fromTail - first));
+        diagnostics.append(remaining.subarray(0, evicted - fromTail));
+      }
+      truncated ||= evicted > 0;
       tailLength = Math.min(tailLength + remaining.length, tail.length);
       const retained = remaining.subarray(-tail.length);
       const first = Math.min(retained.length, tail.length - tailOffset);
@@ -179,14 +205,12 @@ const captureOutput = (collectDiagnostics: boolean) => {
     text(failed: boolean) {
       let output: string;
       if (truncated) {
+        const tailStart = tail.subarray(tailOffset);
+        const tailEnd = tail.subarray(0, tailOffset);
         const middle = failed
-          ? (diagnostics?.text(headSize, tail.length) ?? "")
+          ? (diagnostics?.text(tailStart, tailEnd) ?? "")
           : "";
-        const ending = Buffer.concat([
-          tail.subarray(tailOffset),
-          tail.subarray(0, tailOffset)
-        ]).toString("utf-8");
-        output = `${buffer.toString("utf-8", 0, headSize)}\n${truncationNotice}${middle}\n${ending}`;
+        output = `${buffer.toString("utf-8", 0, headSize)}\n${truncationNotice}${middle}\n${Buffer.concat([tailStart, tailEnd]).toString("utf-8")}`;
       } else {
         output = buffer.toString("utf-8", 0, headLength + tailLength);
       }
