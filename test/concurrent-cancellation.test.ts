@@ -78,19 +78,20 @@ const readProcessFile = async (filename: string) => {
 };
 
 const descendants = async (pid: number): Promise<number[]> => {
-  const childList = await readProcessFile(`/proc/${pid}/task/${pid}/children`);
-  const children = childList.trim().split(/\s+/u).filter(Boolean).map(Number);
-  const subtrees = await Promise.all(children.map(descendants));
-  return [...children, ...subtrees.flat()];
+  const children = String.prototype.trim
+    .call(await readProcessFile(`/proc/${pid}/task/${pid}/children`))
+    .split(/\s+/u)
+    .filter(Boolean)
+    .map(Number);
+  return [children, ...(await Promise.all(children.map(descendants)))].flat();
 };
 
-const ownedStages = async (marker: string) => {
-  const entries = await readdir("/tmp");
-  return entries
+const ownedStages = async (marker: string) =>
+  Iterator.from(await readdir("/tmp"))
     .filter((name) => name.startsWith("lean-plugin-"))
     .map((name) => path.join("/tmp", name))
-    .filter((root) => existsSync(path.join(root, "project", marker)));
-};
+    .filter((root) => existsSync(path.join(root, "project", marker)))
+    .toArray();
 
 const finishAll = async (jobs: Promise<unknown>[]) => {
   for (const outcome of await Promise.allSettled(jobs)) {
@@ -307,18 +308,17 @@ cat "$2"
       await settled;
     });
     const running = async (file: string) => {
-      const roots = await ownedStages(marker);
-      const root = roots.find((stage) =>
+      const root = Iterator.from(await ownedStages(marker)).find((stage) =>
         existsSync(path.join(stage, "project", `${file}.ready`))
       );
-      const owned = await descendants(serverPid);
-      const processes = await Promise.all(
-        owned.map(async (pid) => ({
-          pid,
-          command: await readProcessFile(`/proc/${pid}/cmdline`)
-        }))
-      );
-      const matching = processes.find(
+      const matching = Iterator.from(
+        await Promise.all(
+          Array.from(await descendants(serverPid), async (pid) => ({
+            pid,
+            command: await readProcessFile(`/proc/${pid}/cmdline`)
+          }))
+        )
+      ).find(
         ({ command }) =>
           command ===
           `/bin/sh\u0000/toolchain/bin/lake\u0000lean\u0000/project/${file}\u0000`
