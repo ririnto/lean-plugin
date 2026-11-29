@@ -130,9 +130,9 @@ const usesOrdinaryComponents = async (
     return true;
   }
   const current = path.join(parent, entry);
-  const info = await lstat(current);
   return (
-    !info.isSymbolicLink() && (await usesOrdinaryComponents(current, rest))
+    !(await lstat(current).then((info) => info.isSymbolicLink())) &&
+    (await usesOrdinaryComponents(current, rest))
   );
 };
 
@@ -148,8 +148,7 @@ const canonicalSource = async (project: string, file: string) => {
     ) {
       const canonical = await realpath(source);
       if (canonical === source) {
-        const info = await stat(canonical);
-        return info.isFile()
+        return (await stat(canonical).then((info) => info.isFile()))
           ? `/project/${path.relative(project, canonical)}`
           : null;
       }
@@ -356,58 +355,62 @@ export const runLean = async (operation: Operation): Promise<Result> => {
   if (operation.kind === "diagnostics" && !eligibleRequest(operation.file)) {
     return invalidSource;
   }
-  if (!path.isAbsolute(projectInput)) {
-    return missingEnvironment;
-  }
-  try {
-    const project = await realpath(projectInput);
-    const projectInfo = await stat(project);
-    if (
-      project === "/" ||
-      project === process.env.HOME ||
-      !projectInfo.isDirectory()
-    ) {
-      return missingEnvironment;
-    }
-    const source =
-      operation.kind === "diagnostics"
-        ? await canonicalSource(project, operation.file)
-        : null;
-    if (operation.kind === "diagnostics" && source === null) {
-      return invalidSource;
-    }
-    if (process.platform !== "linux" || !path.isAbsolute(toolchainInput)) {
-      return missingEnvironment;
-    }
-    const toolchain = await approvedToolchain(project, toolchainInput);
-    const namespace = await namespaceArgs(toolchain);
-    const probe = await execute("lean version", [
-      ...namespace,
-      "--",
-      "/toolchain/bin/lean",
-      "--version"
-    ]);
-    if (
-      probe.code !== 0 ||
-      !probe.output.startsWith(`Lean (version ${leanVersion},`)
-    ) {
+  if (path.isAbsolute(projectInput)) {
+    const environmentReady =
+      process.platform === "linux" && path.isAbsolute(toolchainInput);
+    try {
+      const project = await realpath(projectInput);
+      if (
+        !(await stat(project).then((info) => info.isDirectory())) ||
+        project === "/" ||
+        project === process.env.HOME
+      ) {
+        return missingEnvironment;
+      }
+      const source =
+        operation.kind === "diagnostics"
+          ? await canonicalSource(project, operation.file)
+          : null;
+      if (operation.kind === "diagnostics" && source === null) {
+        return invalidSource;
+      }
+      if (!environmentReady) {
+        return missingEnvironment;
+      }
+      const toolchain = await approvedToolchain(project, toolchainInput);
+      const namespace = await namespaceArgs(toolchain);
+      const probe = await execute("lean version", [
+        ...namespace,
+        "--",
+        "/toolchain/bin/lean",
+        "--version"
+      ]);
+      if (
+        probe.code !== 0 ||
+        !probe.output.startsWith(`Lean (version ${leanVersion},`)
+      ) {
+        return {
+          status: "unavailable",
+          output: `The Linux sandbox must start official Lean ${leanVersion}.`
+        };
+      }
+      if (operation.kind === "verify") {
+        const missing = await probeProofSandbox(namespace);
+        if (missing !== null) {
+          return missing;
+        }
+      }
+      return await checkPackage(project, namespace, source);
+    } catch {
+      if (!environmentReady) {
+        return missingEnvironment;
+      }
       return {
         status: "unavailable",
-        output: `The Linux sandbox must start official Lean ${leanVersion}.`
+        output:
+          "Check the Bubblewrap installation, unpacked Lean release, and prepared Lake workspace."
       };
     }
-    if (operation.kind === "verify") {
-      const missing = await probeProofSandbox(namespace);
-      if (missing !== null) {
-        return missing;
-      }
-    }
-    return await checkPackage(project, namespace, source);
-  } catch {
-    return {
-      status: "unavailable",
-      output:
-        "Check the Bubblewrap installation, unpacked Lean release, and prepared Lake workspace."
-    };
   }
+  return missingEnvironment;
 };

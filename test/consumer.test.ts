@@ -198,28 +198,79 @@ await test(
     const outsideFile = path.join(consumer, "Outside.lean");
     await writeFile(outsideFile, "theorem identity (n : Nat) : n = n := rfl\n");
     await symlink(outsideFile, path.join(project, "Escaped.lean"));
-    const unavailableClient = new Client({
-      name: "lean-plugin-unavailable-consumer",
-      version: "0.0.0"
-    });
-    const unavailableTransport = new StdioClientTransport({
-      command: process.execPath,
-      args: [server],
-      env: {
-        LEAN_PLUGIN_PROJECT: project,
-        LEAN_PLUGIN_TOOLCHAIN: "",
-        LEAN_PLUGIN_TRACE: "1"
-      },
-      stderr: "pipe"
-    });
-    const unavailableStderr = unavailableTransport.stderr;
-    assert.ok(unavailableStderr instanceof Readable);
-    let unavailableTrace = "";
-    unavailableStderr.on("data", (chunk) => {
-      unavailableTrace += String(chunk);
-    });
-    try {
-      await unavailableClient.connect(unavailableTransport);
+    const withUnavailableToolchain = async (
+      projectInput: string,
+      check: (connection: Client) => Promise<void>
+    ) => {
+      const connection = new Client({
+        name: "lean-plugin-unavailable-consumer",
+        version: "0.0.0"
+      });
+      const unavailableTransport = new StdioClientTransport({
+        command: process.execPath,
+        args: [server],
+        env: {
+          LEAN_PLUGIN_PROJECT: projectInput,
+          LEAN_PLUGIN_TOOLCHAIN: "",
+          LEAN_PLUGIN_TRACE: "1"
+        },
+        stderr: "pipe"
+      });
+      const unavailableStderr = unavailableTransport.stderr;
+      assert.ok(unavailableStderr instanceof Readable);
+      let unavailableTrace = "";
+      unavailableStderr.on("data", (chunk) => {
+        unavailableTrace += String(chunk);
+      });
+      try {
+        await connection.connect(unavailableTransport);
+        await check(connection);
+      } finally {
+        await connection.close();
+        await finished(unavailableStderr, { cleanup: true });
+      }
+      assert.equal(unavailableTrace, "");
+    };
+    await withUnavailableToolchain(
+      path.relative(process.cwd(), project),
+      async (connection) => {
+        const [invalid, eligible] = await Promise.all([
+          call(
+            "reject ineligible path with relative project",
+            "lean_diagnostics",
+            { file: "../Fixture.lean" },
+            connection
+          ),
+          call(
+            "eligible path with relative project",
+            "lean_diagnostics",
+            { file: "Fixture.lean" },
+            connection
+          )
+        ]);
+        assert.equal(eligible.status, "unavailable");
+        assert.equal(invalid.status, "invalid_input");
+      }
+    );
+    await withUnavailableToolchain(
+      path.join(consumer, "missing-project"),
+      async (connection) => {
+        assert.deepEqual(
+          await call(
+            "eligible path with missing absolute project",
+            "lean_diagnostics",
+            { file: "Fixture.lean" },
+            connection
+          ),
+          {
+            status: "unavailable",
+            output:
+              "Configure absolute project and toolchain paths on Linux with Bubblewrap."
+          }
+        );
+      }
+    );
+    await withUnavailableToolchain(project, async (connection) => {
       await Promise.all(
         [
           "sub/../Fixture.lean",
@@ -231,7 +282,7 @@ await test(
             "reject ineligible path without Lean",
             "lean_diagnostics",
             { file },
-            unavailableClient
+            connection
           );
           assert.equal(response.status, "invalid_input", file);
         })
@@ -240,15 +291,11 @@ await test(
         "eligible path without Lean",
         "lean_diagnostics",
         { file: "Fixture.lean" },
-        unavailableClient
+        connection
       );
       assert.equal(eligible.status, "unavailable");
-    } finally {
-      await unavailableClient.close();
-      await finished(unavailableStderr, { cleanup: true });
-      await rm(path.join(project, "Escaped.lean"));
-    }
-    assert.equal(unavailableTrace, "");
+    });
+    await rm(path.join(project, "Escaped.lean"));
 
     if (proofChecksUnavailable) {
       const proof = await call("unconfigured proof", "lean_verify", {});
