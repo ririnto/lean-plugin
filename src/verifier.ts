@@ -235,7 +235,7 @@ const execute = async (
     child.stderr.destroy();
     child.kill("SIGKILL");
   }, phaseTimeout[phase]);
-  let code: unknown;
+  let code: unknown = null;
   try {
     [code] = (await once(child, "close")) as unknown[];
   } catch {
