@@ -26,6 +26,7 @@ interface Result {
 
 interface CommandResult {
   readonly code: number | null;
+  readonly missingExecutable: boolean;
   readonly output: string;
 }
 
@@ -245,8 +246,10 @@ const execute = async (
     }
   };
   let childFailed = false;
-  const onError = () => {
+  let missingExecutable = false;
+  const onError = (error: Error) => {
     childFailed = true;
+    missingExecutable = "code" in error && error.code === "ENOENT";
   };
   child.on("error", onError);
   const closed = Promise.withResolvers<number | null>();
@@ -283,14 +286,16 @@ const execute = async (
       ? `${phase} did not complete (${elapsed} ms)`
       : `${phase} exited ${resultCode} (${elapsed} ms)`
   );
-  return resultCode === null
-    ? {
-        code: null,
-        output: `${phase} could not start or exceeded its execution limits.\n${
-          stdout.truncated || stderr.truncated ? `${truncationNotice}\n` : ""
-        }${output.slice(-2048)}`.trim()
-      }
-    : { code: resultCode, output };
+  return {
+    code: resultCode,
+    missingExecutable: !timedOut && missingExecutable,
+    output:
+      resultCode === null
+        ? `${phase} could not start or exceeded its execution limits.\n${
+            stdout.truncated || stderr.truncated ? `${truncationNotice}\n` : ""
+          }${output.slice(-2048)}`.trim()
+        : output
+  };
 };
 
 const nestedPath = (root: string, descendant: string) => {
@@ -546,6 +551,13 @@ const missingEnvironment: Result = {
     "Configure absolute project and toolchain paths on Linux with Bubblewrap."
 };
 
+const leanProbeFailure = ({ missingExecutable }: CommandResult): Result => ({
+  status: "unavailable",
+  output: missingExecutable
+    ? `Bubblewrap is missing at ${bubblewrap}.`
+    : `The Linux sandbox must start official Lean ${leanVersion}.`
+});
+
 export const runLean = async (
   operation: Operation,
   signal: AbortSignal
@@ -589,10 +601,7 @@ export const runLean = async (
           result =
             probe.code !== 0 ||
             !probe.output.startsWith(`Lean (version ${leanVersion},`)
-              ? {
-                  status: "unavailable",
-                  output: `The Linux sandbox must start official Lean ${leanVersion}.`
-                }
+              ? leanProbeFailure(probe)
               : ((operation.kind === "verify"
                   ? await probeProofSandbox(namespace, signal)
                   : null) ??
