@@ -24,12 +24,16 @@ const browserPath =
   ].find((candidate) => candidate !== undefined && existsSync(candidate)) ??
   null;
 
+const toolError = "Install the <em>Lean toolchain</em> before retrying.";
+
 const hostPage = `<!doctype html>
   <meta charset="utf-8">
   <meta name="color-scheme" content="light dark">
   <iframe title="Lean verification" src="/report" sandbox="allow-scripts"
     width="680" height="235" style="display:block;border:0"></iframe>
   <button id="result">Return result</button>
+  <button id="structured-result">Return structured result</button>
+  <button id="tool-error">Return tool error</button>
   <button id="error">Return error</button>
   <button id="teardown">Tear down resource</button>
   <button id="ping">Ping</button>
@@ -63,6 +67,23 @@ const hostPage = `<!doctype html>
       result: { content: [{ type: "text", text: JSON.stringify({
         status: "passed", output: "Lake check passed."
       }) }] }
+    });
+    document.getElementById("structured-result").onclick = () => send({
+      id: call,
+      result: {
+        isError: true,
+        content: [],
+        structuredContent: {
+          status: "unavailable", output: "The Lean toolchain is unavailable."
+        }
+      }
+    });
+    document.getElementById("tool-error").onclick = () => send({
+      id: call,
+      result: {
+        isError: true,
+        content: [{ type: "text", text: ${JSON.stringify(toolError)} }]
+      }
     });
     document.getElementById("error").onclick = () => send({
       id: call, error: { code: -32_000, message: "Host refused the tool call." }
@@ -206,6 +227,38 @@ await test(
         await waitForStatus("Verification passed.");
         await page.clock.fastForward(31_000);
         assert.equal(await status.textContent(), "Verification passed.");
+        assert.ok(await verify.isEnabled());
+      }
+    );
+    await context.test(
+      "a structured verification result keeps its status and output",
+      async () => {
+        const { page, frame, verify, waitForStatus } = await openReport();
+        await page.locator("#structured-result").click();
+        await waitForStatus("Verification unavailable.");
+        assert.equal(
+          await frame.locator("pre").textContent(),
+          "The Lean toolchain is unavailable."
+        );
+        assert.ok(await verify.isEnabled());
+      }
+    );
+    await context.test(
+      "a tool execution error appears as literal text",
+      async () => {
+        const { page, frame, status, verify, waitForStatus } =
+          await openReport();
+        assert.ok(await verify.isDisabled());
+        await page.locator("#tool-error").click();
+        await waitForStatus("The verification tool returned an error.");
+        assert.ok(await frame.locator("pre").isVisible());
+        assert.equal(await frame.locator("pre").textContent(), toolError);
+        assert.equal(await frame.locator("pre em").count(), 0);
+        await page.clock.fastForward(31_000);
+        assert.equal(
+          await status.textContent(),
+          "The verification tool returned an error."
+        );
         assert.ok(await verify.isEnabled());
       }
     );
