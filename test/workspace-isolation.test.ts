@@ -274,15 +274,14 @@ printf 'mounted file read\\noutside file unavailable\\noutside link unavailable\
       output:
         "mounted file read\noutside file unavailable\noutside link unavailable\ninside link read\ncopy marker written"
     });
-    const originalEntries = await readdir(project);
     assert.deepEqual(
-      originalEntries.toSorted(),
-      [
+      new Set(await readdir(project)),
+      new Set([
         "inside-link.txt",
         "outside-link.txt",
         "outside-path.txt",
         inside
-      ].toSorted()
+      ])
     );
     assert.equal(
       await readFile(path.join(project, inside), "utf-8"),
@@ -301,15 +300,14 @@ printf 'mounted file read\\noutside file unavailable\\noutside link unavailable\
       await readFile(outside, "utf-8"),
       "Synthetic host-only file.\n"
     );
-    const stages = await readdir("/tmp");
-    assert.deepEqual(
-      stages.filter(
-        (entry) =>
+    for (const entry of await readdir("/tmp")) {
+      assert.ok(
+        !(
           entry.startsWith("lean-plugin-") &&
           existsSync(path.join("/tmp", entry, "project", inside))
-      ),
-      [],
-      "the verifier removes the staged project copy"
-    );
+        ),
+        "the verifier removes the staged project copy"
+      );
+    }
   }
 );
