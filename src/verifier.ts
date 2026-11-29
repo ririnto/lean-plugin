@@ -551,13 +551,6 @@ const missingEnvironment: Result = {
     "Configure absolute project and toolchain paths on Linux with Bubblewrap."
 };
 
-const leanProbeFailure = ({ missingExecutable }: CommandResult): Result => ({
-  status: "unavailable",
-  output: missingExecutable
-    ? `Bubblewrap is missing at ${bubblewrap}.`
-    : `The Linux sandbox must start official Lean ${leanVersion}.`
-});
-
 export const runLean = async (
   operation: Operation,
   signal: AbortSignal
@@ -598,14 +591,20 @@ export const runLean = async (
             [...namespace, "--", "/toolchain/bin/lean", "--version"],
             signal
           );
-          result =
-            probe.code !== 0 ||
-            !probe.output.startsWith(`Lean (version ${leanVersion},`)
-              ? leanProbeFailure(probe)
-              : ((operation.kind === "verify"
-                  ? await probeProofSandbox(namespace, signal)
-                  : null) ??
-                (await checkPackage(project, namespace, source, signal)));
+          result = [
+            probe.code === 0,
+            probe.output.startsWith(`Lean (version ${leanVersion},`)
+          ].every(Boolean)
+            ? ((operation.kind === "verify"
+                ? await probeProofSandbox(namespace, signal)
+                : null) ??
+              (await checkPackage(project, namespace, source, signal)))
+            : {
+                status: "unavailable",
+                output: probe.missingExecutable
+                  ? `Bubblewrap is missing at ${bubblewrap}.`
+                  : `The Linux sandbox must start official Lean ${leanVersion}.`
+              };
         }
       }
     } catch {

@@ -50,13 +50,12 @@ const installCommand = async (fixture: string) => {
   const archive = path.join(fixture, "lean-plugin.tgz");
   execFileSync("pnpm", ["pack", "--out", archive], {
     cwd: source,
-    stdio: "pipe",
     timeout: 15_000
   });
   execFileSync(
     "npm",
     ["install", "--ignore-scripts", "--no-audit", "--no-fund", archive],
-    { cwd: fixture, stdio: "pipe", timeout: 15_000 }
+    { cwd: fixture, timeout: 15_000 }
   );
   return path.join(fixture, "node_modules", ".bin", "lean-plugin");
 };
