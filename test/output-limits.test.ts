@@ -250,7 +250,7 @@ await test(
           const started = performance.now();
           assert.deepEqual(await verify(), {
             status: "unavailable",
-            output: "The Linux sandbox must start official Lean 4.36.0."
+            output: "lean version timed out after 5 seconds."
           });
           const elapsed = performance.now() - started;
           assert.ok(

@@ -27,6 +27,7 @@ interface Result {
 interface CommandResult {
   readonly code: number | null;
   readonly missingExecutable: boolean;
+  readonly timeoutNotice: string | null;
   readonly output: string;
 }
 
@@ -55,6 +56,13 @@ const phaseTimeout = {
 } as const;
 
 type Phase = keyof typeof phaseTimeout;
+
+const describeTimeout = (phase: Phase) =>
+  `${phase} timed out after ${phaseTimeout[phase] / 1000} seconds.${
+    phase === "lake check"
+      ? ` Set LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS to a whole number from ${defaultLakeCheckSeconds} to ${maxLakeCheckSeconds} seconds to change this limit.`
+      : ""
+  }`;
 
 const tracePhase = (message: string) => {
   if (process.env.LEAN_PLUGIN_TRACE === "1") {
@@ -286,12 +294,14 @@ const execute = async (
       ? `${phase} did not complete (${elapsed} ms)`
       : `${phase} exited ${resultCode} (${elapsed} ms)`
   );
+  const timeoutNotice = timedOut ? describeTimeout(phase) : null;
   return {
     code: resultCode,
     missingExecutable: !timedOut && missingExecutable,
+    timeoutNotice,
     output:
       resultCode === null
-        ? `${phase} could not start or exceeded its execution limits.\n${
+        ? `${timeoutNotice ?? `${phase} could not start or was interrupted.`}\n${
             stdout.truncated || stderr.truncated ? `${truncationNotice}\n` : ""
           }${output.slice(-2048)}`.trim()
         : output
@@ -432,6 +442,14 @@ const approvedToolchain = async (project: string, toolchainInput: string) => {
   return toolchain;
 };
 
+const unavailablePhase = (
+  command: CommandResult,
+  fallback: string
+): Result => ({
+  status: "unavailable",
+  output: command.timeoutNotice ?? fallback
+});
+
 const probeProofSandbox = async (
   namespace: readonly string[],
   signal: AbortSignal
@@ -443,12 +461,12 @@ const probeProofSandbox = async (
   );
   let result: Result | null = null;
   if (lookup.code !== 0 || lookup.output !== bubblewrap) {
-    result = {
-      status: "unavailable",
-      output: `Lake cannot resolve Bubblewrap inside the outer sandbox. ${
+    result = unavailablePhase(
+      lookup,
+      `Lake cannot resolve Bubblewrap inside the outer sandbox. ${
         lookup.output
       }`
-    };
+    );
   } else {
     const nested = await execute(
       "nested bubblewrap",
@@ -486,10 +504,10 @@ const probeProofSandbox = async (
       signal
     );
     if (nested.code !== 0) {
-      result = {
-        status: "unavailable",
-        output: `Lake's nested Bubblewrap sandbox could not start. ${nested.output}`
-      };
+      result = unavailablePhase(
+        nested,
+        `Lake's nested Bubblewrap sandbox could not start. ${nested.output}`
+      );
     }
   }
   return result;
@@ -599,12 +617,12 @@ export const runLean = async (
                 ? await probeProofSandbox(namespace, signal)
                 : null) ??
               (await checkPackage(project, namespace, source, signal)))
-            : {
-                status: "unavailable",
-                output: probe.missingExecutable
+            : unavailablePhase(
+                probe,
+                probe.missingExecutable
                   ? `Bubblewrap is missing at ${bubblewrap}.`
                   : `The Linux sandbox must start official Lean ${leanVersion}.`
-              };
+              );
         }
       }
     } catch {
