@@ -35,16 +35,19 @@ const run = async (command: string, args: string[], cwd?: string) => {
   });
   const timer = new AbortController();
   const deadline = delay(timeout + 5000, null, { signal: timer.signal });
-  const exited = Promise.allSettled([
-    once(child, "exit", { signal: timer.signal })
-  ]);
-  const output = Promise.allSettled([
-    text(child.stdout),
-    text(child.stderr),
-    once(child, "close", { signal: timer.signal })
-  ]);
+  const completion = {
+    exit: Promise.race([
+      Promise.allSettled([once(child, "exit", { signal: timer.signal })]),
+      deadline
+    ]),
+    output: Promise.allSettled([
+      text(child.stdout),
+      text(child.stderr),
+      once(child, "close", { signal: timer.signal })
+    ])
+  };
   try {
-    const [exit] = (await Promise.race([exited, deadline])) ?? [null];
+    const [exit] = (await completion.exit) ?? [null];
     if (exit === null) {
       throw new Error(
         `Timed out waiting for ${command} to exit after SIGKILL.`
@@ -55,7 +58,7 @@ const run = async (command: string, args: string[], cwd?: string) => {
         ? exit.reason
         : new Error(`Could not run ${command}.`, { cause: exit.reason });
     }
-    const drained = await Promise.race([output, deadline]);
+    const drained = await Promise.race([completion.output, deadline]);
     if (drained === null) {
       throw new Error(
         `Timed out draining stdout and stderr and waiting for close from ${command}.`
