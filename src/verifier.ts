@@ -666,8 +666,9 @@ export const runLean = async (
     try {
       const project = await realpath(projectInput);
       signal.throwIfAborted();
+      const projectInfo = await stat(project);
       const usableDirectory = [
-        await stat(project).then((info) => info.isDirectory()),
+        projectInfo.isDirectory(),
         project !== "/"
       ].every(Boolean);
       if (usableDirectory && project !== process.env.HOME) {
