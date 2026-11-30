@@ -82,7 +82,11 @@ const readProcessFile = async (filename: string) => {
     contents = await readFile(filename, "utf-8");
   } catch (error) {
     if (
-      !(error instanceof Error && "code" in error && error.code === "ENOENT")
+      !(
+        error instanceof Error &&
+        "code" in error &&
+        (error.code === "ENOENT" || error.code === "ESRCH")
+      )
     ) {
       throw error;
     }
