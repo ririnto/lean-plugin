@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 
 import type { Browser, FrameLocator } from "playwright-core";
 import { chromium } from "playwright-core";
+import { z } from "zod";
 
 const browserPath =
   [
@@ -32,14 +33,13 @@ const browserPath =
 const toolError = "Install the <em>Lean toolchain</em> before retrying.";
 
 const reportColors = async ({ frame }: { frame: FrameLocator }) =>
-  await frame.locator("html").evaluate<
-    [string, string, string],
-    undefined
-  >(`(root) => [
-    getComputedStyle(root).backgroundColor,
-    getComputedStyle(root.querySelector("main")).color,
-    getComputedStyle(root.querySelector("#verify")).backgroundColor
-  ]`);
+  z.tuple([z.string(), z.string(), z.string()]).parse(
+    await frame.locator("html").evaluate(`[
+      getComputedStyle(document.documentElement).backgroundColor,
+      getComputedStyle(document.querySelector("main")).color,
+      getComputedStyle(document.querySelector("#verify")).backgroundColor
+    ]`)
+  );
 
 const observeExit = (child: ChildProcess) => {
   let exited = false;
