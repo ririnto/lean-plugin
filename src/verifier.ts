@@ -29,6 +29,7 @@ interface Result {
 interface CommandResult {
   readonly code: number | null;
   readonly missingExecutable: boolean;
+  readonly sandboxStartupFailed: boolean;
   readonly sandboxStartupNotice: string | null;
   readonly timeoutNotice: string | null;
   readonly output: string;
@@ -229,15 +230,23 @@ const execute = async (
   signal.throwIfAborted();
   const started = performance.now();
   tracePhase(`${phase} started (limit ${phaseTimeout[phase]} ms)`);
-  const child = spawn(bubblewrap, args, { detached: true, env: {} });
-  const collectDiagnostics =
-    phase === "lake check" || phase === "lake diagnostics";
+  const child = spawn(bubblewrap, ["--json-status-fd", "3", ...args], {
+    detached: true,
+    env: {},
+    stdio: ["pipe", "pipe", "pipe", "pipe"]
+  });
+  const collectDiagnostics = ["lake check", "lake diagnostics"].includes(phase);
   const reservedBytes =
     Buffer.byteLength(outputSuffix) + Number(outputSuffix !== "");
   const stdout = captureOutput(collectDiagnostics, reservedBytes);
   const stderr = captureOutput(collectDiagnostics, reservedBytes);
-  child.stdout.on("data", stdout.append);
-  child.stderr.on("data", stderr.append);
+  const status = Buffer.alloc(1024);
+  let statusLength = 0;
+  child.stdout?.on("data", stdout.append);
+  child.stderr?.on("data", stderr.append);
+  child.stdio[3]?.on("data", (chunk: Buffer) => {
+    statusLength += chunk.copy(status, statusLength);
+  });
   const stop = () => {
     const { pid, exitCode, signalCode } = child;
     if (pid !== undefined && exitCode === null && signalCode === null) {
@@ -276,7 +285,7 @@ const execute = async (
   }
   signal.throwIfAborted();
   const resultCode = timedOut || childFailed ? null : code;
-  const failed = resultCode !== null && resultCode !== 0 && resultCode !== 2;
+  const failed = ![null, 0, 2].includes(resultCode);
   const stdoutText = stdout.text(failed);
   const stderrText = stderr.text(failed);
   const output = `${stdoutText}${
@@ -300,16 +309,27 @@ const execute = async (
           : ""
       }`
     : null;
+  const sandboxStartupFailed = [
+    resultCode !== null,
+    resultCode !== 0,
+    !status
+      .toString("utf-8", 0, statusLength)
+      .split("\n")
+      .some(
+        (line) =>
+          /^\{\s*"exit-code":\s*(?<reported>\d+)\s*\}$/u.exec(line)?.groups
+            ?.reported === String(resultCode)
+      )
+  ].every(Boolean);
   return {
     code: resultCode,
     missingExecutable: !timedOut && missingExecutable,
+    sandboxStartupFailed,
     sandboxStartupNotice: [
       phase === "lean version",
-      resultCode === 1,
-      stdoutText.trim() === "",
-      stderrText.startsWith("bwrap:")
+      sandboxStartupFailed
     ].every(Boolean)
-      ? `Bubblewrap could not start the Linux sandbox.\n${stderrText.split("\n", 1).join("").trimEnd()}`
+      ? `Bubblewrap could not start the Linux sandbox.\n${stderrText.split("\n", 1).join("")}`.trimEnd()
       : null,
     timeoutNotice,
     output: [
@@ -587,7 +607,7 @@ const checkPackage = async (
         digest = null;
       }
     }
-    const { code, output } = await execute(
+    const { code, output, sandboxStartupFailed } = await execute(
       source === null ? "lake check" : "lake diagnostics",
       [
         ...namespace,
@@ -608,7 +628,7 @@ const checkPackage = async (
     let status: Result["status"] = "failed";
     if (code === 0) {
       status = "passed";
-    } else if (code === null || code === 2 || output.startsWith("bwrap:")) {
+    } else if (code === null || code === 2 || sandboxStartupFailed) {
       status = "unavailable";
     }
     return { status, output };
