@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   cp,
   mkdir,
@@ -171,24 +171,56 @@ await test(
         })
       );
     });
-    const { LEAN_PLUGIN_TOOLCHAIN } = process.env;
-    if (
-      process.platform === "linux" &&
-      LEAN_PLUGIN_TOOLCHAIN !== undefined &&
-      LEAN_PLUGIN_TOOLCHAIN !== ""
-    ) {
-      await withClient(LEAN_PLUGIN_TOOLCHAIN, async (client) => {
-        await checkResult(client, "lean_diagnostics", "passed");
-        await writeFile(
-          path.join(project, "Fixture.lean"),
-          "theorem falseClaim : False := sorry\n"
-        );
-        await checkResult(client, "lean_verify", "failed");
-      });
-    } else {
-      context.diagnostic(
-        "The passed and failed cases require official Lean and Bubblewrap on Linux."
-      );
-    }
+    const { LEAN_PLUGIN_TOOLCHAIN = "" } = process.env;
+    const proofSkip =
+      process.platform === "linux" && LEAN_PLUGIN_TOOLCHAIN !== ""
+        ? (() => {
+            const probe = spawnSync(
+              "/usr/bin/bwrap",
+              [
+                "--unshare-all",
+                "--die-with-parent",
+                "--new-session",
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--ro-bind",
+                "/lib",
+                "/lib",
+                "--ro-bind-try",
+                "/lib64",
+                "/lib64",
+                "--",
+                "/usr/bin/true"
+              ],
+              { encoding: "utf-8", timeout: 5000 }
+            );
+            return probe.status === 0
+              ? false
+              : `Bubblewrap cannot start: ${probe.error?.message ?? (probe.stderr.trim() || `status ${probe.status}, signal ${probe.signal}`)}`;
+          })()
+        : "Lean checks require Linux and LEAN_PLUGIN_TOOLCHAIN.";
+    await context.test(
+      "returns a structured passed result",
+      { skip: proofSkip },
+      async () => {
+        await withClient(LEAN_PLUGIN_TOOLCHAIN, async (client) => {
+          await checkResult(client, "lean_diagnostics", "passed");
+        });
+      }
+    );
+    await context.test(
+      "returns a structured failed result",
+      { skip: proofSkip },
+      async () => {
+        await withClient(LEAN_PLUGIN_TOOLCHAIN, async (client) => {
+          await writeFile(
+            path.join(project, "Fixture.lean"),
+            "theorem falseClaim : False := sorry\n"
+          );
+          await checkResult(client, "lean_verify", "failed");
+        });
+      }
+    );
   }
 );

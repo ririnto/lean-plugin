@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
   cp,
@@ -212,12 +212,46 @@ await test(
         ),
         ["lean version"]
       );
-      if (process.env.LEAN_PLUGIN_TOOLCHAIN !== undefined) {
-        assert.match(trace, /^\[lean-plugin\] lean version exited 65\b/mu);
-      }
     } else {
       assert.equal(trace, "");
     }
+    await context.test(
+      "reports the Lean version probe exit code",
+      {
+        skip:
+          process.platform === "linux" &&
+          (process.env.LEAN_PLUGIN_TOOLCHAIN ?? "") !== ""
+            ? (() => {
+                const probe = spawnSync(
+                  "/usr/bin/bwrap",
+                  [
+                    "--unshare-all",
+                    "--die-with-parent",
+                    "--new-session",
+                    "--ro-bind",
+                    "/usr",
+                    "/usr",
+                    "--ro-bind",
+                    "/lib",
+                    "/lib",
+                    "--ro-bind-try",
+                    "/lib64",
+                    "/lib64",
+                    "--",
+                    "/usr/bin/true"
+                  ],
+                  { encoding: "utf-8", timeout: 5000 }
+                );
+                return probe.status === 0
+                  ? false
+                  : `Bubblewrap cannot start: ${probe.error?.message ?? (probe.stderr.trim() || `status ${probe.status}, signal ${probe.signal}`)}`;
+              })()
+            : "Lean checks require Linux and LEAN_PLUGIN_TOOLCHAIN."
+      },
+      () => {
+        assert.match(trace, /^\[lean-plugin\] lean version exited 65\b/mu);
+      }
+    );
     assert.equal(
       await withServer(executable, {}, context.signal, verifyWithoutArguments),
       ""
