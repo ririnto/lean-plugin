@@ -53,6 +53,7 @@ const onInputEnd = () => {
 };
 process.stdin.once("end", onInputEnd);
 process.stdin.once("close", onInputEnd);
+process.on("SIGHUP", stopping.resolve);
 process.on("SIGINT", stopping.resolve);
 process.on("SIGTERM", stopping.resolve);
 
@@ -148,6 +149,7 @@ try {
 } finally {
   process.stdin.off("end", onInputEnd);
   process.stdin.off("close", onInputEnd);
+  process.off("SIGHUP", stopping.resolve);
   process.off("SIGINT", stopping.resolve);
   process.off("SIGTERM", stopping.resolve);
 }

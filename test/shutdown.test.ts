@@ -28,6 +28,7 @@ const cases = [
   { name: "stdin EOF drains active checks", action: "eof", code: 0 },
   { name: "SIGTERM drains active checks", action: "SIGTERM", code: 143 },
   { name: "SIGINT drains active checks", action: "SIGINT", code: 130 },
+  { name: "SIGHUP drains active checks", action: "SIGHUP", code: 129 },
   {
     name: "a check completes before ordinary shutdown",
     action: "control",
@@ -61,7 +62,7 @@ const bubblewrapSkip = (): string | false => {
     reason =
       probe.status === 0
         ? false
-        : `Bubblewrap cannot start: ${probe.error?.message ?? probe.stderr.trim()}`;
+        : `Bubblewrap cannot start: ${probe.error?.message ?? (probe.stderr.trim() || `status ${probe.status}, signal ${probe.signal}`)}`;
   }
   return reason;
 };
@@ -175,7 +176,11 @@ const readProcessFile = async (filename: string) => {
     contents = await readFile(filename, "utf-8");
   } catch (error) {
     if (
-      !(error instanceof Error && "code" in error && error.code === "ENOENT")
+      !(
+        error instanceof Error &&
+        "code" in error &&
+        (error.code === "ENOENT" || error.code === "ESRCH")
+      )
     ) {
       throw error;
     }
@@ -265,6 +270,7 @@ const exercise = async (
         signal: timer.signal
       })
     ]);
+  let descendants: { id: number; command: string }[] = [];
   await using cleanup = new AsyncDisposableStack();
   cleanup.defer(async () => {
     try {
@@ -279,6 +285,22 @@ const exercise = async (
         assert.ok(
           graceful || (await waitForExit(deadline)),
           "The installed server is still alive at the test deadline."
+        );
+        await waitFor(
+          async () =>
+            Array.prototype.every.call(
+              await Promise.all(
+                descendants.map(
+                  async ({ id, command }) =>
+                    (await readProcessFile(`/proc/${id}/cmdline`)) !== command
+                )
+              ),
+              Boolean
+            )
+              ? true
+              : null,
+          "the owned toolchain processes to end",
+          Math.min(deadline, performance.now() + 5000)
         );
         assert.ok(
           graceful,
@@ -336,7 +358,7 @@ const exercise = async (
       "both staged checks to start",
       until
     );
-    const descendants = await waitFor(
+    descendants = await waitFor(
       async () => {
         const processes = await Promise.all(
           Array.from(await ownedDescendants(pid), async (id) => ({
@@ -363,22 +385,6 @@ const exercise = async (
       "The installed server did not exit after shutdown."
     );
     assert.deepEqual(await readdir(fixture.staging), []);
-    await waitFor(
-      async () =>
-        Array.prototype.every.call(
-          await Promise.all(
-            descendants.map(
-              async ({ id, command }) =>
-                (await readProcessFile(`/proc/${id}/cmdline`)) !== command
-            )
-          ),
-          Boolean
-        )
-          ? true
-          : null,
-      "the owned toolchain processes to end",
-      Math.min(deadline, performance.now() + 5000)
-    );
     for (const outcome of await Promise.all(pending)) {
       assert.ok(
         outcome instanceof Error,
