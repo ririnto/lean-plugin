@@ -666,11 +666,12 @@ export const runLean = async (
     try {
       const project = await realpath(projectInput);
       signal.throwIfAborted();
-      if (
-        (await stat(project).then((info) => info.isDirectory())) &&
-        project !== "/" &&
-        project !== process.env.HOME
-      ) {
+      const projectInfo = await stat(project);
+      const usableDirectory = [
+        projectInfo.isDirectory(),
+        project !== "/"
+      ].every(Boolean);
+      if (usableDirectory && project !== process.env.HOME) {
         signal.throwIfAborted();
         const source =
           operation.kind === "diagnostics"
@@ -703,6 +704,12 @@ export const runLean = async (
                   : `The Linux sandbox must start official Lean ${leanVersion}.`
               );
         }
+      } else if (usableDirectory) {
+        result = {
+          status: "unavailable",
+          output:
+            "Choose a separate project directory instead of the home directory."
+        };
       }
     } catch {
       signal.throwIfAborted();
