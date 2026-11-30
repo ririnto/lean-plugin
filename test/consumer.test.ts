@@ -486,7 +486,6 @@ await test(
         });
       }
     );
-
     const outside = await call(
       "reject path outside workspace",
       "lean_diagnostics",
