@@ -157,7 +157,7 @@ const diagnostics = async (client: Client, file: string) =>
   );
 
 await test(
-  "the installed verifier identifies a missing Bubblewrap executable",
+  "the installed verifier reports Bubblewrap and Lean environment failures",
   {
     skip: process.platform !== "linux" && "The verifier requires Linux.",
     timeout: testTimeout
@@ -184,9 +184,13 @@ await test(
           { encoding: "utf-8", timeout: 5000 }
         )
       : null;
-    if (probe !== null && probe.status !== 0) {
+    const startupDiagnostic =
+      probe?.status === 1 && probe.stderr.startsWith("bwrap:")
+        ? probe.stderr.split("\n", 1).join("").trimEnd()
+        : null;
+    if (probe !== null && probe.status !== 0 && startupDiagnostic === null) {
       context.skip(
-        `Bubblewrap cannot start: ${probe.error?.message ?? probe.stderr.trim()}`
+        `Bubblewrap probe produced no startup diagnostic: ${probe.error?.message ?? (probe.stderr.trim() || `status ${probe.status}, signal ${probe.signal}`)}`
       );
     } else {
       const fixture = await mkdtemp("/tmp/lean-environment-feedback-");
@@ -216,6 +220,11 @@ await test(
       const command = await installCommand(fixture);
       await context.test(
         "missing Bubblewrap names its expected path",
+        {
+          skip:
+            startupDiagnostic !== null &&
+            `The missing-executable fixture requires a working sandbox: ${startupDiagnostic}`
+        },
         async () => {
           await withInstalledClient(
             probe === null ? command : bubblewrap,
@@ -267,8 +276,48 @@ await test(
         }
       );
       await context.test(
+        "a Bubblewrap startup failure retains the sandbox diagnostic",
+        {
+          skip:
+            startupDiagnostic === null &&
+            (probe === null
+              ? `Bubblewrap is missing at ${bubblewrap}.`
+              : "Bubblewrap starts on this host.")
+        },
+        async () => {
+          assert.ok(startupDiagnostic !== null);
+          await withInstalledClient(
+            command,
+            [],
+            fixture,
+            deadline,
+            async (client) => {
+              const invalid = await diagnostics(client, "Missing.txt");
+              assert.deepEqual(invalid.structuredContent, {
+                status: "invalid_input",
+                output:
+                  "Choose an existing project-relative .lean file without symlink components."
+              });
+              assert.equal(invalid.isError, true);
+              const unavailable = await diagnostics(client, "Fixture.lean");
+              assert.deepEqual(unavailable.structuredContent, {
+                status: "unavailable",
+                output: `Bubblewrap could not start the Linux sandbox.\n${startupDiagnostic}`
+              });
+              assert.equal(unavailable.isError, true);
+            }
+          );
+        }
+      );
+      await context.test(
         "a working Bubblewrap starts the Lean probe and diagnostics",
-        { skip: probe === null && `Bubblewrap is missing at ${bubblewrap}.` },
+        {
+          skip:
+            probe === null
+              ? `Bubblewrap is missing at ${bubblewrap}.`
+              : startupDiagnostic !== null &&
+                `Bubblewrap cannot start: ${startupDiagnostic}`
+        },
         async () => {
           await withInstalledClient(
             command,
@@ -292,6 +341,16 @@ await test(
                 output: "The Linux sandbox must start official Lean 4.36.0."
               });
               assert.equal(wrongVersion.isError, true);
+              await writeFile(
+                path.join(bin, "lean"),
+                "#!/bin/sh\nprintf 'Unexpected Lean probe result.\\n' >&2\nexit 1\n"
+              );
+              const failedLean = await diagnostics(client, "Fixture.lean");
+              assert.deepEqual(failedLean.structuredContent, {
+                status: "unavailable",
+                output: "The Linux sandbox must start official Lean 4.36.0."
+              });
+              assert.equal(failedLean.isError, true);
             }
           );
         }
