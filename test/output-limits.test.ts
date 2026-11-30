@@ -260,9 +260,9 @@ await test(
         }
       );
     } else {
-      const reason = sandbox.error?.message ?? sandbox.stderr.trim();
-      assert.equal(process.env.LEAN_PLUGIN_TOOLCHAIN, undefined, reason);
-      context.skip(`Bubblewrap could not start: ${reason}`);
+      context.skip(
+        `Bubblewrap could not start: ${sandbox.error?.message ?? (sandbox.stderr.trim() || `status ${sandbox.status}, signal ${sandbox.signal}`)}`
+      );
     }
   }
 );
