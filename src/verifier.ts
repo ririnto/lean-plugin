@@ -1,4 +1,3 @@
-import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { addAbortListener } from "node:events";
@@ -30,6 +29,7 @@ interface Result {
 interface CommandResult {
   readonly code: number | null;
   readonly missingExecutable: boolean;
+  readonly sandboxStartupFailed: boolean;
   readonly sandboxStartupNotice: string | null;
   readonly timeoutNotice: string | null;
   readonly output: string;
@@ -221,33 +221,6 @@ const captureOutput = (collectDiagnostics: boolean, reservedBytes: number) => {
   };
 };
 
-const observeSandboxOutput = (
-  child: ChildProcess,
-  stdout: ReturnType<typeof captureOutput>,
-  stderr: ReturnType<typeof captureOutput>
-) => {
-  child.stdout?.on("data", stdout.append);
-  child.stderr?.on("data", stderr.append);
-  const status = Buffer.alloc(1024);
-  let statusLength = 0;
-  child.stdio[3]?.on("data", (chunk: Buffer) => {
-    statusLength += chunk.copy(status, statusLength);
-  });
-  return (code: number | null, stderrText: string) =>
-    code !== null &&
-    code !== 0 &&
-    !status
-      .toString("utf-8", 0, statusLength)
-      .split("\n")
-      .some(
-        (line) =>
-          /^\{\s*"exit-code":\s*(?<reported>\d+)\s*\}$/u.exec(line)?.groups
-            ?.reported === String(code)
-      )
-      ? `Bubblewrap could not start the Linux sandbox.\n${stderrText.split("\n", 1).join("")}`.trimEnd()
-      : null;
-};
-
 const execute = async (
   phase: Phase,
   args: readonly string[],
@@ -268,7 +241,20 @@ const execute = async (
     Buffer.byteLength(outputSuffix) + Number(outputSuffix !== "");
   const stdout = captureOutput(collectDiagnostics, reservedBytes);
   const stderr = captureOutput(collectDiagnostics, reservedBytes);
-  const sandboxStartupNotice = observeSandboxOutput(child, stdout, stderr);
+  const status = Buffer.alloc(1024);
+  let statusLength = 0;
+  for (const [stream, append] of [
+    [child.stdout, stdout.append],
+    [child.stderr, stderr.append],
+    [
+      child.stdio[3],
+      (chunk: Buffer) => {
+        statusLength += chunk.copy(status, statusLength);
+      }
+    ]
+  ] as const) {
+    stream?.on("data", append);
+  }
   const stop = () => {
     const { pid, exitCode, signalCode } = child;
     if (pid !== undefined && exitCode === null && signalCode === null) {
@@ -307,7 +293,7 @@ const execute = async (
   }
   signal.throwIfAborted();
   const resultCode = timedOut || childFailed ? null : code;
-  const failed = resultCode !== null && resultCode !== 0 && resultCode !== 2;
+  const failed = ![null, 0, 2].includes(resultCode);
   const stdoutText = stdout.text(failed);
   const stderrText = stderr.text(failed);
   const output = `${stdoutText}${
@@ -331,10 +317,28 @@ const execute = async (
           : ""
       }`
     : null;
+  const sandboxStartupFailed = [
+    resultCode !== null,
+    resultCode !== 0,
+    !status
+      .toString("utf-8", 0, statusLength)
+      .split("\n")
+      .some(
+        (line) =>
+          /^\{\s*"exit-code":\s*(?<reported>\d+)\s*\}$/u.exec(line)?.groups
+            ?.reported === String(resultCode)
+      )
+  ].every(Boolean);
   return {
     code: resultCode,
     missingExecutable: !timedOut && missingExecutable,
-    sandboxStartupNotice: sandboxStartupNotice(resultCode, stderrText),
+    sandboxStartupFailed,
+    sandboxStartupNotice: [
+      phase === "lean version",
+      sandboxStartupFailed
+    ].every(Boolean)
+      ? `Bubblewrap could not start the Linux sandbox.\n${stderrText.split("\n", 1).join("")}`.trimEnd()
+      : null,
     timeoutNotice,
     output: [
       resultCode === null
@@ -611,7 +615,7 @@ const checkPackage = async (
         digest = null;
       }
     }
-    const { code, output, sandboxStartupNotice } = await execute(
+    const { code, output, sandboxStartupFailed } = await execute(
       source === null ? "lake check" : "lake diagnostics",
       [
         ...namespace,
@@ -632,7 +636,7 @@ const checkPackage = async (
     let status: Result["status"] = "failed";
     if (code === 0) {
       status = "passed";
-    } else if (code === null || code === 2 || sandboxStartupNotice !== null) {
+    } else if (code === null || code === 2 || sandboxStartupFailed) {
       status = "unavailable";
     }
     return { status, output };

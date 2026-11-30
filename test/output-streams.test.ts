@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync } from "node:fs";
 import {
   copyFile,
   cp,
@@ -126,9 +125,17 @@ await test(
   "Lean diagnostics preserve the boundary between stdout and stderr",
   {
     skip:
-      (process.platform !== "linux" && "Lean diagnostics require Linux.") ||
-      (!existsSync("/usr/bin/bwrap") &&
-        "Bubblewrap is absent at /usr/bin/bwrap."),
+      process.platform === "linux"
+        ? (() => {
+            const probe = spawnSync("/usr/bin/bwrap", ["--version"], {
+              encoding: "utf-8",
+              timeout: 5000
+            });
+            return probe.status === 0
+              ? false
+              : `Cannot execute /usr/bin/bwrap: ${probe.error?.message ?? (probe.stderr.trim() || `status ${probe.status}, signal ${probe.signal}`)}`;
+          })()
+        : "Lean diagnostics require Linux.",
     timeout: testTimeout
   },
   async (context) => {
