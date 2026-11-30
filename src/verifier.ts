@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { addAbortListener } from "node:events";
@@ -220,6 +221,33 @@ const captureOutput = (collectDiagnostics: boolean, reservedBytes: number) => {
   };
 };
 
+const observeSandboxOutput = (
+  child: ChildProcess,
+  stdout: ReturnType<typeof captureOutput>,
+  stderr: ReturnType<typeof captureOutput>
+) => {
+  child.stdout?.on("data", stdout.append);
+  child.stderr?.on("data", stderr.append);
+  const status = Buffer.alloc(1024);
+  let statusLength = 0;
+  child.stdio[3]?.on("data", (chunk: Buffer) => {
+    statusLength += chunk.copy(status, statusLength);
+  });
+  return (code: number | null, stderrText: string) =>
+    code !== null &&
+    code !== 0 &&
+    !status
+      .toString("utf-8", 0, statusLength)
+      .split("\n")
+      .some(
+        (line) =>
+          /^\{\s*"exit-code":\s*(?<reported>\d+)\s*\}$/u.exec(line)?.groups
+            ?.reported === String(code)
+      )
+      ? `Bubblewrap could not start the Linux sandbox.\n${stderrText.split("\n", 1).join("")}`.trimEnd()
+      : null;
+};
+
 const execute = async (
   phase: Phase,
   args: readonly string[],
@@ -229,15 +257,18 @@ const execute = async (
   signal.throwIfAborted();
   const started = performance.now();
   tracePhase(`${phase} started (limit ${phaseTimeout[phase]} ms)`);
-  const child = spawn(bubblewrap, args, { detached: true, env: {} });
+  const child = spawn(bubblewrap, ["--json-status-fd", "3", ...args], {
+    detached: true,
+    env: {},
+    stdio: ["pipe", "pipe", "pipe", "pipe"]
+  });
   const collectDiagnostics =
     phase === "lake check" || phase === "lake diagnostics";
   const reservedBytes =
     Buffer.byteLength(outputSuffix) + Number(outputSuffix !== "");
   const stdout = captureOutput(collectDiagnostics, reservedBytes);
   const stderr = captureOutput(collectDiagnostics, reservedBytes);
-  child.stdout.on("data", stdout.append);
-  child.stderr.on("data", stderr.append);
+  const sandboxStartupNotice = observeSandboxOutput(child, stdout, stderr);
   const stop = () => {
     const { pid, exitCode, signalCode } = child;
     if (pid !== undefined && exitCode === null && signalCode === null) {
@@ -303,14 +334,7 @@ const execute = async (
   return {
     code: resultCode,
     missingExecutable: !timedOut && missingExecutable,
-    sandboxStartupNotice: [
-      phase === "lean version",
-      resultCode === 1,
-      stdoutText.trim() === "",
-      stderrText.startsWith("bwrap:")
-    ].every(Boolean)
-      ? `Bubblewrap could not start the Linux sandbox.\n${stderrText.split("\n", 1).join("").trimEnd()}`
-      : null,
+    sandboxStartupNotice: sandboxStartupNotice(resultCode, stderrText),
     timeoutNotice,
     output: [
       resultCode === null
@@ -587,7 +611,7 @@ const checkPackage = async (
         digest = null;
       }
     }
-    const { code, output } = await execute(
+    const { code, output, sandboxStartupNotice } = await execute(
       source === null ? "lake check" : "lake diagnostics",
       [
         ...namespace,
@@ -608,7 +632,7 @@ const checkPackage = async (
     let status: Result["status"] = "failed";
     if (code === 0) {
       status = "passed";
-    } else if (code === null || code === 2 || output.startsWith("bwrap:")) {
+    } else if (code === null || code === 2 || sandboxStartupNotice !== null) {
       status = "unavailable";
     }
     return { status, output };
