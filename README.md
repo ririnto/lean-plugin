@@ -11,28 +11,78 @@ The package does not ship or download any of the following:
 ## Configure the server
 
 1. On Linux, install Bubblewrap at `/usr/bin/bwrap`.
-   Provision the [official Lean 4.36.0 Linux release][release].
-   Use the unpacked release directory, not an elan shim.
-2. Prepare one approved Lake workspace and its manifest.
-   Do this before allowing the adapter to run.
-   Keep these items out of the workspace:
 
-   - Tokens
-   - Environment files
-   - Sockets
-   - Unrelated source
+   - Provision the [official Lean 4.36.0 Linux release][release].
+   - Use the unpacked release directory, not an elan shim.
+
+2. Prepare one approved Lake workspace and its manifest.
+
+   - Do this before allowing the adapter to run.
+   - Keep these items out of the workspace:
+
+     - Tokens
+     - Environment files
+     - Sockets
+     - Unrelated source
 
 3. Install the package with Node.js 24 or later.
-   Configure your MCP client to start the installed `lean-plugin` executable.
-   Set these environment variables:
 
-   - `LEAN_PLUGIN_PROJECT`: Absolute path to the approved Lake workspace root.
-   - `LEAN_PLUGIN_TOOLCHAIN`: Absolute path to the unpacked Lean Linux release.
+   - Configure your MCP client to start the installed `lean-plugin` executable.
+   - Set these environment variables:
+
+     - `LEAN_PLUGIN_PROJECT`: Absolute path to the approved Lake workspace root.
+     - `LEAN_PLUGIN_TOOLCHAIN`: Absolute path to the unpacked Lean Linux release.
+
+This example uses the MCP TypeScript SDK to connect over stdio.
+It runs verification with a 300-second client timeout.
+Create a local npm package and install both dependencies in it.
+
+```sh
+npm init -y
+npm install @ririnto/lean-plugin @modelcontextprotocol/client
+npm pkg set 'scripts.verify-lean=node lean-client.mjs'
+```
+
+Replace both path placeholders with absolute paths.
+Save the example as `lean-client.mjs` in the local npm package.
+
+```js
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+
+const client = new Client({ name: "lean-client", version: "1.0.0" });
+
+try {
+  await client.connect(
+    new StdioClientTransport({
+      command: "lean-plugin",
+      env: {
+        LEAN_PLUGIN_PROJECT: "<approved Lake workspace root>",
+        LEAN_PLUGIN_TOOLCHAIN: "<unpacked Lean Linux release root>"
+      }
+    })
+  );
+  console.log(
+    await client.callTool(
+      { name: "lean_verify", arguments: {} },
+      { timeout: 300_000 }
+    )
+  );
+} finally {
+  await client.close();
+}
+```
+
+Run the npm script so npm puts the local `lean-plugin` executable on `PATH`.
+
+```sh
+npm run verify-lean
+```
 
 Lean core and Std are the verified default.
 Mathlib support through the offline MCP is unverified.
 The server runs Lake without network access.
-It excludes `.git` metadata from its workspace copy.
+See [what the check copies](#what-a-verification-result-covers).
 A populated `.lake/packages` alone does not verify dependency resolution.
 A build cache alone does not verify dependency resolution either.
 
@@ -42,35 +92,72 @@ Use a whole number of seconds from 240 to 600.
 An invalid setting prevents the server from starting.
 This setting does not change diagnostics or sandbox probe limits.
 Add 25 seconds to the selected limit to account for sandbox probes.
-Set the MCP client timeout higher than that sum.
+For direct tool calls, set the MCP client timeout above that sum.
+Allow extra time for copying the workspace.
 A server-side timeout returns `unavailable`.
 
 For local editing, use elan and the [official Lean 4 extension for VS Code][editor].
 The server needs Linux isolation and the exact toolchain for verification.
-If either is missing, it reports verification as unavailable.
-It does not run Lean directly as a fallback.
+On a host other than Linux, verification returns `unavailable`.
+The server runs checks only inside the required sandbox.
 
 ## Tools
 
-- `lean_diagnostics`: Pass a project-relative `.lean` path as `file`.
-  Get Lake elaboration diagnostics, not a proof certificate.
-- `lean_verify`: Pass an empty object.
-  Get Lake's kernel replay and standard-axiom check for the default targets.
+- While editing a file, use `lean_diagnostics` with a project-relative `.lean`
+  path in `file`.
+- Before relying on a proof, use `lean_verify` with `{}`.
 
-Both tools return one MCP text item in `content`.
-Parse `content[0].text` as JSON to read `status` and `output`.
+Diagnostics return Lake's elaboration messages for that file.
+A successful diagnostic check proves no theorem.
+Verification uses Lake to replay the default targets' proofs against the kernel.
+It also checks standard axioms on those targets.
+
+Both tools return `status` and `output` in `structuredContent`.
+They advertise the result schema in `tools/list`.
+The single MCP text item in `content[0].text` carries the same result as JSON.
 The outer MCP result sets `isError` to `true` for every status except `passed`.
 Read `status` to distinguish a rejected check from an unavailable verifier.
 
-| Status | Meaning |
-| --- | --- |
-| `passed` | The requested check succeeded. |
-| `failed` | Lean or Lake ran and rejected the input. |
-| `unavailable` | Neither a proof failure nor a pass. |
-| `invalid_input` | The file is not eligible for diagnostics. |
+The MCP client receives `output` text, which can include local paths.
+A path printed by Lean or Lake can be a copied symbolic link's target.
 
-Use your agent environment's Lean skill to choose a check.
-It also explains how to relate a proof to implementation behavior.
+| Status | Reading and action |
+| --- | --- |
+| `passed` | Use the successful result within the requested check's scope. |
+| `failed` | Read `output` to fix what Lean or Lake rejected before retrying. |
+| `unavailable` | Restore the required environment before rerunning the check. |
+| `invalid_input` | Retry with an eligible project-relative `.lean` file. |
+
+`lean_diagnostics` rejects any requested path with a symbolic link component.
+Diagnostics reject ineligible paths before checking the verifier's availability.
+If the approved project is accessible, diagnostics also check the file there.
+
+## What a verification result covers
+
+The server makes a separate copy of the workspace for each check.
+The recursive copy skips entries named `.git` and anything under them.
+The copy includes existing `.lake` contents under the same rules.
+Symbolic links stay links in the copy.
+The sandbox determines which targets those links can reach.
+
+Each check writes its workspace output files to its own copy.
+The server removes the copy and those files when the check ends.
+
+Each result covers the workspace copy made when the check starts.
+Edits during copying can leave files from different points in time in the copy.
+The result identifies no Git commit.
+It provides no proof about files in the original workspace.
+Run verification again to check later edits.
+
+### Identify the copied diagnostics file
+
+Set `LEAN_PLUGIN_DIAGNOSTICS_SHA256=1` at server startup.
+This setting adds a SHA-256 digest to `lean_diagnostics` output.
+The server hashes the requested file in the staged copy before it starts diagnostics.
+The digest appears when the server can verify and read the staged regular file.
+The digest identifies those copied file bytes alone.
+Its scope excludes imports, toolchain files, and other Lean inputs.
+Its scope also excludes the current workspace and an atomic snapshot.
 
 ## Thread verification report
 

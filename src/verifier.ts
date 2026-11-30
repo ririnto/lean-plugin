@@ -1,8 +1,10 @@
-import { execFile } from "node:child_process";
-import type { ExecFileException } from "node:child_process";
-import { cp, mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { addAbortListener } from "node:events";
+import { constants } from "node:fs";
+import { cp, lstat, mkdtemp, open, realpath, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
+import { stripVTControlCharacters } from "node:util";
 
 const bubblewrap = "/usr/bin/bwrap";
 const leanVersion = "4.36.0";
@@ -26,6 +28,10 @@ interface Result {
 
 interface CommandResult {
   readonly code: number | null;
+  readonly missingExecutable: boolean;
+  readonly sandboxStartupFailed: boolean;
+  readonly sandboxStartupNotice: string | null;
+  readonly timeoutNotice: string | null;
   readonly output: string;
 }
 
@@ -61,48 +67,283 @@ const tracePhase = (message: string) => {
   }
 };
 
-const execute = promisify(
-  (
-    phase: Phase,
-    args: readonly string[],
-    done: (error: null, result: CommandResult) => void
-  ) => {
-    const started = performance.now();
-    tracePhase(`${phase} started (limit ${phaseTimeout[phase]} ms)`);
-    const onExit = (
-      error: ExecFileException | null,
-      stdout: string,
-      stderr: string
-    ) => {
-      const output = `${stdout}${stderr}`.trim();
-      const elapsed = Math.round(performance.now() - started);
-      if (error !== null && typeof error.code !== "number") {
-        tracePhase(`${phase} did not complete (${elapsed} ms)`);
-        done(null, {
-          code: null,
-          output:
-            `${phase} could not start or exceeded its execution limits.\n${output.slice(-2048)}`.trim()
-        });
+const truncationNotice = "[output truncated]";
+const diagnosticHeader =
+  /^(?:error:|[^\r\n]+\.lean:\d+:\d+(?:[-:]\d+:\d+)?: error(?:\[[\w.]+\]|\([\w.]+\))?:)/u;
+
+const diagnosticBudget = 48 * 1024;
+const diagnosticLineBytes = 1024;
+const diagnosticLines = 3;
+const clippedLineNotice = Buffer.from(" [diagnostic line truncated]");
+
+const captureDiagnostics = (headSize: number) => {
+  const retained = Buffer.alloc(diagnosticBudget);
+  const line = Buffer.alloc(diagnosticLineBytes);
+  const record = Buffer.alloc(
+    diagnosticLines * (line.length + clippedLineNotice.length + 1)
+  );
+  let used = 0;
+  let dropped = 0;
+  let recordSize = 0;
+  let recordLines = 0;
+  let position = 0;
+  let lineStart = 0;
+  let length = 0;
+  let middleEnd = Number.POSITIVE_INFINITY;
+  const finishRecord = () => {
+    if (recordSize > 0) {
+      if (recordSize <= retained.length - used) {
+        used += record.copy(retained, used, 0, recordSize);
       } else {
-        const code = typeof error?.code === "number" ? error.code : 0;
-        tracePhase(`${phase} exited ${code} (${elapsed} ms)`);
-        done(null, { code, output });
+        dropped += 1;
       }
-    };
-    execFile(
-      bubblewrap,
-      args,
-      {
-        encoding: "utf-8",
-        env: {},
-        killSignal: "SIGKILL",
-        maxBuffer: 512 * 1024,
-        timeout: phaseTimeout[phase]
-      },
-      onExit
+      recordSize = 0;
+      recordLines = 0;
+    }
+  };
+  const finishLine = () => {
+    const header = diagnosticHeader.test(
+      stripVTControlCharacters(line.toString("utf-8", 0, length))
     );
+    if (header) {
+      finishRecord();
+    }
+    if (
+      (header && position > headSize && lineStart < middleEnd) ||
+      recordSize > 0
+    ) {
+      recordSize += line.copy(record, recordSize, 0, length);
+      if (position - lineStart > line.length) {
+        recordSize += clippedLineNotice.copy(record, recordSize);
+      }
+      record[recordSize] = 10;
+      recordSize += 1;
+      recordLines += 1;
+      if (recordLines === diagnosticLines) {
+        finishRecord();
+      }
+    }
+    length = 0;
+    lineStart = position + 1;
+  };
+  const append = (chunk: Buffer) => {
+    let offset = 0;
+    while (offset < chunk.length) {
+      const newline = chunk.indexOf(10, offset);
+      const end = newline === -1 ? chunk.length : newline;
+      length += chunk.copy(
+        line,
+        length,
+        offset,
+        Math.min(end, offset + line.length - length)
+      );
+      position += end - offset;
+      if (newline === -1) {
+        offset = end;
+      } else {
+        finishLine();
+        position += 1;
+        offset = end + 1;
+      }
+    }
+  };
+  return {
+    append,
+    text(tailStart: Buffer, tailEnd: Buffer) {
+      middleEnd = position;
+      append(tailStart);
+      append(tailEnd);
+      if (length > 0) {
+        finishLine();
+      }
+      finishRecord();
+      return used === 0 && dropped === 0
+        ? ""
+        : `\n[retained diagnostics]\n${retained.toString("utf-8", 0, used)}${
+            dropped === 0
+              ? ""
+              : `[diagnostics dropped by byte budget: ${dropped}]\n`
+          }[end retained diagnostics]`;
+    }
+  };
+};
+
+const captureOutput = (collectDiagnostics: boolean, reservedBytes: number) => {
+  const buffer = Buffer.alloc(512 * 1024 - reservedBytes);
+  const headSize = 64 * 1024;
+  const tail = buffer.subarray(headSize);
+  const diagnostics = collectDiagnostics ? captureDiagnostics(headSize) : null;
+  let headLength = 0;
+  let tailLength = 0;
+  let tailOffset = 0;
+  let truncated = false;
+  return {
+    get truncated() {
+      return truncated;
+    },
+    append: (chunk: Buffer) => {
+      const headBytes = chunk.copy(
+        buffer,
+        headLength,
+        0,
+        Math.min(chunk.length, headSize - headLength)
+      );
+      headLength += headBytes;
+      const remaining = chunk.subarray(headBytes);
+      const evicted = tailLength + remaining.length - tail.length;
+      diagnostics?.append(chunk.subarray(0, headBytes));
+      if (diagnostics !== null && evicted > 0) {
+        const oldest = tailLength === tail.length ? tailOffset : 0;
+        const fromTail = Math.min(evicted, tailLength);
+        const first = Math.min(fromTail, tail.length - oldest);
+        diagnostics.append(tail.subarray(oldest, oldest + first));
+        diagnostics.append(tail.subarray(0, fromTail - first));
+        diagnostics.append(remaining.subarray(0, evicted - fromTail));
+      }
+      truncated ||= evicted > 0;
+      tailLength = Math.min(tailLength + remaining.length, tail.length);
+      const retained = remaining.subarray(-tail.length);
+      const first = Math.min(retained.length, tail.length - tailOffset);
+      retained.copy(tail, tailOffset, 0, first);
+      retained.copy(tail, 0, first);
+      tailOffset = (tailOffset + retained.length) % tail.length;
+    },
+    text(failed: boolean) {
+      const parts = truncated
+        ? ([tail.subarray(tailOffset), tail.subarray(0, tailOffset)] as const)
+        : null;
+      return parts === null
+        ? buffer.toString("utf-8", 0, headLength + tailLength)
+        : `${buffer.toString("utf-8", 0, headSize)}\n${truncationNotice}${
+            failed ? (diagnostics?.text(...parts) ?? "") : ""
+          }\n${Buffer.concat(parts).toString("utf-8")}`;
+    }
+  };
+};
+
+const execute = async (
+  phase: Phase,
+  args: readonly string[],
+  signal: AbortSignal,
+  outputSuffix = ""
+): Promise<CommandResult> => {
+  signal.throwIfAborted();
+  const started = performance.now();
+  tracePhase(`${phase} started (limit ${phaseTimeout[phase]} ms)`);
+  const child = spawn(bubblewrap, ["--json-status-fd", "3", ...args], {
+    detached: true,
+    env: {},
+    stdio: ["pipe", "pipe", "pipe", "pipe"]
+  });
+  const collectDiagnostics = ["lake check", "lake diagnostics"].includes(phase);
+  const reservedBytes =
+    Buffer.byteLength(outputSuffix) + Number(outputSuffix !== "");
+  const stdout = captureOutput(collectDiagnostics, reservedBytes);
+  const stderr = captureOutput(collectDiagnostics, reservedBytes);
+  const status = Buffer.alloc(1024);
+  let statusLength = 0;
+  child.stdout?.on("data", stdout.append);
+  child.stderr?.on("data", stderr.append);
+  child.stdio[3]?.on("data", (chunk: Buffer) => {
+    statusLength += chunk.copy(status, statusLength);
+  });
+  const stop = () => {
+    const { pid, exitCode, signalCode } = child;
+    if (pid !== undefined && exitCode === null && signalCode === null) {
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch (error) {
+        if (
+          !(error instanceof Error && "code" in error && error.code === "ESRCH")
+        ) {
+          child.kill("SIGKILL");
+        }
+      }
+    }
+  };
+  let childFailed = false;
+  let missingExecutable = false;
+  const onError = (error: Error) => {
+    childFailed = true;
+    missingExecutable = "code" in error && error.code === "ENOENT";
+  };
+  child.on("error", onError);
+  const closed = Promise.withResolvers<number | null>();
+  child.once("close", closed.resolve);
+  using cancellation = addAbortListener(signal, stop);
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    stop();
+  }, phaseTimeout[phase]);
+  let code: number | null = null;
+  try {
+    code = await closed.promise;
+  } finally {
+    clearTimeout(timeout);
+    child.off("error", onError);
   }
-);
+  signal.throwIfAborted();
+  const resultCode = timedOut || childFailed ? null : code;
+  const failed = ![null, 0, 2].includes(resultCode);
+  const stdoutText = stdout.text(failed);
+  const stderrText = stderr.text(failed);
+  const output = `${stdoutText}${
+    stdoutText !== "" &&
+    stderrText !== "" &&
+    !stdoutText.endsWith("\n") &&
+    !stderrText.startsWith("\n")
+      ? "\n"
+      : ""
+  }${stderrText}`.trim();
+  const elapsed = Math.round(performance.now() - started);
+  tracePhase(
+    resultCode === null
+      ? `${phase} did not complete (${elapsed} ms)`
+      : `${phase} exited ${resultCode} (${elapsed} ms)`
+  );
+  const timeoutNotice = timedOut
+    ? `${phase} timed out after ${phaseTimeout[phase] / 1000} seconds.${
+        phase === "lake check"
+          ? ` Set LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS to a whole number from ${defaultLakeCheckSeconds} to ${maxLakeCheckSeconds} seconds to change this limit.`
+          : ""
+      }`
+    : null;
+  const sandboxStartupFailed = [
+    resultCode !== null,
+    resultCode !== 0,
+    !status
+      .toString("utf-8", 0, statusLength)
+      .split("\n")
+      .some(
+        (line) =>
+          /^\{\s*"exit-code":\s*(?<reported>\d+)\s*\}$/u.exec(line)?.groups
+            ?.reported === String(resultCode)
+      )
+  ].every(Boolean);
+  return {
+    code: resultCode,
+    missingExecutable: !timedOut && missingExecutable,
+    sandboxStartupFailed,
+    sandboxStartupNotice: [
+      phase === "lean version",
+      sandboxStartupFailed
+    ].every(Boolean)
+      ? `Bubblewrap could not start the Linux sandbox.\n${stderrText.split("\n", 1).join("")}`.trimEnd()
+      : null,
+    timeoutNotice,
+    output: [
+      resultCode === null
+        ? `${timeoutNotice ?? `${phase} could not start or was interrupted.`}\n${
+            stdout.truncated || stderr.truncated ? `${truncationNotice}\n` : ""
+          }${output.slice(-(2048 - reservedBytes))}`.trim()
+        : output,
+      outputSuffix
+    ]
+      .filter(Boolean)
+      .join("\n")
+  };
+};
 
 const nestedPath = (root: string, descendant: string) => {
   const child = path.relative(root, descendant);
@@ -114,21 +355,49 @@ const nestedPath = (root: string, descendant: string) => {
   );
 };
 
+const eligibleRequest = (file: string) =>
+  !path.isAbsolute(file) &&
+  file.endsWith(".lean") &&
+  !file.includes("\0") &&
+  !file
+    .split(process.platform === "win32" ? /[/\\]/u : path.sep)
+    .includes("..");
+
+const usesOrdinaryComponents = async (
+  parent: string,
+  [entry, ...rest]: string[]
+): Promise<boolean> => {
+  if (entry === undefined) {
+    return true;
+  }
+  const current = path.join(parent, entry);
+  return (
+    !(await lstat(current).then((info) => info.isSymbolicLink())) &&
+    (await usesOrdinaryComponents(current, rest))
+  );
+};
+
 const canonicalSource = async (project: string, file: string) => {
   const source = path.join(project, file);
-  if (
-    path.isAbsolute(file) ||
-    !file.endsWith(".lean") ||
-    !nestedPath(project, source)
-  ) {
+  try {
+    if (
+      nestedPath(project, source) &&
+      (await usesOrdinaryComponents(
+        project,
+        path.relative(project, source).split(path.sep)
+      ))
+    ) {
+      const canonical = await realpath(source);
+      if (canonical === source) {
+        return (await stat(canonical).then((info) => info.isFile()))
+          ? `/project/${path.relative(project, canonical)}`
+          : null;
+      }
+    }
+  } catch {
     return null;
   }
-  const canonical = await realpath(source).catch(() => null);
-  if (canonical !== source) {
-    return null;
-  }
-  const info = await stat(canonical);
-  return info.isFile() ? `/project/${path.relative(project, canonical)}` : null;
+  return null;
 };
 
 const whichAlternative = "/etc/alternatives/which";
@@ -146,7 +415,6 @@ const namespaceArgs = async (toolchain: string) => {
   return [
     "--unshare-all",
     "--die-with-parent",
-    "--new-session",
     "--clearenv",
     "--proc",
     "/proc",
@@ -185,14 +453,9 @@ const namespaceArgs = async (toolchain: string) => {
   ];
 };
 
-const approvedPaths = async (projectInput: string, toolchainInput: string) => {
-  const [project, toolchain] = await Promise.all([
-    realpath(projectInput),
-    realpath(toolchainInput)
-  ]);
+const approvedToolchain = async (project: string, toolchainInput: string) => {
+  const toolchain = await realpath(toolchainInput);
   if (
-    project === "/" ||
-    project === process.env.HOME ||
     toolchain === "/" ||
     project === toolchain ||
     nestedPath(project, toolchain) ||
@@ -213,81 +476,138 @@ const approvedPaths = async (projectInput: string, toolchainInput: string) => {
       }
     })
   );
-  return { project, toolchain };
+  return toolchain;
 };
 
+const unavailablePhase = (
+  command: CommandResult,
+  fallback: string
+): Result => ({
+  status: "unavailable",
+  output: command.timeoutNotice ?? command.sandboxStartupNotice ?? fallback
+});
+
 const probeProofSandbox = async (
-  namespace: readonly string[]
+  namespace: readonly string[],
+  signal: AbortSignal
 ): Promise<Result | null> => {
-  const lookup = await execute("bubblewrap lookup", [
-    ...namespace,
-    "--",
-    "which",
-    bubblewrap
-  ]);
+  const lookup = await execute(
+    "bubblewrap lookup",
+    [...namespace, "--", "which", bubblewrap],
+    signal
+  );
+  let result: Result | null = null;
   if (lookup.code !== 0 || lookup.output !== bubblewrap) {
-    return {
-      status: "unavailable",
-      output: `Lake cannot resolve Bubblewrap inside the outer sandbox. ${
+    result = unavailablePhase(
+      lookup,
+      `Lake cannot resolve Bubblewrap inside the outer sandbox. ${
         lookup.output
       }`
-    };
+    );
+  } else {
+    const nested = await execute(
+      "nested bubblewrap",
+      [
+        ...namespace,
+        "--",
+        bubblewrap,
+        "--unshare-all",
+        "--die-with-parent",
+        "--new-session",
+        "--ro-bind",
+        "/",
+        "/",
+        "--tmpfs",
+        "/home",
+        "--tmpfs",
+        "/root",
+        "--tmpfs",
+        "/run/user",
+        "--tmpfs",
+        "/run",
+        "--tmpfs",
+        "/var",
+        "--tmpfs",
+        "/tmp",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--chdir",
+        "/",
+        "--",
+        "/bin/true"
+      ],
+      signal
+    );
+    if (nested.code !== 0) {
+      result = unavailablePhase(
+        nested,
+        `Lake's nested Bubblewrap sandbox could not start. ${nested.output}`
+      );
+    }
   }
-
-  const nested = await execute("nested bubblewrap", [
-    ...namespace,
-    "--",
-    bubblewrap,
-    "--unshare-all",
-    "--die-with-parent",
-    "--new-session",
-    "--ro-bind",
-    "/",
-    "/",
-    "--tmpfs",
-    "/home",
-    "--tmpfs",
-    "/root",
-    "--tmpfs",
-    "/run/user",
-    "--tmpfs",
-    "/run",
-    "--tmpfs",
-    "/var",
-    "--tmpfs",
-    "/tmp",
-    "--dev",
-    "/dev",
-    "--proc",
-    "/proc",
-    "--chdir",
-    "/",
-    "--",
-    "/bin/true"
-  ]);
-  return nested.code === 0
-    ? null
-    : {
-        status: "unavailable",
-        output: `Lake's nested Bubblewrap sandbox could not start. ${nested.output}`
-      };
+  return result;
 };
 
 const checkPackage = async (
   project: string,
   namespace: readonly string[],
-  source: string | null
+  source: string | null,
+  signal: AbortSignal
 ): Promise<Result> => {
+  signal.throwIfAborted();
   const staging = await mkdtemp("/tmp/lean-plugin-");
   try {
     const copy = path.join(staging, "project");
     await cp(project, copy, {
       recursive: true,
       verbatimSymlinks: true,
-      filter: (entry) =>
-        !path.relative(project, entry).split(path.sep).includes(".git")
+      filter: (entry) => {
+        signal.throwIfAborted();
+        return !path.relative(project, entry).split(path.sep).includes(".git");
+      }
     });
-    const { code, output } = await execute(
+    let digest: string | null = null;
+    if (source !== null && process.env.LEAN_PLUGIN_DIAGNOSTICS_SHA256 === "1") {
+      const relative = path.relative("/project", source);
+      try {
+        if ((await canonicalSource(copy, relative)) === source) {
+          signal.throwIfAborted();
+          await using file = await open(
+            path.join(copy, relative),
+            constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK
+          );
+          const info = await file.stat();
+          if (info.isFile()) {
+            const hash = createHash("sha256");
+            const stream =
+              info.size === 0
+                ? null
+                : file.createReadStream({
+                    autoClose: false,
+                    end: info.size - 1,
+                    signal
+                  });
+            for await (const chunk of stream ?? []) {
+              if (!Buffer.isBuffer(chunk)) {
+                throw new TypeError(
+                  "Expected bytes from the staged source file."
+                );
+              }
+              hash.update(chunk);
+            }
+            if ((stream?.bytesRead ?? 0) === info.size) {
+              digest = hash.digest("hex");
+            }
+          }
+        }
+      } catch {
+        signal.throwIfAborted();
+        digest = null;
+      }
+    }
+    const { code, output, sandboxStartupFailed } = await execute(
       source === null ? "lake check" : "lake diagnostics",
       [
         ...namespace,
@@ -299,80 +619,109 @@ const checkPackage = async (
         "--",
         "/toolchain/bin/lake",
         ...(source === null ? ["check"] : ["lean", source])
-      ]
+      ],
+      signal,
+      digest === null
+        ? ""
+        : `Copied diagnostics file SHA-256: ${digest}\nThis digest identifies those copied file bytes alone.\nIts scope excludes imports, toolchain files, the current workspace, an atomic snapshot, and the full set of inputs Lean reads.`
     );
+    let status: Result["status"] = "failed";
     if (code === 0) {
-      return { status: "passed", output };
+      status = "passed";
+    } else if (code === null || code === 2 || sandboxStartupFailed) {
+      status = "unavailable";
     }
-    if (code === null || code === 2 || output.startsWith("bwrap:")) {
-      return { status: "unavailable", output };
-    }
-    return { status: "failed", output };
+    return { status, output };
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
 };
 
-export const runLean = async (operation: Operation): Promise<Result> => {
+const invalidSource: Result = {
+  status: "invalid_input",
+  output:
+    "Choose an existing project-relative .lean file without symlink components."
+};
+const missingEnvironment: Result = {
+  status: "unavailable",
+  output:
+    "Configure absolute project and toolchain paths on Linux with Bubblewrap."
+};
+
+export const runLean = async (
+  operation: Operation,
+  signal: AbortSignal
+): Promise<Result> => {
+  signal.throwIfAborted();
   const {
     LEAN_PLUGIN_PROJECT: projectInput = "",
     LEAN_PLUGIN_TOOLCHAIN: toolchainInput = ""
   } = process.env;
-  if (
-    process.platform !== "linux" ||
-    !path.isAbsolute(projectInput) ||
-    !path.isAbsolute(toolchainInput)
-  ) {
-    return {
-      status: "unavailable",
-      output:
-        "Configure absolute project and toolchain paths on Linux with Bubblewrap."
-    };
-  }
-  try {
-    const { project, toolchain } = await approvedPaths(
-      projectInput,
-      toolchainInput
-    );
-    const source =
-      operation.kind === "diagnostics"
-        ? await canonicalSource(project, operation.file)
-        : null;
-    if (operation.kind === "diagnostics" && source === null) {
-      return {
-        status: "invalid_input",
-        output:
-          "Choose an existing project-relative .lean file without symlink components."
-      };
-    }
-    const namespace = await namespaceArgs(toolchain);
-    const probe = await execute("lean version", [
-      ...namespace,
-      "--",
-      "/toolchain/bin/lean",
-      "--version"
-    ]);
-    if (
-      probe.code !== 0 ||
-      !probe.output.startsWith(`Lean (version ${leanVersion},`)
-    ) {
-      return {
-        status: "unavailable",
-        output: `The Linux sandbox must start official Lean ${leanVersion}.`
-      };
-    }
-    if (operation.kind === "verify") {
-      const missing = await probeProofSandbox(namespace);
-      if (missing !== null) {
-        return missing;
+  let result = missingEnvironment;
+  if (operation.kind === "diagnostics" && !eligibleRequest(operation.file)) {
+    result = invalidSource;
+  } else if (path.isAbsolute(projectInput)) {
+    const environmentReady =
+      process.platform === "linux" && path.isAbsolute(toolchainInput);
+    try {
+      const project = await realpath(projectInput);
+      signal.throwIfAborted();
+      const projectInfo = await stat(project);
+      const usableDirectory = [
+        projectInfo.isDirectory(),
+        project !== "/"
+      ].every(Boolean);
+      if (usableDirectory && project !== process.env.HOME) {
+        signal.throwIfAborted();
+        const source =
+          operation.kind === "diagnostics"
+            ? await canonicalSource(project, operation.file)
+            : null;
+        signal.throwIfAborted();
+        if (operation.kind === "diagnostics" && source === null) {
+          result = invalidSource;
+        } else if (environmentReady) {
+          const toolchain = await approvedToolchain(project, toolchainInput);
+          signal.throwIfAborted();
+          const namespace = await namespaceArgs(toolchain);
+          const probe = await execute(
+            "lean version",
+            [...namespace, "--", "/toolchain/bin/lean", "--version"],
+            signal
+          );
+          result = [
+            probe.code === 0,
+            probe.output.startsWith(`Lean (version ${leanVersion},`)
+          ].every(Boolean)
+            ? ((operation.kind === "verify"
+                ? await probeProofSandbox(namespace, signal)
+                : null) ??
+              (await checkPackage(project, namespace, source, signal)))
+            : unavailablePhase(
+                probe,
+                probe.missingExecutable
+                  ? `Bubblewrap is missing at ${bubblewrap}.`
+                  : `The Linux sandbox must start official Lean ${leanVersion}.`
+              );
+        }
+      } else if (usableDirectory) {
+        result = {
+          status: "unavailable",
+          output:
+            "Choose a separate project directory instead of the home directory."
+        };
+      }
+    } catch {
+      signal.throwIfAborted();
+      if (environmentReady) {
+        result = {
+          status: "unavailable",
+          output:
+            "Check the Bubblewrap installation, unpacked Lean release, and prepared Lake workspace."
+        };
       }
     }
-    return await checkPackage(project, namespace, source);
-  } catch {
-    return {
-      status: "unavailable",
-      output:
-        "Check the Bubblewrap installation, unpacked Lean release, and prepared Lake workspace."
-    };
   }
+  signal.throwIfAborted();
+  return result;
 };

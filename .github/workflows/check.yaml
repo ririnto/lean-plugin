@@ -39,3 +39,21 @@ jobs:
         run: |-
           pnpm install --frozen-lockfile
           pnpm run check
+
+  macos-consumer:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+      - name: Check the installed MCP package without Lean
+        run: |
+          pnpm install --frozen-lockfile
+          node --test test/consumer.test.ts test/installed-command.test.ts

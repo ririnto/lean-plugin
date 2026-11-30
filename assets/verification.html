@@ -3,8 +3,14 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>Lean verification</title>
     <style>
+      :root {
+        color-scheme: light dark;
+        background-color: Canvas;
+        color: CanvasText;
+      }
       body {
         font:
           1rem system-ui,
@@ -22,57 +28,74 @@
     <main>
       <h1>Lean verification</h1>
       <p>Run the sandboxed Lake check for this package's default targets.</p>
-      <p id="status" role="status">Waiting for the MCP Apps host…</p>
+      <p id="status" role="status" tabindex="-1">
+        Waiting for the MCP Apps host…
+      </p>
       <button id="verify" type="button" disabled>Verify</button>
+      <button id="stop" type="button" hidden>Stop waiting</button>
       <pre id="output" hidden></pre>
     </main>
     <script>
       const status = document.getElementById("status");
       const button = document.getElementById("verify");
+      const stop = document.getElementById("stop");
       const output = document.getElementById("output");
       let nextId = 1;
       let targetOrigin = "*";
-      let hostReady = false;
-      let pending;
+      let connection = "connecting";
+      let pending = null;
+      let abandoned = false;
 
       const isRecord = (value) =>
         value !== null && typeof value === "object" && !Array.isArray(value);
+      const isReport = (value) =>
+        isRecord(value) &&
+        typeof value.status === "string" &&
+        typeof value.output === "string";
+      const setTheme = (theme) => {
+        document.documentElement.style.colorScheme =
+          theme === "light" || theme === "dark" ? theme : "";
+      };
       const show = (message, details = "") => {
         status.textContent = message;
         output.textContent = details;
         output.hidden = details === "";
       };
-      const request = ({ method, params, origin, timeout }) =>
+      const request = ({ method, params, origin, timeout = null }) =>
         new Promise((resolve, reject) => {
           if (pending) {
             reject(new Error("Another host request is in progress."));
-            return;
-          }
-          const id = nextId++;
-          let timer;
-          const finish = (handler, value) => {
-            window.clearTimeout(timer);
-            pending = undefined;
-            handler(value);
-          };
-          pending = {
-            id,
-            origin,
-            resolve: (value) => finish(resolve, value),
-            reject: (error) => finish(reject, error)
-          };
-          timer = window.setTimeout(
-            () =>
-              pending?.reject(new Error("The host did not respond in time.")),
-            timeout
-          );
-          try {
-            window.parent.postMessage(
-              { jsonrpc: "2.0", id, method, params },
-              origin
-            );
-          } catch (error) {
-            pending.reject(error);
+          } else {
+            const id = nextId++;
+            let timer = null;
+            const finish = (handler, value) => {
+              window.clearTimeout(timer);
+              pending = null;
+              handler(value);
+            };
+            pending = {
+              id,
+              origin,
+              resolve: (value) => finish(resolve, value),
+              reject: (error) => finish(reject, error)
+            };
+            if (timeout !== null) {
+              timer = window.setTimeout(
+                () =>
+                  pending.reject(
+                    new Error("The host did not respond in time.")
+                  ),
+                timeout
+              );
+            }
+            try {
+              window.parent.postMessage(
+                { jsonrpc: "2.0", id, method, params },
+                origin
+              );
+            } catch (error) {
+              pending.reject(error);
+            }
           }
         });
 
@@ -87,7 +110,7 @@
           return;
         }
         if (
-          hostReady &&
+          connection === "ready" &&
           (data.method === "ping" || data.method === "ui/resource-teardown")
         ) {
           if (typeof data.id === "string" || typeof data.id === "number") {
@@ -96,128 +119,179 @@
               targetOrigin
             );
           }
-          return;
-        }
-        if (
-          !pending ||
-          typeof data.method === "string" ||
-          data.id !== pending.id ||
-          (pending.origin !== "*" && event.origin !== pending.origin)
+          if (data.method === "ui/resource-teardown") {
+            disconnect();
+          }
+        } else if (
+          connection === "ready" &&
+          data.method === "ui/notifications/host-context-changed" &&
+          isRecord(data.params) &&
+          Object.hasOwn(data.params, "theme")
         ) {
-          return;
-        }
-        if (isRecord(data.error)) {
-          pending.reject(
-            new Error(
-              typeof data.error.message === "string"
-                ? data.error.message
-                : "Host request failed."
-            )
-          );
-        } else if (Object.hasOwn(data, "result")) {
-          pending.resolve({ result: data.result, origin: event.origin });
-        } else {
-          pending.reject(new Error("The host returned an invalid response."));
+          setTheme(data.params.theme);
+        } else if (
+          pending &&
+          typeof data.method !== "string" &&
+          data.id === pending.id &&
+          (pending.origin === "*" || event.origin === pending.origin)
+        ) {
+          if (isRecord(data.error)) {
+            pending.reject(
+              new Error(
+                typeof data.error.message === "string"
+                  ? data.error.message
+                  : "Host request failed."
+              )
+            );
+          } else if (Object.hasOwn(data, "result")) {
+            pending.resolve({ result: data.result, origin: event.origin });
+          } else {
+            pending.reject(new Error("The host returned an invalid response."));
+          }
         }
       };
-      window.addEventListener("message", receive);
-
-      button.addEventListener("click", async () => {
-        if (button.disabled) {
-          return;
-        }
+      const disconnect = () => {
+        connection = "closed";
+        window.removeEventListener("message", receive);
+        window.removeEventListener("pagehide", disconnect);
         button.disabled = true;
-        show("Verification is running…");
-        try {
-          const { result } = await request({
-            method: "tools/call",
-            params: { name: "lean_verify", arguments: {} },
-            origin: targetOrigin,
-            timeout: 630_000
-          });
-          const content =
-            isRecord(result) && Array.isArray(result.content)
-              ? result.content
-              : [];
-          const text = content.find(
-            (item) => isRecord(item) && item.type === "text"
-          )?.text;
-          if (typeof text !== "string") {
-            throw new Error("The host returned no verification report.");
-          }
-          const report = JSON.parse(text);
-          if (
-            !isRecord(report) ||
-            typeof report.status !== "string" ||
-            typeof report.output !== "string"
-          ) {
-            throw new Error(
-              "The host returned an unreadable verification report."
-            );
-          }
-          show(`Verification ${report.status}.`, report.output);
-        } catch (error) {
+        stop.hidden = true;
+        const message = "Connection to the MCP Apps host closed.";
+        pending?.reject(new Error(message));
+        show(message);
+      };
+      window.addEventListener("message", receive);
+      window.addEventListener("pagehide", disconnect);
+
+      stop.addEventListener("click", () => {
+        if (!stop.hidden && pending) {
+          abandoned = true;
+          stop.hidden = true;
+          pending.reject(new Error("Stopped waiting."));
           show(
-            "The verification request could not be completed.",
-            error instanceof Error
-              ? error.message
-              : "The host returned an error."
+            "Stopped waiting. The check might still be running. Reopen this report to verify again."
           );
-        } finally {
-          button.disabled = false;
+          status.focus();
+        }
+      });
+      button.addEventListener("click", async () => {
+        if (!button.disabled) {
+          button.disabled = true;
+          stop.hidden = false;
+          show("Verification is running…");
+          const notice = window.setTimeout(
+            () =>
+              show(
+                "Verification is still running after 30 seconds. The result will appear when the host responds."
+              ),
+            30_000
+          );
+          try {
+            const { result } = await request({
+              method: "tools/call",
+              params: { name: "lean_verify", arguments: {} },
+              origin: targetOrigin
+            });
+            const text = (
+              isRecord(result) && Array.isArray(result.content)
+                ? result.content
+                : []
+            ).find((item) => isRecord(item) && item.type === "text")?.text;
+            const toolError = isRecord(result) && result.isError === true;
+            let report = isRecord(result)
+              ? (result.structuredContent ?? null)
+              : null;
+            if (!isReport(report) && typeof text === "string") {
+              try {
+                report = JSON.parse(text);
+              } catch (error) {
+                if (!toolError) {
+                  throw error;
+                }
+              }
+            }
+            if (isReport(report)) {
+              show(`Verification ${report.status}.`, report.output);
+            } else if (typeof text !== "string") {
+              throw new Error("The host returned no verification report.");
+            } else if (toolError) {
+              show("The verification tool returned an error.", text);
+            } else {
+              throw new Error(
+                "The host returned an unreadable verification report."
+              );
+            }
+          } catch (error) {
+            if (connection === "ready" && !abandoned) {
+              show(
+                "The verification request could not be completed.",
+                error instanceof Error
+                  ? error.message
+                  : "The host returned an error."
+              );
+            }
+          } finally {
+            window.clearTimeout(notice);
+            stop.hidden = true;
+            button.disabled = connection !== "ready" || abandoned;
+          }
         }
       });
 
-      const connect = async () => {
+      (async () => {
         if (window.parent === window) {
           show("Open this report in an MCP Apps host to enable verification.");
-          return;
-        }
-        try {
-          const { result, origin } = await request({
-            method: "ui/initialize",
-            params: {
-              appInfo: { name: "Lean verification", version: "1.0.0" },
-              appCapabilities: {},
-              protocolVersion: "2026-01-26"
-            },
-            origin: "*",
-            timeout: 15_000
-          });
-          if (
-            !isRecord(result) ||
-            typeof result.protocolVersion !== "string" ||
-            result.protocolVersion.length === 0
-          ) {
-            throw new Error("The host returned an invalid MCP Apps handshake.");
-          }
-          targetOrigin = origin === "null" || origin === "" ? "*" : origin;
-          window.parent.postMessage(
-            {
-              jsonrpc: "2.0",
-              method: "ui/notifications/initialized",
-              params: {}
-            },
-            targetOrigin
-          );
-          hostReady = true;
-          if (!isRecord(result.hostCapabilities?.serverTools)) {
-            throw new Error(
-              "This host does not support app-initiated server tool calls."
+        } else {
+          try {
+            const { result, origin } = await request({
+              method: "ui/initialize",
+              params: {
+                appInfo: { name: "Lean verification", version: "1.0.0" },
+                appCapabilities: {},
+                protocolVersion: "2026-01-26"
+              },
+              origin: "*",
+              timeout: 15_000
+            });
+            if (
+              !isRecord(result) ||
+              typeof result.protocolVersion !== "string" ||
+              result.protocolVersion.length === 0
+            ) {
+              throw new Error(
+                "The host returned an invalid MCP Apps handshake."
+              );
+            }
+            targetOrigin = origin === "null" || origin === "" ? "*" : origin;
+            setTheme(result.hostContext?.theme);
+            window.parent.postMessage(
+              {
+                jsonrpc: "2.0",
+                method: "ui/notifications/initialized",
+                params: {}
+              },
+              targetOrigin
             );
+            connection = "ready";
+            if (!isRecord(result.hostCapabilities?.serverTools)) {
+              throw new Error(
+                "This host does not support app-initiated server tool calls."
+              );
+            }
+            button.disabled = false;
+            show("Ready. Select Verify to run the package check.");
+          } catch (error) {
+            if (connection !== "closed") {
+              show(
+                "Lean verification is unavailable.",
+                error instanceof Error
+                  ? error.message
+                  : "The MCP Apps host returned an error."
+              );
+            }
           }
-          button.disabled = false;
-          show("Ready. Select Verify to run the package check.");
-        } catch (error) {
-          show(
-            "Lean verification is unavailable.",
-            error instanceof Error
-              ? error.message
-              : "The MCP Apps host returned an error."
-          );
         }
-      };
-      void connect();
+      })();
     </script>
   </body>
 </html>
