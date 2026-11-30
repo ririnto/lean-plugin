@@ -376,9 +376,8 @@ await test(
     await rm(path.join(project, "Escaped.lean"));
 
     const home = await realpath(consumer);
-    const verifyProject = async (
-      directory: string,
-      toolchain: string,
+    const checkProject = async (
+      settings: { directory: string; home: string; toolchain: string },
       expected: { status: "unavailable" | "passed"; output: string }
     ) => {
       await using cleanup = new AsyncDisposableStack();
@@ -388,9 +387,9 @@ await test(
         {
           env: {
             ...getDefaultEnvironment(),
-            HOME: home,
-            LEAN_PLUGIN_PROJECT: directory,
-            LEAN_PLUGIN_TOOLCHAIN: toolchain
+            HOME: settings.home,
+            LEAN_PLUGIN_PROJECT: settings.directory,
+            LEAN_PLUGIN_TOOLCHAIN: settings.toolchain
           },
           stdio: ["pipe", "pipe", "inherit"]
         }
@@ -447,23 +446,78 @@ await test(
         new StdioServerTransport(child.stdout, child.stdin),
         { timeout: 5000 }
       );
-      const result = await connection.callTool(
-        { name: "lean_verify", arguments: {} },
+      const invalid = await connection.callTool(
+        { name: "lean_diagnostics", arguments: { file: "../outside.lean" } },
         { timeout: 10_000 }
       );
-      assert.deepEqual(result.structuredContent, expected);
-      assert.deepEqual(result.content, [
-        { type: "text", text: JSON.stringify(result.structuredContent) }
-      ]);
-      assert.equal(result.isError, expected.status === "unavailable");
-    };
-    await context.test("explains why HOME cannot be the project", async () => {
-      await verifyProject(home, "", {
-        status: "unavailable",
+      assert.deepEqual(invalid.structuredContent, {
+        status: "invalid_input",
         output:
-          "Choose a separate project directory instead of the home directory."
+          "Choose an existing project-relative .lean file without symlink components."
       });
-    });
+      const [proof, diagnostic] = await Promise.all([
+        connection.callTool(
+          { name: "lean_verify", arguments: {} },
+          { timeout: 10_000 }
+        ),
+        connection.callTool(
+          { name: "lean_diagnostics", arguments: { file: "Fixture.lean" } },
+          { timeout: 10_000 }
+        )
+      ]);
+      assert.deepEqual(
+        {
+          proof: proof.structuredContent,
+          diagnostic: diagnostic.structuredContent
+        },
+        { proof: expected, diagnostic: expected }
+      );
+      for (const result of [proof, diagnostic]) {
+        assert.deepEqual(result.content, [
+          { type: "text", text: JSON.stringify(result.structuredContent) }
+        ]);
+        assert.equal(result.isError, expected.status === "unavailable");
+      }
+    };
+    const homeAlias = path.join(consumer, "home-alias");
+    await symlink(home, homeAlias, "dir");
+    await writeFile(
+      path.join(home, "Fixture.lean"),
+      "theorem identity (n : Nat) : n = n := rfl\n"
+    );
+    await Promise.all(
+      (
+        [
+          ["canonical HOME", home],
+          ["symlinked HOME", homeAlias],
+          ["HOME with a trailing separator", `${home}${path.sep}`]
+        ] as const
+      ).map(async ([label, homeInput]) => {
+        await context.test(`rejects ${label} as the project`, async () => {
+          await checkProject(
+            { directory: home, home: homeInput, toolchain: "" },
+            {
+              status: "unavailable",
+              output:
+                "Choose a separate project directory instead of the home directory."
+            }
+          );
+        });
+      })
+    );
+    await context.test(
+      "reports missing Lean configuration for a separate project",
+      async () => {
+        await checkProject(
+          { directory: project, home: homeAlias, toolchain: "" },
+          {
+            status: "unavailable",
+            output:
+              "Configure absolute project and toolchain paths on Linux with Bubblewrap."
+          }
+        );
+      }
+    );
     await context.test(
       "checks a separate approved project with a stub toolchain",
       { skip: sandboxSkip },
@@ -477,13 +531,13 @@ await test(
         );
         await writeFile(
           path.join(stub, "bin", "lake"),
-          "#!/bin/sh\ntest \"$1\" = check && test -f /project/Fixture.lean && printf 'separate project checked\\n'\n",
+          "#!/bin/sh\ncase \"$*\" in\n  check|'lean /project/Fixture.lean') test -f /project/Fixture.lean && printf 'separate project checked\\n' ;;\n  *) exit 1 ;;\nesac\n",
           { mode: 0o700 }
         );
-        await verifyProject(project, stub, {
-          status: "passed",
-          output: "separate project checked"
-        });
+        await checkProject(
+          { directory: project, home: homeAlias, toolchain: stub },
+          { status: "passed", output: "separate project checked" }
+        );
       }
     );
     const outside = await call(
