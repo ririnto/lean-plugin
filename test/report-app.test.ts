@@ -9,10 +9,12 @@ import path from "node:path";
 import { text } from "node:stream/consumers";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import type { Browser } from "playwright-core";
+import type { Browser, FrameLocator } from "playwright-core";
 import { chromium } from "playwright-core";
+import { z } from "zod";
 
 const browserPath =
   [
@@ -31,6 +33,15 @@ const browserPath =
 
 const toolError = "Install the <em>Lean toolchain</em> before retrying.";
 
+const reportColors = async ({ frame }: { frame: FrameLocator }) =>
+  z.tuple([z.string(), z.string(), z.string()]).parse(
+    await frame.locator("html").evaluate(`[
+      getComputedStyle(document.documentElement).backgroundColor,
+      getComputedStyle(document.querySelector("main")).color,
+      getComputedStyle(document.querySelector("#verify")).backgroundColor
+    ]`)
+  );
+
 const observeExit = (child: ChildProcess) => {
   let exited = false;
   const onExit = () => {
@@ -47,34 +58,60 @@ const observeExit = (child: ChildProcess) => {
 };
 
 const run = async (file: string, args: string[], cwd?: string) => {
+  const timeout = 15_000;
   const child = spawn(file, args, {
     cwd,
     stdio: ["ignore", "pipe", "pipe"],
-    timeout: 15_000,
+    timeout,
     killSignal: "SIGKILL"
   });
-  const confirmExit = observeExit(child);
-  const [stdout, stderr, closed] = await Promise.allSettled([
+  const timer = new AbortController();
+  const deadline = delay(timeout + 5000, null, { signal: timer.signal });
+  const output = Promise.allSettled([
     text(child.stdout),
     text(child.stderr),
-    once(child, "close")
+    once(child, "close", { signal: timer.signal })
   ]);
-  confirmExit();
-  if (closed.status === "rejected") {
-    throw closed.reason instanceof Error
-      ? closed.reason
-      : new Error(`Could not run ${file}.`, { cause: closed.reason });
+  try {
+    const [exit] = (await Promise.race([
+      Promise.allSettled([once(child, "exit", { signal: timer.signal })]),
+      deadline
+    ])) ?? [null];
+    if (exit === null) {
+      throw new Error(`Timed out waiting for ${file} to exit after SIGKILL.`);
+    }
+    if (exit.status === "rejected") {
+      throw exit.reason instanceof Error
+        ? exit.reason
+        : new Error(`Could not run ${file}.`, { cause: exit.reason });
+    }
+    const drained = await Promise.race([output, deadline]);
+    if (drained === null) {
+      throw new Error(
+        `Timed out draining stdout and stderr and waiting for close from ${file}.`
+      );
+    }
+    const [stdout, stderr, closed] = drained;
+    if (closed.status === "rejected") {
+      throw closed.reason instanceof Error
+        ? closed.reason
+        : new Error(`Could not close ${file}.`, { cause: closed.reason });
+    }
+    if (stdout.status !== "fulfilled" || stderr.status !== "fulfilled") {
+      throw new Error(`Could not read output from ${file}.`);
+    }
+    if (child.exitCode !== 0) {
+      throw new Error(
+        stderr.value.trim() ||
+          `${file} exited with ${String(child.exitCode ?? child.signalCode)}.`
+      );
+    }
+    return stdout.value;
+  } finally {
+    timer.abort();
+    child.stdout.destroy();
+    child.stderr.destroy();
   }
-  if (stdout.status !== "fulfilled" || stderr.status !== "fulfilled") {
-    throw new Error(`Could not read output from ${file}.`);
-  }
-  if (child.exitCode !== 0) {
-    throw new Error(
-      stderr.value.trim() ||
-        `${file} exited with ${String(child.exitCode ?? child.signalCode)}.`
-    );
-  }
-  return stdout.value;
 };
 
 await test(
@@ -188,7 +225,8 @@ await test(
     }
     const openReport = async (
       subtest: TestContext,
-      colorScheme: "light" | "dark" = "light"
+      colorScheme: "light" | "dark" = "light",
+      hostTheme: "light" | "dark" | null = null
     ) => {
       assert.ok(fixture !== null);
       const page = await fixture.browser.newPage({ colorScheme });
@@ -211,20 +249,32 @@ await test(
   <button id="error">Return error</button>
   <button id="teardown">Tear down resource</button>
   <button id="ping">Ping</button>
-  <output id="trace" data-calls="0" hidden></output>
+  <button id="theme-light">Set light theme</button>
+  <button id="theme-unsupported">Set unsupported theme</button>
+  <button id="context-other">Update other context</button>
+  <output id="trace" data-calls="0" data-initializations="0" hidden></output>
   <script>
     const frame = document.querySelector("iframe");
     const trace = document.getElementById("trace").dataset;
     let call = null;
     const send = (message) =>
       frame.contentWindow.postMessage({ jsonrpc: "2.0", ...message }, "*");
+    const updateContext = (id, params) => {
+      send({ method: "ui/notifications/host-context-changed", params });
+      send({ id, method: "ping" });
+    };
     window.addEventListener("message", ({ data, source }) => {
       if (source !== frame.contentWindow || data.jsonrpc !== "2.0") return;
       if (data.method === "ui/initialize") {
+        trace.initializations = String(Number(trace.initializations) + 1);
         send({ id: data.id, result: {
           protocolVersion: "2026-01-26",
           hostInfo: { name: "Report test host", version: "1.0.0" },
-          hostCapabilities: { serverTools: {} }
+          hostCapabilities: { serverTools: {} }${
+            hostTheme === null
+              ? ""
+              : `, hostContext: { theme: ${JSON.stringify(hostTheme)} }`
+          }
         } });
       } else if (data.method === "ui/notifications/initialized") {
         trace.ready = "true";
@@ -234,7 +284,7 @@ await test(
         call = data.id;
       } else if (data.method === "notifications/cancelled") {
         trace.cancelled = "true";
-      } else if (data.id === "teardown" || data.id === "ping") {
+      } else if (["teardown", "ping", "themeLight", "themeUnsupported", "contextOther"].includes(data.id)) {
         trace[data.id] = JSON.stringify(data.result);
       }
     });
@@ -268,6 +318,9 @@ await test(
       id: "teardown", method: "ui/resource-teardown", params: {}
     });
     document.getElementById("ping").onclick = () => send({ id: "ping", method: "ping" });
+    document.getElementById("theme-light").onclick = () => updateContext("themeLight", { theme: "light" });
+    document.getElementById("theme-unsupported").onclick = () => updateContext("themeUnsupported", { theme: "sepia" });
+    document.getElementById("context-other").onclick = () => updateContext("contextOther", { displayMode: "inline" });
   </script>`,
           contentType: "text/html"
         });
@@ -298,6 +351,57 @@ await test(
       );
       return { page, frame, status, trace, verify, waitForStatus };
     };
+    await context.test(
+      "a dark host overrides a light browser and can change the open report",
+      { skip },
+      async (subtest) => {
+        const light = await reportColors(await openReport(subtest));
+        const dark = await reportColors(await openReport(subtest, "dark"));
+        const report = await openReport(subtest, "light", "dark");
+        assert.deepEqual(await reportColors(report), dark);
+        assert.ok(dark.every((color, index) => color !== light[index]));
+        await report.page.locator("#context-other").click();
+        await report.page
+          .locator("[data-context-other]")
+          .waitFor({ state: "attached" });
+        assert.deepEqual(await reportColors(report), dark);
+        await report.page.locator("#theme-light").click();
+        await report.page
+          .locator("[data-theme-light]")
+          .waitFor({ state: "attached" });
+        assert.deepEqual(await reportColors(report), light);
+        assert.equal(
+          await report.trace.getAttribute("data-initializations"),
+          "1"
+        );
+        assert.equal(await report.trace.getAttribute("data-calls"), "1");
+        await report.page.locator("#result").click();
+        await report.waitForStatus("Verification passed.");
+      }
+    );
+    await context.test(
+      "a light host overrides a dark browser and an unsupported theme restores the browser",
+      { skip },
+      async (subtest) => {
+        const report = await openReport(subtest, "dark", "light");
+        assert.deepEqual(
+          await reportColors(report),
+          await reportColors(await openReport(subtest))
+        );
+        await report.page.locator("#theme-unsupported").click();
+        await report.page
+          .locator("[data-theme-unsupported]")
+          .waitFor({ state: "attached" });
+        assert.deepEqual(
+          await reportColors(report),
+          await reportColors(await openReport(subtest, "dark"))
+        );
+        assert.equal(
+          await report.trace.getAttribute("data-initializations"),
+          "1"
+        );
+      }
+    );
     const checkLongVerification = async (
       subtest: TestContext,
       color: "light" | "dark"
