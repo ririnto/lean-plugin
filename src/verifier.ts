@@ -654,6 +654,7 @@ export const runLean = async (
 ): Promise<Result> => {
   signal.throwIfAborted();
   const {
+    HOME: homeInput = "",
     LEAN_PLUGIN_PROJECT: projectInput = "",
     LEAN_PLUGIN_TOOLCHAIN: toolchainInput = ""
   } = process.env;
@@ -671,45 +672,49 @@ export const runLean = async (
         projectInfo.isDirectory(),
         project !== "/"
       ].every(Boolean);
-      if (usableDirectory && project !== process.env.HOME) {
+      signal.throwIfAborted();
+      if (usableDirectory) {
+        const home = await realpath(homeInput).catch(() => homeInput);
         signal.throwIfAborted();
-        const source =
-          operation.kind === "diagnostics"
-            ? await canonicalSource(project, operation.file)
-            : null;
-        signal.throwIfAborted();
-        if (operation.kind === "diagnostics" && source === null) {
-          result = invalidSource;
-        } else if (environmentReady) {
-          const toolchain = await approvedToolchain(project, toolchainInput);
+        if (project === home) {
+          result = {
+            status: "unavailable",
+            output:
+              "Choose a separate project directory instead of the home directory."
+          };
+        } else {
+          const source =
+            operation.kind === "diagnostics"
+              ? await canonicalSource(project, operation.file)
+              : null;
           signal.throwIfAborted();
-          const namespace = await namespaceArgs(toolchain);
-          const probe = await execute(
-            "lean version",
-            [...namespace, "--", "/toolchain/bin/lean", "--version"],
-            signal
-          );
-          result = [
-            probe.code === 0,
-            probe.output.startsWith(`Lean (version ${leanVersion},`)
-          ].every(Boolean)
-            ? ((operation.kind === "verify"
-                ? await probeProofSandbox(namespace, signal)
-                : null) ??
-              (await checkPackage(project, namespace, source, signal)))
-            : unavailablePhase(
-                probe,
-                probe.missingExecutable
-                  ? `Bubblewrap is missing at ${bubblewrap}.`
-                  : `The Linux sandbox must start official Lean ${leanVersion}.`
-              );
+          if (operation.kind === "diagnostics" && source === null) {
+            result = invalidSource;
+          } else if (environmentReady) {
+            const toolchain = await approvedToolchain(project, toolchainInput);
+            signal.throwIfAborted();
+            const namespace = await namespaceArgs(toolchain);
+            const probe = await execute(
+              "lean version",
+              [...namespace, "--", "/toolchain/bin/lean", "--version"],
+              signal
+            );
+            result = [
+              probe.code === 0,
+              probe.output.startsWith(`Lean (version ${leanVersion},`)
+            ].every(Boolean)
+              ? ((operation.kind === "verify"
+                  ? await probeProofSandbox(namespace, signal)
+                  : null) ??
+                (await checkPackage(project, namespace, source, signal)))
+              : unavailablePhase(
+                  probe,
+                  probe.missingExecutable
+                    ? `Bubblewrap is missing at ${bubblewrap}.`
+                    : `The Linux sandbox must start official Lean ${leanVersion}.`
+                );
+          }
         }
-      } else if (usableDirectory) {
-        result = {
-          status: "unavailable",
-          output:
-            "Choose a separate project directory instead of the home directory."
-        };
       }
     } catch {
       signal.throwIfAborted();
