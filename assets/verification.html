@@ -8,6 +8,8 @@
     <style>
       :root {
         color-scheme: light dark;
+        background-color: Canvas;
+        color: CanvasText;
       }
       body {
         font:
@@ -50,6 +52,10 @@
         isRecord(value) &&
         typeof value.status === "string" &&
         typeof value.output === "string";
+      const setTheme = (theme) => {
+        document.documentElement.style.colorScheme =
+          theme === "light" || theme === "dark" ? theme : "";
+      };
       const show = (message, details = "") => {
         status.textContent = message;
         output.textContent = details;
@@ -116,6 +122,13 @@
           if (data.method === "ui/resource-teardown") {
             disconnect();
           }
+        } else if (
+          connection === "ready" &&
+          data.method === "ui/notifications/host-context-changed" &&
+          isRecord(data.params) &&
+          Object.hasOwn(data.params, "theme")
+        ) {
+          setTheme(data.params.theme);
         } else if (
           pending &&
           typeof data.method !== "string" &&
@@ -250,6 +263,7 @@
               );
             }
             targetOrigin = origin === "null" || origin === "" ? "*" : origin;
+            setTheme(result.hostContext?.theme);
             window.parent.postMessage(
               {
                 jsonrpc: "2.0",
