@@ -330,13 +330,13 @@ await test(
       async (subtest) => {
         const light = await reportColors(await openReport(subtest));
         const dark = await reportColors(await openReport(subtest, "dark"));
-        assert.ok(dark.every((color, index) => color !== light[index]));
         const { page, frame, trace, waitForStatus } = await openReport(
           subtest,
           "light",
           "dark"
         );
         assert.deepEqual(await reportColors({ frame }), dark);
+        assert.ok(dark.every((color, index) => color !== light[index]));
         await page.locator("#context-other").click();
         await page
           .locator("[data-context-other]")
