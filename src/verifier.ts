@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { addAbortListener } from "node:events";
-import { cp, lstat, mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { cp, lstat, mkdtemp, open, realpath, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 
@@ -164,8 +166,8 @@ const captureDiagnostics = (headSize: number) => {
   };
 };
 
-const captureOutput = (collectDiagnostics: boolean) => {
-  const buffer = Buffer.alloc(512 * 1024);
+const captureOutput = (collectDiagnostics: boolean, reservedBytes: number) => {
+  const buffer = Buffer.alloc(512 * 1024 - reservedBytes);
   const headSize = 64 * 1024;
   const tail = buffer.subarray(headSize);
   const diagnostics = collectDiagnostics ? captureDiagnostics(headSize) : null;
@@ -220,7 +222,8 @@ const captureOutput = (collectDiagnostics: boolean) => {
 const execute = async (
   phase: Phase,
   args: readonly string[],
-  signal: AbortSignal
+  signal: AbortSignal,
+  outputSuffix = ""
 ): Promise<CommandResult> => {
   signal.throwIfAborted();
   const started = performance.now();
@@ -228,8 +231,10 @@ const execute = async (
   const child = spawn(bubblewrap, args, { detached: true, env: {} });
   const collectDiagnostics =
     phase === "lake check" || phase === "lake diagnostics";
-  const stdout = captureOutput(collectDiagnostics);
-  const stderr = captureOutput(collectDiagnostics);
+  const reservedBytes =
+    Buffer.byteLength(outputSuffix) + Number(outputSuffix !== "");
+  const stdout = captureOutput(collectDiagnostics, reservedBytes);
+  const stderr = captureOutput(collectDiagnostics, reservedBytes);
   child.stdout.on("data", stdout.append);
   child.stderr.on("data", stderr.append);
   const stop = () => {
@@ -298,12 +303,16 @@ const execute = async (
     code: resultCode,
     missingExecutable: !timedOut && missingExecutable,
     timeoutNotice,
-    output:
+    output: [
       resultCode === null
         ? `${timeoutNotice ?? `${phase} could not start or was interrupted.`}\n${
             stdout.truncated || stderr.truncated ? `${truncationNotice}\n` : ""
-          }${output.slice(-2048)}`.trim()
-        : output
+          }${output.slice(-(2048 - reservedBytes))}`.trim()
+        : output,
+      outputSuffix
+    ]
+      .filter(Boolean)
+      .join("\n")
   };
 };
 
@@ -530,6 +539,45 @@ const checkPackage = async (
         return !path.relative(project, entry).split(path.sep).includes(".git");
       }
     });
+    let digest: string | null = null;
+    if (source !== null && process.env.LEAN_PLUGIN_DIAGNOSTICS_SHA256 === "1") {
+      const relative = path.relative("/project", source);
+      try {
+        if ((await canonicalSource(copy, relative)) === source) {
+          signal.throwIfAborted();
+          await using file = await open(
+            path.join(copy, relative),
+            constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK
+          );
+          const info = await file.stat();
+          if (info.isFile()) {
+            const hash = createHash("sha256");
+            const stream =
+              info.size === 0
+                ? null
+                : file.createReadStream({
+                    autoClose: false,
+                    end: info.size - 1,
+                    signal
+                  });
+            for await (const chunk of stream ?? []) {
+              if (!Buffer.isBuffer(chunk)) {
+                throw new TypeError(
+                  "Expected bytes from the staged source file."
+                );
+              }
+              hash.update(chunk);
+            }
+            if ((stream?.bytesRead ?? 0) === info.size) {
+              digest = hash.digest("hex");
+            }
+          }
+        }
+      } catch {
+        signal.throwIfAborted();
+        digest = null;
+      }
+    }
     const { code, output } = await execute(
       source === null ? "lake check" : "lake diagnostics",
       [
@@ -543,7 +591,10 @@ const checkPackage = async (
         "/toolchain/bin/lake",
         ...(source === null ? ["check"] : ["lean", source])
       ],
-      signal
+      signal,
+      digest === null
+        ? ""
+        : `Copied diagnostics file SHA-256: ${digest}\nThis digest identifies those copied file bytes alone.\nIts scope excludes imports, toolchain files, the current workspace, an atomic snapshot, and the full set of inputs Lean reads.`
     );
     let status: Result["status"] = "failed";
     if (code === 0) {
