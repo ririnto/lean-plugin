@@ -235,26 +235,18 @@ const execute = async (
     env: {},
     stdio: ["pipe", "pipe", "pipe", "pipe"]
   });
-  const collectDiagnostics =
-    phase === "lake check" || phase === "lake diagnostics";
+  const collectDiagnostics = ["lake check", "lake diagnostics"].includes(phase);
   const reservedBytes =
     Buffer.byteLength(outputSuffix) + Number(outputSuffix !== "");
   const stdout = captureOutput(collectDiagnostics, reservedBytes);
   const stderr = captureOutput(collectDiagnostics, reservedBytes);
   const status = Buffer.alloc(1024);
   let statusLength = 0;
-  for (const [stream, append] of [
-    [child.stdout, stdout.append],
-    [child.stderr, stderr.append],
-    [
-      child.stdio[3],
-      (chunk: Buffer) => {
-        statusLength += chunk.copy(status, statusLength);
-      }
-    ]
-  ] as const) {
-    stream?.on("data", append);
-  }
+  child.stdout?.on("data", stdout.append);
+  child.stderr?.on("data", stderr.append);
+  child.stdio[3]?.on("data", (chunk: Buffer) => {
+    statusLength += chunk.copy(status, statusLength);
+  });
   const stop = () => {
     const { pid, exitCode, signalCode } = child;
     if (pid !== undefined && exitCode === null && signalCode === null) {
