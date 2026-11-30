@@ -9,6 +9,7 @@ import path from "node:path";
 import { text } from "node:stream/consumers";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import type { Browser, FrameLocator } from "playwright-core";
@@ -57,34 +58,60 @@ const observeExit = (child: ChildProcess) => {
 };
 
 const run = async (file: string, args: string[], cwd?: string) => {
+  const timeout = 15_000;
   const child = spawn(file, args, {
     cwd,
     stdio: ["ignore", "pipe", "pipe"],
-    timeout: 15_000,
+    timeout,
     killSignal: "SIGKILL"
   });
-  const confirmExit = observeExit(child);
-  const [stdout, stderr, closed] = await Promise.allSettled([
+  const timer = new AbortController();
+  const deadline = delay(timeout + 5000, null, { signal: timer.signal });
+  const output = Promise.allSettled([
     text(child.stdout),
     text(child.stderr),
-    once(child, "close")
+    once(child, "close", { signal: timer.signal })
   ]);
-  confirmExit();
-  if (closed.status === "rejected") {
-    throw closed.reason instanceof Error
-      ? closed.reason
-      : new Error(`Could not run ${file}.`, { cause: closed.reason });
+  try {
+    const [exit] = (await Promise.race([
+      Promise.allSettled([once(child, "exit", { signal: timer.signal })]),
+      deadline
+    ])) ?? [null];
+    if (exit === null) {
+      throw new Error(`Timed out waiting for ${file} to exit after SIGKILL.`);
+    }
+    if (exit.status === "rejected") {
+      throw exit.reason instanceof Error
+        ? exit.reason
+        : new Error(`Could not run ${file}.`, { cause: exit.reason });
+    }
+    const drained = await Promise.race([output, deadline]);
+    if (drained === null) {
+      throw new Error(
+        `Timed out draining stdout and stderr and waiting for close from ${file}.`
+      );
+    }
+    const [stdout, stderr, closed] = drained;
+    if (closed.status === "rejected") {
+      throw closed.reason instanceof Error
+        ? closed.reason
+        : new Error(`Could not close ${file}.`, { cause: closed.reason });
+    }
+    if (stdout.status !== "fulfilled" || stderr.status !== "fulfilled") {
+      throw new Error(`Could not read output from ${file}.`);
+    }
+    if (child.exitCode !== 0) {
+      throw new Error(
+        stderr.value.trim() ||
+          `${file} exited with ${String(child.exitCode ?? child.signalCode)}.`
+      );
+    }
+    return stdout.value;
+  } finally {
+    timer.abort();
+    child.stdout.destroy();
+    child.stderr.destroy();
   }
-  if (stdout.status !== "fulfilled" || stderr.status !== "fulfilled") {
-    throw new Error(`Could not read output from ${file}.`);
-  }
-  if (child.exitCode !== 0) {
-    throw new Error(
-      stderr.value.trim() ||
-        `${file} exited with ${String(child.exitCode ?? child.signalCode)}.`
-    );
-  }
-  return stdout.value;
 };
 
 await test(
