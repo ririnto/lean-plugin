@@ -1,14 +1,28 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  getDefaultEnvironment,
+  StdioClientTransport
+} from "@modelcontextprotocol/client/stdio";
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
 
 await test(
@@ -60,8 +74,38 @@ await test(
     }
 
     const { LEAN_PLUGIN_TOOLCHAIN } = process.env;
-    const proofChecksUnavailable =
-      process.platform !== "linux" || LEAN_PLUGIN_TOOLCHAIN === undefined;
+    const sandboxSkip =
+      process.platform === "linux"
+        ? (() => {
+            const probe = spawnSync(
+              "/usr/bin/bwrap",
+              [
+                "--unshare-all",
+                "--die-with-parent",
+                "--new-session",
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--ro-bind",
+                "/lib",
+                "/lib",
+                "--ro-bind-try",
+                "/lib64",
+                "/lib64",
+                "--",
+                "/usr/bin/true"
+              ],
+              { encoding: "utf-8", timeout: 5000 }
+            );
+            return probe.status === 0
+              ? false
+              : `Bubblewrap cannot start: ${probe.error?.message ?? (probe.stderr.trim() || `status ${probe.status}, signal ${probe.signal}`)}`;
+          })()
+        : "Bubblewrap requires Linux.";
+    const proofSkip =
+      (LEAN_PLUGIN_TOOLCHAIN ?? "") === ""
+        ? "Lean checks require Linux and LEAN_PLUGIN_TOOLCHAIN."
+        : sandboxSkip;
     const project = path.join(consumer, "fixture");
     await mkdir(project);
     await Promise.all([
@@ -167,10 +211,11 @@ await test(
     const call = async (
       label: string,
       name: "lean_diagnostics" | "lean_verify",
-      input: { file?: string }
+      input: { file?: string },
+      connection = client
     ) => {
       process.stderr.write(`[consumer] ${label} (${name})\n`);
-      const { content, isError } = await client.callTool(
+      const result = await connection.callTool(
         {
           name,
           arguments: input
@@ -179,67 +224,329 @@ await test(
       );
       const message = z
         .tuple([z.object({ type: z.literal("text"), text: z.string() })])
-        .parse(content);
+        .parse(result.content);
       const response = z
         .object({ status: z.string(), output: z.string() })
         .parse(JSON.parse(message[0].text));
-      assert.equal(isError, response.status !== "passed");
+      assert.equal(result.isError, response.status !== "passed");
       return response;
     };
 
-    if (proofChecksUnavailable) {
-      const proof = await call("unconfigured proof", "lean_verify", {});
+    const outsideFile = path.join(consumer, "Outside.lean");
+    await writeFile(outsideFile, "theorem identity (n : Nat) : n = n := rfl\n");
+    await symlink(outsideFile, path.join(project, "Escaped.lean"));
+    const withIsolatedVerifier = async (
+      projectInput: string,
+      check: (connection: Client) => Promise<void>,
+      toolchainInput = ""
+    ) => {
+      const connection = new Client({
+        name: "lean-plugin-unavailable-consumer",
+        version: "0.0.0"
+      });
+      const unavailableTransport = new StdioClientTransport({
+        command: process.execPath,
+        args: [server],
+        env: {
+          LEAN_PLUGIN_PROJECT: projectInput,
+          LEAN_PLUGIN_TOOLCHAIN: toolchainInput,
+          LEAN_PLUGIN_TRACE: "1"
+        },
+        stderr: "pipe"
+      });
+      const unavailableStderr = unavailableTransport.stderr;
+      assert.ok(unavailableStderr instanceof Readable);
+      let unavailableTrace = "";
+      unavailableStderr.on("data", (chunk) => {
+        unavailableTrace += String(chunk);
+      });
+      try {
+        await connection.connect(unavailableTransport);
+        await check(connection);
+      } finally {
+        await connection.close();
+        await finished(unavailableStderr, { cleanup: true });
+      }
+      assert.equal(unavailableTrace, "");
+    };
+    await withIsolatedVerifier(
+      path.relative(process.cwd(), project),
+      async (connection) => {
+        const [invalid, eligible] = await Promise.all([
+          call(
+            "reject ineligible path with relative project",
+            "lean_diagnostics",
+            { file: "../Fixture.lean" },
+            connection
+          ),
+          call(
+            "eligible path with relative project",
+            "lean_diagnostics",
+            { file: "Fixture.lean" },
+            connection
+          )
+        ]);
+        assert.equal(eligible.status, "unavailable");
+        assert.equal(invalid.status, "invalid_input");
+      }
+    );
+    await withIsolatedVerifier(
+      path.join(consumer, "missing-project"),
+      async (connection) => {
+        assert.deepEqual(
+          await call(
+            "eligible path with missing absolute project",
+            "lean_diagnostics",
+            { file: "Fixture.lean" },
+            connection
+          ),
+          {
+            status: "unavailable",
+            output:
+              "Configure absolute project and toolchain paths on Linux with Bubblewrap."
+          }
+        );
+      }
+    );
+    const fixtureToolchain = path.join(consumer, "fixture-toolchain");
+    await mkdir(path.join(fixtureToolchain, "bin"), { recursive: true });
+    await Promise.all(
+      ["lean", "lake"].map(async (name) => {
+        await writeFile(path.join(fixtureToolchain, "bin", name), "");
+      })
+    );
+    await withIsolatedVerifier(
+      outsideFile,
+      async (connection) => {
+        assert.deepEqual(
+          await call(
+            "eligible path with a file configured as the project",
+            "lean_diagnostics",
+            { file: "Fixture.lean" },
+            connection
+          ),
+          {
+            status: "unavailable",
+            output:
+              "Configure absolute project and toolchain paths on Linux with Bubblewrap."
+          }
+        );
+      },
+      fixtureToolchain
+    );
+    await withIsolatedVerifier(project, async (connection) => {
+      await Promise.all(
+        [
+          "sub/../Fixture.lean",
+          "Escaped.lean",
+          outsideFile,
+          "Missing.lean"
+        ].map(async (file) => {
+          const response = await call(
+            "reject ineligible path without Lean",
+            "lean_diagnostics",
+            { file },
+            connection
+          );
+          assert.equal(response.status, "invalid_input", file);
+        })
+      );
+      const eligible = await call(
+        "eligible path without Lean",
+        "lean_diagnostics",
+        { file: "Fixture.lean" },
+        connection
+      );
+      assert.equal(eligible.status, "unavailable");
+      const proof = await call(
+        "unconfigured proof",
+        "lean_verify",
+        {},
+        connection
+      );
       const diagnostic = await call(
         "unconfigured diagnostics",
         "lean_diagnostics",
-        {
-          file: "Fixture.lean"
-        }
+        { file: "Fixture.lean" },
+        connection
       );
       assert.equal(proof.status, "unavailable");
       assert.equal(diagnostic.status, "unavailable");
-      context.diagnostic(
-        "Linux proof checks require an official Lean toolchain and Bubblewrap."
-      );
-    } else {
-      const outside = await call(
-        "reject path outside workspace",
-        "lean_diagnostics",
+    });
+    await rm(path.join(project, "Escaped.lean"));
+
+    const home = await realpath(consumer);
+    const verifyProject = async (
+      directory: string,
+      toolchain: string,
+      expected: { status: "unavailable" | "passed"; output: string }
+    ) => {
+      await using cleanup = new AsyncDisposableStack();
+      const child = spawn(
+        path.join(consumer, "node_modules", ".bin", "lean-plugin"),
+        [],
         {
-          file: "../outside.lean"
+          env: {
+            ...getDefaultEnvironment(),
+            HOME: home,
+            LEAN_PLUGIN_PROJECT: directory,
+            LEAN_PLUGIN_TOOLCHAIN: toolchain
+          },
+          stdio: ["pipe", "pipe", "inherit"]
         }
       );
-      assert.equal(outside.status, "invalid_input");
-      const diagnostic = await call("elaborate fixture", "lean_diagnostics", {
-        file: "Fixture.lean"
+      const timer = new AbortController();
+      const exited = Promise.allSettled([
+        once(child, "exit", { signal: timer.signal })
+      ]);
+      cleanup.defer(async () => {
+        try {
+          child.stdin.end();
+          if (child.pid !== undefined) {
+            const waitForExit = async () =>
+              await Promise.race([
+                exited,
+                delay(5000, null, { signal: timer.signal })
+              ]);
+            const graceful = await waitForExit();
+            if (
+              graceful === null &&
+              child.exitCode === null &&
+              child.signalCode === null
+            ) {
+              child.kill("SIGKILL");
+            }
+            assert.equal(
+              (graceful ?? (await waitForExit()))?.[0]?.status,
+              "fulfilled",
+              "The installed server did not emit exit before the cleanup deadline."
+            );
+            assert.equal(
+              child.exitCode,
+              0,
+              "The installed server must exit cleanly."
+            );
+          }
+        } finally {
+          timer.abort();
+          child.stdin.destroy();
+          child.stdout.destroy();
+          child.stdin.removeAllListeners();
+          child.stdout.removeAllListeners();
+        }
       });
-      assert.equal(diagnostic.status, "passed", diagnostic.output);
-      const checked = await call("accept valid proof", "lean_verify", {});
-      assert.equal(checked.status, "passed", checked.output);
-
-      await writeFile(
-        path.join(project, "Fixture.lean"),
-        "theorem falseClaim : False := sorry\n"
+      const connection = new Client({
+        name: "lean-project-consumer",
+        version: "0.0.0"
+      });
+      cleanup.defer(async () => {
+        await connection.close();
+      });
+      await once(child, "spawn");
+      await connection.connect(
+        new StdioServerTransport(child.stdout, child.stdin),
+        { timeout: 5000 }
       );
-      const rejected = await call("reject proof with sorry", "lean_verify", {});
-      assert.equal(rejected.status, "failed", rejected.output);
-      assert.match(rejected.output, /sorryAx|sorry/u);
-
-      await rm(path.join(project, "lake-manifest.json"));
-      const unprepared = await call(
-        "report missing manifest",
-        "lean_verify",
-        {}
+      const result = await connection.callTool(
+        { name: "lean_verify", arguments: {} },
+        { timeout: 10_000 }
       );
-      assert.equal(unprepared.status, "unavailable", unprepared.output);
-      assert.match(unprepared.output, /lake-manifest\.json/u);
-    }
+      assert.deepEqual(result.structuredContent, expected);
+      assert.deepEqual(result.content, [
+        { type: "text", text: JSON.stringify(result.structuredContent) }
+      ]);
+      assert.equal(result.isError, expected.status === "unavailable");
+    };
+    await context.test("explains why HOME cannot be the project", async () => {
+      await verifyProject(home, "", {
+        status: "unavailable",
+        output:
+          "Choose a separate project directory instead of the home directory."
+      });
+    });
+    await context.test(
+      "checks a separate approved project with a stub toolchain",
+      { skip: sandboxSkip },
+      async () => {
+        const stub = path.join(consumer, "stub-toolchain");
+        await mkdir(path.join(stub, "bin"), { recursive: true });
+        await writeFile(
+          path.join(stub, "bin", "lean"),
+          "#!/bin/sh\nprintf 'Lean (version 4.36.0, stub)\\n'\n",
+          { mode: 0o700 }
+        );
+        await writeFile(
+          path.join(stub, "bin", "lake"),
+          "#!/bin/sh\ntest \"$1\" = check && test -f /project/Fixture.lean && printf 'separate project checked\\n'\n",
+          { mode: 0o700 }
+        );
+        await verifyProject(project, stub, {
+          status: "passed",
+          output: "separate project checked"
+        });
+      }
+    );
+    const outside = await call(
+      "reject path outside workspace",
+      "lean_diagnostics",
+      { file: "../outside.lean" }
+    );
+    assert.equal(outside.status, "invalid_input");
+    await context.test(
+      "elaborates a valid Lean file",
+      { skip: proofSkip },
+      async () => {
+        const diagnostic = await call("elaborate fixture", "lean_diagnostics", {
+          file: "Fixture.lean"
+        });
+        assert.equal(diagnostic.status, "passed", diagnostic.output);
+      }
+    );
+    await context.test(
+      "accepts a valid proof",
+      { skip: proofSkip },
+      async () => {
+        const checked = await call("accept valid proof", "lean_verify", {});
+        assert.equal(checked.status, "passed", checked.output);
+      }
+    );
+    await context.test(
+      "rejects a proof with sorry",
+      { skip: proofSkip },
+      async () => {
+        await writeFile(
+          path.join(project, "Fixture.lean"),
+          "theorem falseClaim : False := sorry\n"
+        );
+        const rejected = await call(
+          "reject proof with sorry",
+          "lean_verify",
+          {}
+        );
+        assert.equal(rejected.status, "failed", rejected.output);
+        assert.match(rejected.output, /sorryAx|sorry/u);
+      }
+    );
+    await context.test(
+      "reports a missing Lake manifest after the Lean probe",
+      { skip: proofSkip },
+      async () => {
+        await rm(path.join(project, "lake-manifest.json"));
+        const unprepared = await call(
+          "report missing manifest",
+          "lean_verify",
+          {}
+        );
+        assert.equal(unprepared.status, "unavailable", unprepared.output);
+        assert.match(unprepared.output, /lake-manifest\.json/u);
+      }
+    );
 
     await client.close();
     await finished(stderr, { cleanup: true });
     assert.equal(
       traceOutput.split("[lean-plugin] lean version started").length - 1,
-      proofChecksUnavailable ? 0 : 4,
+      proofSkip === false ? 4 : 0,
       "only the explicit verification calls and eligible diagnostic can start verifier phases"
     );
   }
