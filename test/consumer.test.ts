@@ -215,7 +215,7 @@ await test(
       connection = client
     ) => {
       process.stderr.write(`[consumer] ${label} (${name})\n`);
-      const { content, isError } = await connection.callTool(
+      const result = await connection.callTool(
         {
           name,
           arguments: input
@@ -224,11 +224,11 @@ await test(
       );
       const message = z
         .tuple([z.object({ type: z.literal("text"), text: z.string() })])
-        .parse(content);
+        .parse(result.content);
       const response = z
         .object({ status: z.string(), output: z.string() })
         .parse(JSON.parse(message[0].text));
-      assert.equal(isError, response.status !== "passed");
+      assert.equal(result.isError, response.status !== "passed");
       return response;
     };
 
@@ -447,15 +447,15 @@ await test(
         new StdioServerTransport(child.stdout, child.stdin),
         { timeout: 5000 }
       );
-      const { content, isError, structuredContent } = await connection.callTool(
+      const result = await connection.callTool(
         { name: "lean_verify", arguments: {} },
         { timeout: 10_000 }
       );
-      assert.deepEqual(structuredContent, expected);
-      assert.deepEqual(content, [
-        { type: "text", text: JSON.stringify(structuredContent) }
+      assert.deepEqual(result.structuredContent, expected);
+      assert.deepEqual(result.content, [
+        { type: "text", text: JSON.stringify(result.structuredContent) }
       ]);
-      assert.equal(isError, expected.status === "unavailable");
+      assert.equal(result.isError, expected.status === "unavailable");
     };
     await context.test("explains why HOME cannot be the project", async () => {
       await verifyProject(home, "", {
