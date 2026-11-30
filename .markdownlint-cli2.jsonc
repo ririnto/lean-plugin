@@ -1,8 +1,11 @@
 {
   "config": {
     "code-block-style": { "style": "fenced" },
+    "docs/no-box-drawing": true,
+    "docs/no-em-dash": true,
     "table-column-style": { "style": "compact" }
   },
+  "customRules": ["rules/no-box-drawing.ts", "rules/no-em-dash.ts"],
   "gitignore": true,
   "globs": ["**/*.md"]
 }
