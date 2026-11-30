@@ -299,17 +299,20 @@ const execute = async (
           : ""
       }`
     : null;
-  const phaseOutput =
-    resultCode === null
-      ? `${timeoutNotice ?? `${phase} could not start or was interrupted.`}\n${
-          stdout.truncated || stderr.truncated ? `${truncationNotice}\n` : ""
-        }${output.slice(-(2048 - reservedBytes))}`.trim()
-      : output;
   return {
     code: resultCode,
     missingExecutable: !timedOut && missingExecutable,
     timeoutNotice,
-    output: [phaseOutput, outputSuffix].filter(Boolean).join("\n")
+    output: [
+      resultCode === null
+        ? `${timeoutNotice ?? `${phase} could not start or was interrupted.`}\n${
+            stdout.truncated || stderr.truncated ? `${truncationNotice}\n` : ""
+          }${output.slice(-(2048 - reservedBytes))}`.trim()
+        : output,
+      outputSuffix
+    ]
+      .filter(Boolean)
+      .join("\n")
   };
 };
 
@@ -366,49 +369,6 @@ const canonicalSource = async (project: string, file: string) => {
     return null;
   }
   return null;
-};
-
-const stagedSourceDigest = async (
-  copy: string,
-  source: string,
-  signal: AbortSignal
-) => {
-  const relative = path.relative("/project", source);
-  let digest: string | null = null;
-  try {
-    if ((await canonicalSource(copy, relative)) === source) {
-      signal.throwIfAborted();
-      await using file = await open(
-        path.join(copy, relative),
-        constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK
-      );
-      const info = await file.stat();
-      if (info.isFile()) {
-        const hash = createHash("sha256");
-        const stream =
-          info.size === 0
-            ? null
-            : file.createReadStream({
-                autoClose: false,
-                end: info.size - 1,
-                signal
-              });
-        for await (const chunk of stream ?? []) {
-          if (!Buffer.isBuffer(chunk)) {
-            throw new TypeError("Expected bytes from the staged source file.");
-          }
-          hash.update(chunk);
-        }
-        if ((stream?.bytesRead ?? 0) === info.size) {
-          digest = hash.digest("hex");
-        }
-      }
-    }
-  } catch {
-    signal.throwIfAborted();
-    digest = null;
-  }
-  return digest;
 };
 
 const whichAlternative = "/etc/alternatives/which";
@@ -579,10 +539,45 @@ const checkPackage = async (
         return !path.relative(project, entry).split(path.sep).includes(".git");
       }
     });
-    const digest =
-      source !== null && process.env.LEAN_PLUGIN_DIAGNOSTICS_SHA256 === "1"
-        ? await stagedSourceDigest(copy, source, signal)
-        : null;
+    let digest: string | null = null;
+    if (source !== null && process.env.LEAN_PLUGIN_DIAGNOSTICS_SHA256 === "1") {
+      const relative = path.relative("/project", source);
+      try {
+        if ((await canonicalSource(copy, relative)) === source) {
+          signal.throwIfAborted();
+          await using file = await open(
+            path.join(copy, relative),
+            constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK
+          );
+          const info = await file.stat();
+          if (info.isFile()) {
+            const hash = createHash("sha256");
+            const stream =
+              info.size === 0
+                ? null
+                : file.createReadStream({
+                    autoClose: false,
+                    end: info.size - 1,
+                    signal
+                  });
+            for await (const chunk of stream ?? []) {
+              if (!Buffer.isBuffer(chunk)) {
+                throw new TypeError(
+                  "Expected bytes from the staged source file."
+                );
+              }
+              hash.update(chunk);
+            }
+            if ((stream?.bytesRead ?? 0) === info.size) {
+              digest = hash.digest("hex");
+            }
+          }
+        }
+      } catch {
+        signal.throwIfAborted();
+        digest = null;
+      }
+    }
     const { code, output } = await execute(
       source === null ? "lake check" : "lake diagnostics",
       [
