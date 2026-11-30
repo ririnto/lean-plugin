@@ -146,6 +146,16 @@ The result identifies no Git commit.
 It provides no proof about files in the original workspace.
 Run verification again to check later edits.
 
+### Identify the copied diagnostics file
+
+Set `LEAN_PLUGIN_DIAGNOSTICS_SHA256=1` at server startup.
+This setting adds a SHA-256 digest to `lean_diagnostics` output.
+The server hashes the requested file in the staged copy before it starts diagnostics.
+The digest appears when the server can verify and read the staged regular file.
+The digest identifies those copied file bytes alone.
+Its scope excludes imports, toolchain files, and other Lean inputs.
+Its scope also excludes the current workspace and an atomic snapshot.
+
 ## Thread verification report
 
 To see the report, open **Lean verification** in a thread.
