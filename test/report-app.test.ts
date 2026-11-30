@@ -357,49 +357,49 @@ await test(
       async (subtest) => {
         const light = await reportColors(await openReport(subtest));
         const dark = await reportColors(await openReport(subtest, "dark"));
-        const { page, frame, trace, waitForStatus } = await openReport(
-          subtest,
-          "light",
-          "dark"
-        );
-        assert.deepEqual(await reportColors({ frame }), dark);
+        const report = await openReport(subtest, "light", "dark");
+        assert.deepEqual(await reportColors(report), dark);
         assert.ok(dark.every((color, index) => color !== light[index]));
-        await page.locator("#context-other").click();
-        await page
+        await report.page.locator("#context-other").click();
+        await report.page
           .locator("[data-context-other]")
           .waitFor({ state: "attached" });
-        assert.deepEqual(await reportColors({ frame }), dark);
-        await page.locator("#theme-light").click();
-        await page.locator("[data-theme-light]").waitFor({ state: "attached" });
-        assert.deepEqual(await reportColors({ frame }), light);
-        assert.equal(await trace.getAttribute("data-initializations"), "1");
-        assert.equal(await trace.getAttribute("data-calls"), "1");
-        await page.locator("#result").click();
-        await waitForStatus("Verification passed.");
+        assert.deepEqual(await reportColors(report), dark);
+        await report.page.locator("#theme-light").click();
+        await report.page
+          .locator("[data-theme-light]")
+          .waitFor({ state: "attached" });
+        assert.deepEqual(await reportColors(report), light);
+        assert.equal(
+          await report.trace.getAttribute("data-initializations"),
+          "1"
+        );
+        assert.equal(await report.trace.getAttribute("data-calls"), "1");
+        await report.page.locator("#result").click();
+        await report.waitForStatus("Verification passed.");
       }
     );
     await context.test(
       "a light host overrides a dark browser and an unsupported theme restores the browser",
       { skip },
       async (subtest) => {
-        const { page, frame, trace } = await openReport(
-          subtest,
-          "dark",
-          "light"
-        );
+        const report = await openReport(subtest, "dark", "light");
         assert.deepEqual(
-          await reportColors({ frame }),
+          await reportColors(report),
           await reportColors(await openReport(subtest))
         );
-        await page.locator("#theme-unsupported").click();
-        await page
+        await report.page.locator("#theme-unsupported").click();
+        await report.page
           .locator("[data-theme-unsupported]")
           .waitFor({ state: "attached" });
         assert.deepEqual(
-          await reportColors({ frame }),
+          await reportColors(report),
           await reportColors(await openReport(subtest, "dark"))
         );
-        assert.equal(await trace.getAttribute("data-initializations"), "1");
+        assert.equal(
+          await report.trace.getAttribute("data-initializations"),
+          "1"
+        );
       }
     );
     const checkLongVerification = async (
