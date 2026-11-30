@@ -29,6 +29,7 @@ interface Result {
 interface CommandResult {
   readonly code: number | null;
   readonly missingExecutable: boolean;
+  readonly sandboxStartupNotice: string | null;
   readonly timeoutNotice: string | null;
   readonly output: string;
 }
@@ -302,6 +303,14 @@ const execute = async (
   return {
     code: resultCode,
     missingExecutable: !timedOut && missingExecutable,
+    sandboxStartupNotice: [
+      phase === "lean version",
+      resultCode === 1,
+      stdoutText.trim() === "",
+      stderrText.startsWith("bwrap:")
+    ].every(Boolean)
+      ? `Bubblewrap could not start the Linux sandbox.\n${stderrText.split("\n", 1).join("").trimEnd()}`
+      : null,
     timeoutNotice,
     output: [
       resultCode === null
@@ -455,7 +464,7 @@ const unavailablePhase = (
   fallback: string
 ): Result => ({
   status: "unavailable",
-  output: command.timeoutNotice ?? fallback
+  output: command.timeoutNotice ?? command.sandboxStartupNotice ?? fallback
 });
 
 const probeProofSandbox = async (
