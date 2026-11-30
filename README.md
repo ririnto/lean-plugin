@@ -118,6 +118,9 @@ The single MCP text item in `content[0].text` carries the same result as JSON.
 The outer MCP result sets `isError` to `true` for every status except `passed`.
 Read `status` to distinguish a rejected check from an unavailable verifier.
 
+The MCP client receives `output` text, which can include local paths.
+A path printed by Lean or Lake can be a copied symbolic link's target.
+
 | Status | Reading and action |
 | --- | --- |
 | `passed` | Use the successful result within the requested check's scope. |
