@@ -309,7 +309,7 @@ await test(
         );
         const disabled = await verify.isDisabled();
         await verify.dispatchEvent("click");
-        await page.locator("#ping").click();
+        await page.locator("#ping").dispatchEvent("click");
         await page
           .locator('#trace[data-ping="{}"]')
           .waitFor({ state: "attached" });
@@ -337,12 +337,12 @@ await test(
         const report = await openReport(subtest, { hostTheme: "dark" });
         assert.deepEqual(await reportColors(report), dark);
         assert.ok(dark.every((color, index) => color !== light[index]));
-        await report.page.locator("#context-other").click();
+        await report.page.locator("#context-other").dispatchEvent("click");
         await report.page
           .locator("[data-context-other]")
           .waitFor({ state: "attached" });
         assert.deepEqual(await reportColors(report), dark);
-        await report.page.locator("#theme-light").click();
+        await report.page.locator("#theme-light").dispatchEvent("click");
         await report.page
           .locator("[data-theme-light]")
           .waitFor({ state: "attached" });
@@ -352,7 +352,7 @@ await test(
           "1"
         );
         assert.equal(await report.trace.getAttribute("data-calls"), "1");
-        await report.page.locator("#result").click();
+        await report.page.locator("#result").dispatchEvent("click");
         await report.waitForStatus("Verification passed.");
       }
     );
@@ -368,7 +368,7 @@ await test(
           await reportColors(report),
           await reportColors(await openReport(subtest))
         );
-        await report.page.locator("#theme-unsupported").click();
+        await report.page.locator("#theme-unsupported").dispatchEvent("click");
         await report.page
           .locator("[data-theme-unsupported]")
           .waitFor({ state: "attached" });
@@ -396,7 +396,7 @@ await test(
       assert.ok(await verify.isDisabled());
       await verify.dispatchEvent("click");
       await verify.dispatchEvent("click");
-      await page.locator("#ping").click();
+      await page.locator("#ping").dispatchEvent("click");
       await page
         .locator('#trace[data-ping="{}"]')
         .waitFor({ state: "attached" });
@@ -407,7 +407,7 @@ await test(
           path: path.join(screenshots, `verification-notice-${color}.png`)
         });
       }
-      await page.locator("#result").click();
+      await page.locator("#result").dispatchEvent("click");
       await waitForStatus("Verification passed.");
       assert.equal(
         await frame.locator("pre").textContent(),
@@ -446,9 +446,9 @@ await test(
         assert.ok(await stop.isHidden());
         assert.equal(await status.and(frame.locator(":focus")).count(), 1);
         await page.clock.fastForward(31_000);
-        await page.locator("#result").click();
+        await page.locator("#result").dispatchEvent("click");
         await verify.dispatchEvent("click");
-        await page.locator("#ping").click();
+        await page.locator("#ping").dispatchEvent("click");
         await page
           .locator('#trace[data-ping="{}"]')
           .waitFor({ state: "attached" });
@@ -464,7 +464,7 @@ await test(
         await page
           .locator('#trace[data-calls="1"]')
           .waitFor({ state: "attached" });
-        await page.locator("#result").click();
+        await page.locator("#result").dispatchEvent("click");
         await waitForStatus("Verification passed.");
       }
     );
@@ -474,7 +474,7 @@ await test(
       async (subtest) => {
         const { page, status, verify, waitForStatus } =
           await openReport(subtest);
-        await page.locator("#result").click();
+        await page.locator("#result").dispatchEvent("click");
         await waitForStatus("Verification passed.");
         await page.clock.fastForward(31_000);
         assert.equal(await status.textContent(), "Verification passed.");
@@ -487,7 +487,7 @@ await test(
       async (subtest) => {
         const { page, frame, verify, waitForStatus } =
           await openReport(subtest);
-        await page.locator("#structured-result").click();
+        await page.locator("#structured-result").dispatchEvent("click");
         await waitForStatus("Verification unavailable.");
         assert.equal(
           await frame.locator("pre").textContent(),
@@ -503,7 +503,7 @@ await test(
         const { page, frame, status, verify, waitForStatus } =
           await openReport(subtest);
         assert.ok(await verify.isDisabled());
-        await page.locator("#tool-error").click();
+        await page.locator("#tool-error").dispatchEvent("click");
         await waitForStatus("The verification tool returned an error.");
         assert.ok(await frame.locator("pre").isVisible());
         assert.equal(await frame.locator("pre").textContent(), toolError);
@@ -524,7 +524,7 @@ await test(
           await openReport(subtest);
         await page.clock.fastForward(31_000);
         await waitForStatus("Verification is still running after 30 seconds.");
-        await page.locator("#error").click();
+        await page.locator("#error").dispatchEvent("click");
         await waitForStatus("The verification request could not be completed.");
         assert.equal(
           await frame.locator("pre").textContent(),
@@ -539,13 +539,13 @@ await test(
       async (subtest) => {
         const { page, status, trace, verify, waitForStatus } =
           await openReport(subtest);
-        await page.locator("#teardown").click();
+        await page.locator("#teardown").dispatchEvent("click");
         await waitForStatus("Connection to the MCP Apps host closed.");
         await page
           .locator('#trace[data-teardown="{}"]')
           .waitFor({ state: "attached" });
         await page.clock.fastForward(660_000);
-        await page.locator("#result").click();
+        await page.locator("#result").dispatchEvent("click");
         await verify.dispatchEvent("click");
         assert.equal(
           await status.textContent(),
@@ -566,7 +566,7 @@ await test(
           .evaluate("window.dispatchEvent(new Event('pagehide'))");
         await waitForStatus("Connection to the MCP Apps host closed.");
         await page.clock.fastForward(660_000);
-        await page.locator("#result").click();
+        await page.locator("#result").dispatchEvent("click");
         await verify.dispatchEvent("click");
         assert.equal(
           await status.textContent(),
