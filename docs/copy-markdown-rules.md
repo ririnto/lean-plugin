@@ -27,8 +27,9 @@ use them.
 
 ## Coverage
 
-- `docs/no-box-drawing` checks U+2500 through U+257F in Markdown source, including
-  code.
+- `docs/no-box-drawing` checks the Markdown body for box-drawing characters.
+  It checks U+2500 through U+257F, including in code blocks.
+  The rule skips any lines Markdownlint recognizes as YAML front matter.
   Use `+--` and `|` for ASCII trees.
 - `docs/no-em-dash` reports U+2014 in paragraphs, list items, and GitHub alerts.
   It skips headings, literal quotations, ordinary block quotes, Markdown code
