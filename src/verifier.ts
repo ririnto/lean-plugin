@@ -76,6 +76,23 @@ const diagnosticLineBytes = 1024;
 const diagnosticLines = 3;
 const clippedLineNotice = Buffer.from(" [diagnostic line truncated]");
 
+const isUtf8Continuation = (byte: number) => byte >= 0x80 && byte <= 0xbf;
+
+const completeUtf8End = (buffer: Buffer, end: number) => {
+  const earliestStart = Math.max(0, end - 4);
+  let start = end - 1;
+  while (start > earliestStart && isUtf8Continuation(buffer[start])) {
+    start -= 1;
+  }
+  const lead = buffer[start];
+  const bytes = end - start;
+  const incomplete =
+    (bytes < 4 && lead >= 0xf0 && lead <= 0xf4) ||
+    (bytes < 3 && lead >= 0xe0 && lead < 0xf0) ||
+    (bytes < 2 && lead >= 0xc2 && lead < 0xe0);
+  return incomplete ? start : end;
+};
+
 const captureDiagnostics = (headSize: number) => {
   const retained = Buffer.alloc(diagnosticBudget);
   const line = Buffer.alloc(diagnosticLineBytes);
@@ -102,8 +119,10 @@ const captureDiagnostics = (headSize: number) => {
     }
   };
   const finishLine = () => {
+    const clipped = position - lineStart > line.length;
+    const end = clipped ? completeUtf8End(line, length) : length;
     const header = diagnosticHeader.test(
-      stripVTControlCharacters(line.toString("utf-8", 0, length))
+      stripVTControlCharacters(line.toString("utf-8", 0, end))
     );
     if (header) {
       finishRecord();
@@ -112,8 +131,8 @@ const captureDiagnostics = (headSize: number) => {
       (header && position > headSize && lineStart < middleEnd) ||
       recordSize > 0
     ) {
-      recordSize += line.copy(record, recordSize, 0, length);
-      if (position - lineStart > line.length) {
+      recordSize += line.copy(record, recordSize, 0, end);
+      if (clipped) {
         recordSize += clippedLineNotice.copy(record, recordSize);
       }
       record[recordSize] = 10;
@@ -209,14 +228,21 @@ const captureOutput = (collectDiagnostics: boolean, reservedBytes: number) => {
       tailOffset = (tailOffset + retained.length) % tail.length;
     },
     text(failed: boolean) {
-      const parts = truncated
-        ? ([tail.subarray(tailOffset), tail.subarray(0, tailOffset)] as const)
-        : null;
-      return parts === null
-        ? buffer.toString("utf-8", 0, headLength + tailLength)
-        : `${buffer.toString("utf-8", 0, headSize)}\n${truncationNotice}${
-            failed ? (diagnostics?.text(...parts) ?? "") : ""
-          }\n${Buffer.concat(parts).toString("utf-8")}`;
+      if (!truncated) {
+        return buffer.toString("utf-8", 0, headLength + tailLength);
+      }
+      const parts = [
+        tail.subarray(tailOffset),
+        tail.subarray(0, tailOffset)
+      ] as const;
+      const retainedTail = Buffer.concat(parts);
+      let tailStart = 0;
+      while (tailStart < 3 && isUtf8Continuation(retainedTail[tailStart])) {
+        tailStart += 1;
+      }
+      return `${buffer.toString("utf-8", 0, completeUtf8End(buffer, headSize))}\n${truncationNotice}${
+        failed ? (diagnostics?.text(...parts) ?? "") : ""
+      }\n${retainedTail.toString("utf-8", tailStart)}`;
     }
   };
 };
