@@ -225,8 +225,15 @@ await test(
     }
     const openReport = async (
       subtest: TestContext,
-      colorScheme: "light" | "dark" = "light",
-      hostTheme: "light" | "dark" | null = null
+      {
+        colorScheme = "light",
+        hostTheme = null,
+        serverTools = true
+      }: {
+        colorScheme?: "light" | "dark";
+        hostTheme?: "light" | "dark" | null;
+        serverTools?: boolean;
+      } = {}
     ) => {
       assert.ok(fixture !== null);
       const page = await fixture.browser.newPage({ colorScheme });
@@ -270,7 +277,7 @@ await test(
         send({ id: data.id, result: {
           protocolVersion: "2026-01-26",
           hostInfo: { name: "Report test host", version: "1.0.0" },
-          hostCapabilities: { serverTools: {} }${
+          hostCapabilities: ${JSON.stringify(serverTools ? { serverTools: {} } : {})}${
             hostTheme === null
               ? ""
               : `, hostContext: { theme: ${JSON.stringify(hostTheme)} }`
@@ -333,31 +340,62 @@ await test(
         await status.filter({ hasText }).waitFor();
       };
       const trace = page.locator("#trace");
-      await waitForStatus("Ready. Select Verify to run the package check.");
       await page.locator('#trace[data-ready="true"]').waitFor({
         state: "attached"
       });
-      await verify.click();
-      await waitForStatus("Verification is running…");
-      await page.locator('#trace[data-calls="1"]').waitFor({
-        state: "attached"
-      });
-      assert.deepEqual(
-        JSON.parse((await trace.getAttribute("data-params")) ?? "null"),
-        {
-          arguments: {},
-          name: "lean_verify"
-        }
-      );
+      if (serverTools) {
+        await waitForStatus("Ready. Select Verify to run the package check.");
+        await verify.click();
+        await waitForStatus("Verification is running…");
+        await page.locator('#trace[data-calls="1"]').waitFor({
+          state: "attached"
+        });
+        assert.deepEqual(
+          JSON.parse((await trace.getAttribute("data-params")) ?? "null"),
+          {
+            arguments: {},
+            name: "lean_verify"
+          }
+        );
+      }
       return { page, frame, status, trace, verify, waitForStatus };
     };
+    await context.test(
+      "a host without serverTools keeps verification unavailable",
+      { skip },
+      async (subtest) => {
+        const { page, frame, trace, verify, waitForStatus } = await openReport(
+          subtest,
+          { serverTools: false }
+        );
+        const disabled = await verify.isDisabled();
+        await verify.dispatchEvent("click");
+        await page.locator("#ping").click();
+        await page
+          .locator('#trace[data-ping="{}"]')
+          .waitFor({ state: "attached" });
+        assert.equal(await trace.getAttribute("data-calls"), "0");
+        assert.ok(disabled);
+        await waitForStatus("Lean verification is unavailable.");
+        const reason = frame.locator("pre");
+        assert.ok(await reason.isVisible());
+        assert.equal(
+          await reason.textContent(),
+          "This host does not support app-initiated server tool calls."
+        );
+
+        await openReport(subtest);
+      }
+    );
     await context.test(
       "a dark host overrides a light browser and can change the open report",
       { skip },
       async (subtest) => {
         const light = await reportColors(await openReport(subtest));
-        const dark = await reportColors(await openReport(subtest, "dark"));
-        const report = await openReport(subtest, "light", "dark");
+        const dark = await reportColors(
+          await openReport(subtest, { colorScheme: "dark" })
+        );
+        const report = await openReport(subtest, { hostTheme: "dark" });
         assert.deepEqual(await reportColors(report), dark);
         assert.ok(dark.every((color, index) => color !== light[index]));
         await report.page.locator("#context-other").click();
@@ -383,7 +421,10 @@ await test(
       "a light host overrides a dark browser and an unsupported theme restores the browser",
       { skip },
       async (subtest) => {
-        const report = await openReport(subtest, "dark", "light");
+        const report = await openReport(subtest, {
+          colorScheme: "dark",
+          hostTheme: "light"
+        });
         assert.deepEqual(
           await reportColors(report),
           await reportColors(await openReport(subtest))
@@ -394,7 +435,7 @@ await test(
           .waitFor({ state: "attached" });
         assert.deepEqual(
           await reportColors(report),
-          await reportColors(await openReport(subtest, "dark"))
+          await reportColors(await openReport(subtest, { colorScheme: "dark" }))
         );
         assert.equal(
           await report.trace.getAttribute("data-initializations"),
@@ -408,7 +449,7 @@ await test(
     ) => {
       const { page, frame, trace, verify, waitForStatus } = await openReport(
         subtest,
-        color
+        { colorScheme: color }
       );
       await page.clock.fastForward(31_000);
       await waitForStatus("Verification is still running after 30 seconds.");
