@@ -57,7 +57,8 @@ const bubblewrapSkip = (): string | false => {
 
 const withStdioClient = async (
   child: ChildProcessByStdio<Writable, Readable, null>,
-  run: (client: Client) => void | Promise<void>
+  run: (client: Client) => void | Promise<void>,
+  { shutdownTimeout = 5000 }: { shutdownTimeout?: number } = {}
 ) => {
   const closed = Promise.withResolvers<true>();
   const onClose = () => {
@@ -83,7 +84,7 @@ const withStdioClient = async (
   cleanup.defer(async () => {
     try {
       child.stdin.end();
-      if (!(await waitForClose(5000))) {
+      if (!(await waitForClose(shutdownTimeout))) {
         try {
           if (child.exitCode === null && child.signalCode === null) {
             child.kill("SIGKILL");
@@ -379,11 +380,15 @@ input.once("line", (line) => {
           { stdio: ["pipe", "pipe", "inherit"] }
         );
         await assert.rejects(
-          withStdioClient(child, () => {
-            throw new Error(
-              "The fixture unexpectedly completed initialization."
-            );
-          }),
+          withStdioClient(
+            child,
+            () => {
+              throw new Error(
+                "The fixture unexpectedly completed initialization."
+              );
+            },
+            holdOpen ? { shutdownTimeout: 250 } : {}
+          ),
           holdOpen
             ? (error: unknown) => {
                 assert.ok(error instanceof SuppressedError);
