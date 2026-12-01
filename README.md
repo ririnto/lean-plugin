@@ -168,8 +168,14 @@ Its scope also excludes the current workspace and an atomic snapshot.
 
 To see the report, open **Lean verification** in a thread.
 The MCP Apps host must support thread entrypoints.
+Its initialization response must include the `serverTools` capability.
 Select **Verify** to run `lean_verify` and see its status and output in that tab.
 The report starts idle.
+
+Select **Stop waiting** to stop the report from waiting for a response.
+The server check may continue running.
+The report discards any result that arrives after you stop waiting.
+Reopen the report to run verification again.
 
 [editor]: https://marketplace.visualstudio.com/items?itemName=leanprover.lean4
 [release]: https://github.com/leanprover/lean4/releases/tag/v4.36.0
