@@ -35,8 +35,16 @@ The package does not ship or download any of the following:
    - Configure your MCP client to start the installed `lean-plugin` executable.
    - Set these environment variables:
 
-     - `LEAN_PLUGIN_PROJECT`: Absolute path to the approved Lake workspace root.
-     - `LEAN_PLUGIN_TOOLCHAIN`: Absolute path to the unpacked Lean Linux release.
+     - Set `LEAN_PLUGIN_PROJECT` to the approved Lake workspace root.
+       Use an absolute path such as `/srv/lean/proof-project`.
+       The workspace contains `lake-manifest.json`.
+       It also contains either `lakefile.toml` or `lakefile.lean`.
+     - Set `LEAN_PLUGIN_TOOLCHAIN` to the unpacked official Lean Linux release.
+       Use an absolute path such as `/opt/lean/lean-4.36.0-linux`.
+       The release directory contains `bin/lean` and `bin/lake`.
+   - Use distinct real paths after resolving symbolic links.
+   - Neither directory can contain the other.
+   - The project's `lean-toolchain` file names a Lean version for elan.
 
 This example uses the MCP TypeScript SDK to connect over stdio.
 It runs verification with a 300-second client timeout.
