@@ -111,6 +111,67 @@ await test(
         assert.ok(result.output.endsWith("\ncheck complete"));
         assert.ok(Buffer.byteLength(result.output) <= 512 * 1024 + 64);
       });
+      await context.test(
+        "drops a partial UTF-8 character at the head end",
+        async () => {
+          const complete = "한🙂";
+          const padding = 64 * 1024 - Buffer.byteLength(complete) - 2;
+          await writeStub(
+            lake,
+            `printf '%${padding}s%s' '' '${complete}글'\n${longLog}`
+          );
+          const result = await verify();
+          assert.equal(result.status, "passed");
+          assert.ok(
+            !result.output.includes("\uFFFD"),
+            "The head contains U+FFFD."
+          );
+          assert.ok(
+            result.output.includes(`${complete}\n${truncationNotice}\n`)
+          );
+        }
+      );
+      await context.test(
+        "drops a partial UTF-8 character at the tail start",
+        async () => {
+          const complete = "한🙂";
+          const end = "끝";
+          const padding =
+            448 * 1024 - Buffer.byteLength(`${complete}${end}`) - 1;
+          await writeStub(
+            lake,
+            `${longLog}\nprintf '말%s%${padding}s%s' '${complete}' '' '${end}'`
+          );
+          const result = await verify();
+          assert.equal(result.status, "passed");
+          assert.ok(
+            !result.output.includes("\uFFFD"),
+            "The tail contains U+FFFD."
+          );
+          assert.ok(
+            result.output.includes(`\n${truncationNotice}\n${complete}`)
+          );
+          assert.ok(result.output.endsWith(end));
+        }
+      );
+      await context.test(
+        "keeps UTF-8 characters that align with the output limits",
+        async () => {
+          const head = "한🙂";
+          const tail = "💡끝";
+          const headPadding = 64 * 1024 - Buffer.byteLength(head);
+          const tailPadding = 448 * 1024 - Buffer.byteLength(tail) - 1;
+          await writeStub(
+            lake,
+            `printf '%${headPadding}s%s' '' '${head}'\n${longLog}\nprintf '%s%${tailPadding}sx' '${tail}' ''`
+          );
+          const result = await verify();
+          assert.equal(result.status, "passed");
+          assert.ok(
+            result.output.includes(`${head}\n${truncationNotice}\n${tail}`)
+          );
+        }
+      );
       await context.test("failure with long logs and diagnostics", async () => {
         await writeStub(
           lake,
@@ -223,14 +284,36 @@ await test(
           );
         }
       );
+      await context.test(
+        "drops a partial UTF-8 character at a clipped diagnostic line end",
+        async () => {
+          const header = "error: ";
+          const complete = "한🙂";
+          const padding = 1024 - Buffer.byteLength(`${header}${complete}`) - 2;
+          await writeStub(
+            lake,
+            `echo 'stdout 한🙂'\n(${longLog}; printf '\\n%s%${padding}s%s\\n' '${header}' '' '${complete}💡'; ${longLog}) >&2\nexit 1`
+          );
+          const result = await verify();
+          assert.equal(result.status, "failed");
+          assert.ok(result.output.startsWith("stdout 한🙂\n"));
+          assert.ok(
+            !result.output.includes("\uFFFD"),
+            "The diagnostic contains U+FFFD."
+          );
+          assert.ok(
+            result.output.includes(`${complete} [diagnostic line truncated]\n`)
+          );
+        }
+      );
       await context.test("short output is unchanged", async () => {
         await writeStub(
           lake,
-          "echo 'check complete'; echo 'short diagnostic' >&2"
+          "echo 'check complete 한🙂'; echo 'short diagnostic 끝💡' >&2"
         );
         assert.deepEqual(await verify(), {
           status: "passed",
-          output: "check complete\nshort diagnostic"
+          output: "check complete 한🙂\nshort diagnostic 끝💡"
         });
       });
       await context.test(
