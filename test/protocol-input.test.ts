@@ -1,24 +1,16 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import {
-  cp,
-  mkdir,
-  mkdtemp,
-  readdir,
-  rm,
-  symlink,
-  writeFile
-} from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 
 import { z } from "zod/v4";
 
-const repo = fileURLToPath(new URL("..", import.meta.url));
+import { installPackage } from "../test-support/package.ts";
+
 const response = z.object({
   jsonrpc: z.literal("2.0"),
   id: z.number(),
@@ -138,45 +130,7 @@ await test(
     context.after(async () => {
       await rm(consumer, { recursive: true, force: true });
     });
-    const source = path.join(consumer, "source");
-    await mkdir(source);
-    await Promise.all([
-      ...[
-        "assets",
-        "package.json",
-        "pnpm-workspace.yaml",
-        "src",
-        "tsconfig.json"
-      ].map(async (entry) => {
-        await cp(path.join(repo, entry), path.join(source, entry), {
-          recursive: true
-        });
-      }),
-      symlink(
-        path.join(repo, "node_modules"),
-        path.join(source, "node_modules"),
-        "junction"
-      ),
-      writeFile(path.join(consumer, "package.json"), "{}\n")
-    ]);
-    execFileSync("pnpm", ["pack", "--pack-destination", consumer], {
-      cwd: source,
-      stdio: "pipe"
-    });
-    const entries = await readdir(consumer);
-    const artifact = entries.find((entry) => entry.endsWith(".tgz")) ?? null;
-    assert.ok(typeof artifact === "string");
-    execFileSync(
-      "npm",
-      [
-        "install",
-        "--ignore-scripts",
-        "--no-audit",
-        "--no-fund",
-        path.join(consumer, artifact)
-      ],
-      { cwd: consumer, stdio: "pipe" }
-    );
+    await installPackage(consumer);
     const executable = path.join(
       consumer,
       "node_modules/@ririnto/lean-plugin/dist/server.js"
