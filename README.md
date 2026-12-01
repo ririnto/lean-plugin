@@ -18,6 +18,11 @@ The package does not ship or download any of the following:
 2. Prepare one approved Lake workspace and its manifest.
 
    - Do this before allowing the adapter to run.
+   - Checks cannot run when `LEAN_PLUGIN_PROJECT` resolves to the home directory.
+     This includes symbolic links that resolve to the home directory.
+     The server returns `unavailable` for these paths.
+     Choose a separate approved Lake workspace.
+     Set `LEAN_PLUGIN_PROJECT` to the workspace's absolute path.
    - Keep these items out of the workspace:
 
      - Tokens
