@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
   mkdir,
   mkdtemp,
-  readdir,
   realpath,
   rm,
   symlink,
@@ -25,6 +24,8 @@ import {
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
 
+import { installPackage } from "../test-support/package.ts";
+
 await test(
   "the installed executable serves MCP and verifies an approved package when provisioned",
   { timeout: 750_000 },
@@ -35,26 +36,7 @@ await test(
     context.after(async () => {
       await rm(consumer, { recursive: true, force: true });
     });
-    execFileSync("pnpm", ["pack", "--pack-destination", consumer], {
-      stdio: "pipe"
-    });
-    const [artifact] = await readdir(consumer);
-    assert.ok(artifact?.endsWith(".tgz"), "pnpm pack must produce a tarball");
-    await writeFile(path.join(consumer, "package.json"), "{}\n");
-    execFileSync(
-      "npm",
-      [
-        "install",
-        "--ignore-scripts",
-        "--no-audit",
-        "--no-fund",
-        path.join(consumer, artifact)
-      ],
-      {
-        cwd: consumer,
-        stdio: "pipe"
-      }
-    );
+    await installPackage(consumer);
 
     const server = path.join(
       consumer,

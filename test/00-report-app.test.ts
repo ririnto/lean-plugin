@@ -3,18 +3,19 @@ import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { cp, mkdtemp, rm, symlink } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { text } from "node:stream/consumers";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 
 import type { Browser, FrameLocator } from "playwright-core";
 import { chromium } from "playwright-core";
 import { z } from "zod";
+
+import { packPackage } from "../test-support/package.ts";
 
 const browserPath =
   [
@@ -131,38 +132,7 @@ await test(
       cleanup.defer(async () => {
         await rm(packageDirectory, { recursive: true, force: true });
       });
-      const repo = fileURLToPath(new URL("..", import.meta.url));
-      const copyErrors: unknown[] = [];
-      for (const result of await Promise.allSettled([
-        ...[
-          "assets",
-          "package.json",
-          "pnpm-workspace.yaml",
-          "src",
-          "tsconfig.json"
-        ].map(async (entry) => {
-          await cp(path.join(repo, entry), path.join(packageDirectory, entry), {
-            recursive: true
-          });
-        }),
-        symlink(
-          path.join(repo, "node_modules"),
-          path.join(packageDirectory, "node_modules"),
-          "junction"
-        )
-      ])) {
-        if (result.status === "rejected") {
-          copyErrors.push(result.reason);
-        }
-      }
-      if (copyErrors.length > 0) {
-        throw new AggregateError(
-          copyErrors,
-          "Could not prepare the report package fixture."
-        );
-      }
-      const tarball = path.join(packageDirectory, "lean-plugin.tgz");
-      await run("pnpm", ["pack", "--out", tarball], packageDirectory);
+      const tarball = await packPackage(packageDirectory);
       fixture = {
         report: await run("tar", [
           "-xOf",
