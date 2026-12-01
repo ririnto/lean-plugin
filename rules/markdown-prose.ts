@@ -3,10 +3,10 @@ import type { MicromarkToken, RuleParams } from "markdownlint";
 const protectedTextPattern =
   /"(?:\\[\s\S]|[^"\\])*"|“(?:\\[\s\S]|[^”\\])*”|(?<!\w)'(?:\\[\s\S]|(?<=\w)'(?=\w)|[^'\\])*'(?!\w)|‘(?:\\[\s\S]|(?<=\w)’(?=\w)|[^’\\])*’/gu;
 /**
- * Recognizes GitHub alert block quotes.
+ * Recognizes GitHub alert markers after a single block quote prefix.
  */
 export const alertPattern =
-  /^ {0,3}(?:>[ \t]*)+\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\r\n|\r|\n|$)/iu;
+  /^ {0,3}>[ \t]*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\r\n|\r|\n|$)/iu;
 const opaqueInlineTypes = new Set([
   "link",
   "image",
@@ -40,20 +40,21 @@ export const proseBlocks = (
   tokens: readonly MicromarkToken[]
 ): MicromarkToken[] => {
   const blocks: MicromarkToken[] = [];
-  const visit = (token: MicromarkToken) => {
+  const visit = (token: MicromarkToken, topLevel: boolean) => {
     if (token.type === "paragraph") {
       blocks.push(token);
     } else if (
       !skippedContainerTypes.has(token.type) &&
-      (token.type !== "blockQuote" || alertPattern.test(token.text))
+      (token.type !== "blockQuote" ||
+        (topLevel && alertPattern.test(token.text)))
     ) {
       for (const child of token.children) {
-        visit(child);
+        visit(child, false);
       }
     }
   };
   for (const token of tokens) {
-    visit(token);
+    visit(token, true);
   }
   return blocks;
 };

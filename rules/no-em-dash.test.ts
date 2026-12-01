@@ -10,8 +10,15 @@ await test("checks em-dash locations", () => {
   for (const [markdown, locations] of [
     ["Read the guide \u2014 then run the check.\n", [[1, 16]]],
     ["Read the guide, then run the check.\n", []],
+    ["- List text \u2014 checked.\n", [[1, 13]]],
     ["# A heading \u2014 an example\n", []],
     ['> A quoted \u2014 phrase.\n\n"An exact \u2014 quotation."\n', []],
+    ["> > [!NOTE]\n> > Nested \u2014 quote.\n>\n> Outer \u2014 quote.\n", []],
+    ["- > [!NOTE]\n  > Listed \u2014 quote.\n", []],
+    [
+      "> [!NOTE]\n> Alert \u2014 text.\n>\n> > [!NOTE]\n> > Nested \u2014 quote.\n",
+      [[2, 9]]
+    ],
     ["Use `input \u2014 output` here.\n", []],
     ["Use <code>input \u2014 output</code> here.\n", [[1, 17]]],
     ["```text\nInput \u2014 output\n```\n", []],
