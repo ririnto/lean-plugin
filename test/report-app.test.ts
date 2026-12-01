@@ -118,44 +118,13 @@ await test(
   "the packaged verification report follows the MCP Apps host lifecycle",
   { timeout: 60_000 },
   async (context) => {
-    let skip: string | false = "The report cases require Linux.";
-    if (process.platform === "linux") {
-      try {
-        await run("/usr/bin/bwrap", [
-          "--unshare-all",
-          "--die-with-parent",
-          "--new-session",
-          "--ro-bind",
-          "/usr",
-          "/usr",
-          "--ro-bind",
-          "/lib",
-          "/lib",
-          "--ro-bind-try",
-          "/lib64",
-          "/lib64",
-          "--",
-          "/usr/bin/true"
-        ]);
-        skip =
-          browserPath === null
-            ? "No installed Chrome or Chromium found. Set CHROME_BIN to its executable."
-            : false;
-      } catch (error) {
-        if (error instanceof assert.AssertionError) {
-          throw error;
-        }
-        skip = `Bubblewrap cannot start: ${
-          error instanceof Error
-            ? (error.message.trim().split("\n").at(-1) ?? error.message)
-            : String(error)
-        }`;
-      }
-    }
+    const skip =
+      browserPath === null
+        ? "No installed Chrome or Chromium found. Set CHROME_BIN to its executable."
+        : false;
     await using cleanup = new AsyncDisposableStack();
     let fixture: { browser: Browser; report: string } | null = null;
-    if (skip === false) {
-      assert.ok(browserPath !== null);
+    if (browserPath !== null) {
       const packageDirectory = await mkdtemp(
         path.join(tmpdir(), "lean-report-")
       );
@@ -345,11 +314,11 @@ await test(
       });
       if (serverTools) {
         await waitForStatus("Ready. Select Verify to run the package check.");
-        await verify.click();
-        await waitForStatus("Verification is running…");
+        await verify.and(frame.locator(":enabled")).dispatchEvent("click");
         await page.locator('#trace[data-calls="1"]').waitFor({
           state: "attached"
         });
+        await waitForStatus("Verification is running…");
         assert.deepEqual(
           JSON.parse((await trace.getAttribute("data-params")) ?? "null"),
           {

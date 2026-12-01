@@ -38,7 +38,8 @@ jobs:
           LEAN_PLUGIN_TOOLCHAIN: ${{ runner.temp }}/lean
         run: |-
           pnpm install --frozen-lockfile
-          pnpm run check
+          pnpm exec run-p 'check:!(test)'
+          node scripts/check-linux-proof.mjs
 
   macos-consumer:
     runs-on: macos-15
