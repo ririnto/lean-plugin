@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { applyFixes } from "markdownlint";
 import { lint } from "markdownlint/sync";
 
-import noBoxDrawing from "../rules/no-box-drawing.ts";
+import noBoxDrawing from "./no-box-drawing.ts";
 
 await test("reports the first box character and accepts an ASCII tree", () => {
   const markdown =

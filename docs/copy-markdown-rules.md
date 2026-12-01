@@ -54,6 +54,12 @@ pnpm check:markdownlint-cli2
 pnpm exec vitest run rules/no-box-drawing.test.ts rules/no-em-dash.test.ts
 ```
 
+In this repository, run the character-rule tests with Node.js.
+
+```sh
+node --test rules/no-box-drawing.test.ts rules/no-em-dash.test.ts
+```
+
 Copy `scripts/check-typescript-scripts.ts` and
 `scripts/typescript-script-allowlist.json` with the profile's
 `check:typescript-scripts` package script.

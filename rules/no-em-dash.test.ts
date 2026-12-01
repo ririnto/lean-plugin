@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { applyFixes } from "markdownlint";
 import { lint } from "markdownlint/sync";
 
-import noEmDash from "../rules/no-em-dash.ts";
+import noEmDash from "./no-em-dash.ts";
 
 await test("checks em-dash locations", () => {
   for (const [markdown, locations] of [
