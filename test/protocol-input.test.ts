@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,7 +9,8 @@ import { test } from "node:test";
 
 import { z } from "zod/v4";
 
-import { installPackage } from "../test-support/package.ts";
+import { installPackage } from "./support/install.ts";
+import { probeSandbox } from "./support/sandbox.ts";
 
 const response = z.object({
   jsonrpc: z.literal("2.0"),
@@ -176,26 +177,7 @@ await test(
           process.platform === "linux" &&
           (process.env.LEAN_PLUGIN_TOOLCHAIN ?? "") !== ""
             ? (() => {
-                const probe = spawnSync(
-                  "/usr/bin/bwrap",
-                  [
-                    "--unshare-all",
-                    "--die-with-parent",
-                    "--new-session",
-                    "--ro-bind",
-                    "/usr",
-                    "/usr",
-                    "--ro-bind",
-                    "/lib",
-                    "/lib",
-                    "--ro-bind-try",
-                    "/lib64",
-                    "/lib64",
-                    "--",
-                    "/usr/bin/true"
-                  ],
-                  { encoding: "utf-8", timeout: 5000 }
-                );
+                const probe = probeSandbox();
                 return probe.status === 0
                   ? false
                   : `Bubblewrap cannot start: ${probe.error?.message ?? (probe.stderr.trim() || `status ${probe.status}, signal ${probe.signal}`)}`;

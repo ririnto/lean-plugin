@@ -1,64 +1,21 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import {
-  copyFile,
-  mkdir,
-  mkdtemp,
-  rm,
-  symlink,
-  writeFile
-} from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 
 import { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 
+import { installPackage } from "./support/install.ts";
+
 const bubblewrap = "/usr/bin/bwrap";
 const sandboxArgs = ["--unshare-all", "--die-with-parent", "--new-session"];
-const repo = fileURLToPath(new URL("..", import.meta.url));
 const testTimeout = 60_000;
-
-const installCommand = async (fixture: string) => {
-  const source = path.join(fixture, "source");
-  await Promise.all(
-    [
-      "LICENSE",
-      "README.md",
-      "assets/verification.html",
-      "package.json",
-      "pnpm-workspace.yaml",
-      "src/server.ts",
-      "src/tsconfig.build.json",
-      "src/verifier.ts",
-      "tsconfig.json"
-    ].map(async (file) => {
-      const target = path.join(source, file);
-      await mkdir(path.dirname(target), { recursive: true });
-      await copyFile(path.join(repo, file), target);
-    })
-  );
-  await Promise.all([
-    symlink(path.join(repo, "node_modules"), path.join(source, "node_modules")),
-    writeFile(path.join(fixture, "package.json"), "{}\n")
-  ]);
-  const archive = path.join(fixture, "lean-plugin.tgz");
-  execFileSync("pnpm", ["pack", "--out", archive], {
-    cwd: source,
-    timeout: 15_000
-  });
-  execFileSync(
-    "npm",
-    ["install", "--ignore-scripts", "--no-audit", "--no-fund", archive],
-    { cwd: fixture, timeout: 15_000 }
-  );
-  return path.join(fixture, "node_modules", ".bin", "lean-plugin");
-};
 
 const withInstalledClient = async (
   executable: string,
@@ -217,7 +174,7 @@ await test(
           { mode: 0o700 }
         )
       ]);
-      const command = await installCommand(fixture);
+      const command = await installPackage(fixture, 15_000);
       await context.test(
         "missing Bubblewrap names its expected path",
         {

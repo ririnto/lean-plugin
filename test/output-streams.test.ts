@@ -1,49 +1,24 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import {
-  copyFile,
-  cp,
-  mkdir,
-  mkdtemp,
-  rm,
-  symlink,
-  writeFile
-} from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 
 import { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
 
+import { installPackage } from "./support/install.ts";
+import { probeSandbox } from "./support/sandbox.ts";
+
 const bubblewrapSkip = (): string | false => {
   let reason: string | false = "Lean diagnostics require Linux and Bubblewrap.";
   if (process.platform === "linux") {
-    const probe = spawnSync(
-      "/usr/bin/bwrap",
-      [
-        "--unshare-all",
-        "--die-with-parent",
-        "--new-session",
-        "--ro-bind",
-        "/usr",
-        "/usr",
-        "--ro-bind",
-        "/lib",
-        "/lib",
-        "--ro-bind-try",
-        "/lib64",
-        "/lib64",
-        "--",
-        "/usr/bin/true"
-      ],
-      { encoding: "utf-8", timeout: 5000 }
-    );
+    const probe = probeSandbox();
     reason =
       probe.status === 0
         ? false
@@ -148,68 +123,18 @@ await test(
     const toolchain = path.join(fixture, "toolchain");
     const bin = path.join(toolchain, "bin");
     const broken = path.join(fixture, "broken-toolchain");
-    const source = path.join(fixture, "source");
-    const repo = fileURLToPath(new URL("..", import.meta.url));
     await mkdir(project);
     await mkdir(bin, { recursive: true });
     await mkdir(path.join(broken, "bin"), { recursive: true });
-    await mkdir(source);
-    await finishAll([
-      ...["assets", "src"].map(async (entry) => {
-        await cp(path.join(repo, entry), path.join(source, entry), {
-          recursive: true
-        });
-      }),
-      ...[
-        "LICENSE",
-        "README.md",
-        "package.json",
-        "pnpm-workspace.yaml",
-        "tsconfig.json"
-      ].map(async (entry) => {
-        await copyFile(path.join(repo, entry), path.join(source, entry));
-      }),
-      ...cases.map(async ({ file }) => {
+    await finishAll(
+      cases.map(async ({ file }) => {
         await writeFile(
           path.join(project, file),
           "example : True := trivial\n"
         );
       })
-    ]);
-    await symlink(
-      path.join(repo, "node_modules"),
-      path.join(source, "node_modules")
     );
-    await writeFile(path.join(fixture, "package.json"), "{}\n");
-    const artifact = path.join(fixture, "lean-plugin.tgz");
-    execFileSync("pnpm", ["pack", "--out", artifact], {
-      cwd: source,
-      timeout: 15_000
-    });
-    execFileSync(
-      "npm",
-      ["install", "--ignore-scripts", "--no-audit", "--no-fund", artifact],
-      { cwd: fixture, timeout: 20_000 }
-    );
-    await writeFile(
-      path.join(bin, "lean"),
-      "#!/bin/sh\nprintf 'Lean (version 4.36.0, stub)\\n'\n",
-      { mode: 0o700 }
-    );
-    await writeFile(
-      path.join(bin, "lake"),
-      `#!/bin/sh
-case "$1:$2" in
-${cases.map(({ file, command }) => `  lean:/project/${file}) ${command} ;;`).join("\n")}
-  *) exit 1 ;;
-esac
-`,
-      { mode: 0o700 }
-    );
-    await writeFile(path.join(broken, "bin", "lean"), "#!/bin/sh\nexit 0\n", {
-      mode: 0o600
-    });
-    await copyFile(path.join(bin, "lake"), path.join(broken, "bin", "lake"));
+    await installPackage(fixture, 15_000);
     const withClient = async (
       approvedToolchain: string,
       run: (client: Client) => Promise<void>

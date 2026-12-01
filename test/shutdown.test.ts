@@ -1,27 +1,26 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import {
-  copyFile,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
   rm,
-  symlink,
   writeFile
 } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 
 import { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 
-const repo = fileURLToPath(new URL("..", import.meta.url));
+import { installPackage } from "./support/install.ts";
+import { probeSandbox } from "./support/sandbox.ts";
+
 const testTimeout = 60_000;
 const heldFiles = ["First.lean", "Second.lean"];
 const cases = [
@@ -44,68 +43,13 @@ const cases = [
 const bubblewrapSkip = (): string | false => {
   let reason: string | false = "Lean shutdown checks require Linux.";
   if (process.platform === "linux") {
-    const probe = spawnSync(
-      "/usr/bin/bwrap",
-      [
-        "--unshare-all",
-        "--die-with-parent",
-        "--new-session",
-        "--ro-bind",
-        "/usr",
-        "/usr",
-        "--ro-bind",
-        "/lib",
-        "/lib",
-        "--ro-bind-try",
-        "/lib64",
-        "/lib64",
-        "--",
-        "/usr/bin/true"
-      ],
-      { encoding: "utf-8", timeout: 5000 }
-    );
+    const probe = probeSandbox();
     reason =
       probe.status === 0
         ? false
         : `Bubblewrap cannot start: ${probe.error?.message ?? (probe.stderr.trim() || `status ${probe.status}, signal ${probe.signal}`)}`;
   }
   return reason;
-};
-
-const installCommand = async (root: string) => {
-  const source = path.join(root, "source");
-  await Promise.all(
-    [
-      "LICENSE",
-      "README.md",
-      "assets/verification.html",
-      "package.json",
-      "pnpm-workspace.yaml",
-      "src/server.ts",
-      "src/tsconfig.build.json",
-      "src/verifier.ts",
-      "tsconfig.json"
-    ].map(async (file) => {
-      const target = path.join(source, file);
-      await mkdir(path.dirname(target), { recursive: true });
-      await copyFile(path.join(repo, file), target);
-    })
-  );
-  await Promise.all([
-    symlink(path.join(repo, "node_modules"), path.join(source, "node_modules")),
-    writeFile(path.join(root, "package.json"), "{}\n")
-  ]);
-  const archive = path.join(root, "lean-plugin.tgz");
-  execFileSync("pnpm", ["pack", "--out", archive], {
-    cwd: source,
-    timeout: 15_000
-  });
-  execFileSync(
-    "npm",
-    ["install", "--ignore-scripts", "--no-audit", "--no-fund", archive],
-    { cwd: root, timeout: 15_000 }
-  );
-  return path.join(root, "node_modules", ".bin", "lean-plugin");
 };
 
 const prepare = async (cleanup: AsyncDisposableStack) => {
@@ -167,7 +111,7 @@ esac
     )
   ]);
   return {
-    command: await installCommand(root),
+    command: await installPackage(root, 15_000),
     project,
     toolchain,
     staging,

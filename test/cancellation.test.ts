@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import {
@@ -20,30 +20,13 @@ import { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 
+import { probeSandbox } from "./support/sandbox.ts";
+
 const bubblewrapSkip = (): string | false => {
   let result: string | false =
     "Lean cancellation requires Linux and Bubblewrap.";
   if (process.platform === "linux") {
-    const probe = spawnSync(
-      "/usr/bin/bwrap",
-      [
-        "--unshare-all",
-        "--die-with-parent",
-        "--new-session",
-        "--ro-bind",
-        "/usr",
-        "/usr",
-        "--ro-bind",
-        "/lib",
-        "/lib",
-        "--ro-bind-try",
-        "/lib64",
-        "/lib64",
-        "--",
-        "/usr/bin/true"
-      ],
-      { encoding: "utf-8", timeout: 5000 }
-    );
+    const probe = probeSandbox();
     result =
       probe.status === 0
         ? false

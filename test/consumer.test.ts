@@ -24,7 +24,8 @@ import {
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
 
-import { installPackage } from "../test-support/package.ts";
+import { installPackage } from "./support/install.ts";
+import { probeSandbox } from "./support/sandbox.ts";
 
 await test(
   "the installed executable serves MCP and verifies an approved package when provisioned",
@@ -59,26 +60,7 @@ await test(
     const sandboxSkip =
       process.platform === "linux"
         ? (() => {
-            const probe = spawnSync(
-              "/usr/bin/bwrap",
-              [
-                "--unshare-all",
-                "--die-with-parent",
-                "--new-session",
-                "--ro-bind",
-                "/usr",
-                "/usr",
-                "--ro-bind",
-                "/lib",
-                "/lib",
-                "--ro-bind-try",
-                "/lib64",
-                "/lib64",
-                "--",
-                "/usr/bin/true"
-              ],
-              { encoding: "utf-8", timeout: 5000 }
-            );
+            const probe = probeSandbox();
             return probe.status === 0
               ? false
               : `Bubblewrap cannot start: ${probe.error?.message ?? (probe.stderr.trim() || `status ${probe.status}, signal ${probe.signal}`)}`;

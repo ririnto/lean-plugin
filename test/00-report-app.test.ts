@@ -15,7 +15,7 @@ import type { Browser, FrameLocator } from "playwright-core";
 import { chromium } from "playwright-core";
 import { z } from "zod";
 
-import { packPackage } from "../test-support/package.ts";
+import { packFixture } from "./support/install.ts";
 
 const browserPath =
   [
@@ -132,7 +132,7 @@ await test(
       cleanup.defer(async () => {
         await rm(packageDirectory, { recursive: true, force: true });
       });
-      const tarball = await packPackage(packageDirectory);
+      const tarball = await packFixture(packageDirectory);
       fixture = {
         report: await run("tar", [
           "-xOf",

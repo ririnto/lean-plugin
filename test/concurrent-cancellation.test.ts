@@ -1,25 +1,25 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import {
-  copyFile,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
   rm,
-  symlink,
   writeFile
 } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 
 import { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+
+import { installPackage } from "./support/install.ts";
+import { probeSandbox } from "./support/sandbox.ts";
 
 const waitFor = async <T>(
   probe: () => Promise<T | null>,
@@ -88,26 +88,7 @@ await test(
     timeout: 120_000
   },
   async (context) => {
-    const probe = spawnSync(
-      "/usr/bin/bwrap",
-      [
-        "--unshare-all",
-        "--die-with-parent",
-        "--new-session",
-        "--ro-bind",
-        "/usr",
-        "/usr",
-        "--ro-bind",
-        "/lib",
-        "/lib",
-        "--ro-bind-try",
-        "/lib64",
-        "/lib64",
-        "--",
-        "/usr/bin/true"
-      ],
-      { encoding: "utf-8", timeout: 5000 }
-    );
+    const probe = probeSandbox();
     if (probe.status === 0) {
       const fixture = await mkdtemp("/tmp/concurrent-cancellation-");
       await using cleanup = new AsyncDisposableStack();
@@ -115,7 +96,6 @@ await test(
         await rm(fixture, { recursive: true, force: true });
       });
       const project = path.join(fixture, "project");
-      const source = path.join(fixture, "source");
       const toolchain = path.join(fixture, "toolchain");
       const bin = path.join(toolchain, "bin");
       const marker = `${path.basename(fixture)}.txt`;
@@ -124,24 +104,7 @@ await test(
         ["Survive.lean", "def survived := 2\n"],
         [marker, "Concurrent cancellation fixture.\n"]
       ]);
-      const repo = fileURLToPath(new URL("..", import.meta.url));
       await finishAll([
-        ...[
-          "LICENSE",
-          "README.md",
-          "assets/verification.html",
-          "package.json",
-          "pnpm-workspace.yaml",
-          "src/server.ts",
-          "src/tsconfig.build.json",
-          "src/verifier.ts",
-          "tsconfig.json"
-        ].map(async (file) => {
-          await mkdir(path.dirname(path.join(source, file)), {
-            recursive: true
-          });
-          await copyFile(path.join(repo, file), path.join(source, file));
-        }),
         (async () => {
           await mkdir(project);
           await finishAll(
@@ -178,24 +141,9 @@ cat "$2"
 `,
             { mode: 0o700 }
           );
-        })(),
-        writeFile(path.join(fixture, "package.json"), "{}\n")
+        })()
       ]);
-      await symlink(
-        path.join(repo, "node_modules"),
-        path.join(source, "node_modules")
-      );
-      const artifact = path.join(fixture, "lean-plugin.tgz");
-      execFileSync("pnpm", ["pack", "--out", artifact], {
-        cwd: source,
-        stdio: "pipe",
-        timeout: 30_000
-      });
-      execFileSync(
-        "npm",
-        ["install", "--ignore-scripts", "--no-audit", "--no-fund", artifact],
-        { cwd: fixture, stdio: "pipe", timeout: 30_000 }
-      );
+      await installPackage(fixture, 30_000);
       const stages = new Set<string>();
       cleanup.defer(async () => {
         await finishAll(
