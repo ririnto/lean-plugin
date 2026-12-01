@@ -1,17 +1,16 @@
-# Copy the Markdown rules
+# Copy Markdownlint character rules
 
-Copy these files from `tooling/pnpm/rules/` to your repository's `rules/` directory.
-Use the Node.js runtime and dependencies selected by the pnpm profile.
+Copy the files for each rule you adopt into your repository's `rules/` directory.
+Use Markdownlint CLI2 with a Node.js runtime that can load TypeScript.
 
 | Rule | Files |
 | --- | --- |
-| `docs/prose-format` | `prose-format.ts` and `prose-format.LICENSE` |
 | `docs/no-box-drawing` | `no-box-drawing.ts`, `no-box-drawing.test.ts`, |
 | | and `no-box-drawing.LICENSE` |
 | `docs/no-em-dash` | `no-em-dash.ts`, `markdown-prose.ts`, |
 | | `no-em-dash.test.ts`, and `no-em-dash.LICENSE` |
 
-Merge these entries into your `.markdownlint-cli2.jsonc`.
+Merge these entries into `.markdownlint-cli2.jsonc` for both rules.
 When migrating the former box search-replace setup, remove its box entry and
 remove the plugin registration and dependency if no other search-replace rules
 use them.
@@ -20,51 +19,28 @@ use them.
 {
   "config": {
     "docs/no-box-drawing": true,
-    "docs/no-em-dash": true,
-    "docs/prose-format": true
+    "docs/no-em-dash": true
   },
-  "customRules": [
-    "rules/no-box-drawing.ts",
-    "rules/no-em-dash.ts",
-    "rules/prose-format.ts"
-  ]
+  "customRules": ["rules/no-box-drawing.ts", "rules/no-em-dash.ts"]
 }
 ```
 
 ## Coverage
 
-- `docs/prose-format` checks English sentence and semicolon joins in headings,
-  paragraphs, and individual table cells.
-  It skips Markdown code, links, and frontmatter, and leaves Korean prose alone.
 - `docs/no-box-drawing` checks U+2500 through U+257F in Markdown source, including
   code.
   Use `+--` and `|` for ASCII trees.
-- `docs/no-em-dash` checks paragraphs, list items, and GitHub alerts.
+- `docs/no-em-dash` reports U+2014 in paragraphs, list items, and GitHub alerts.
   It skips headings, literal quotations, ordinary block quotes, Markdown code
   spans and blocks, links and images, frontmatter, license files, and documents
   marked as generated.
-  Inline HTML `<code>` contents are checked as prose.
+  It checks the contents of inline HTML `<code>` as prose.
 
 ## Verify the copy
 
-Run the profile's Markdownlint command and the two character-rule behavior tests.
+From the repository root, run the Markdown check and the copied tests.
 
 ```sh
-pnpm check:markdownlint-cli2
-pnpm exec vitest run rules/no-box-drawing.test.ts rules/no-em-dash.test.ts
-```
-
-In this repository, run the character-rule tests with Node.js.
-
-```sh
+pnpm exec markdownlint-cli2
 node --test rules/no-box-drawing.test.ts rules/no-em-dash.test.ts
 ```
-
-Copy `scripts/check-typescript-scripts.ts` and
-`scripts/typescript-script-allowlist.json` with the profile's
-`check:typescript-scripts` package script.
-Run `pnpm check:typescript-scripts` from the target project root in a Git checkout.
-The check reports `.cjs` and `.mjs` paths in the Git index or unignored working
-tree.
-For a host that requires one of those extensions, record the exact
-project-relative path and a nonempty reason in the allowlist.
