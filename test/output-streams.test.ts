@@ -1,18 +1,16 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 
-import { Client } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
 
 import { installPackage } from "./support/install.ts";
+import { connectSpawnedClient } from "./support/mcp.ts";
 import { probeSandbox } from "./support/sandbox.ts";
 
 const bubblewrapSkip = (): string | false => {
@@ -151,84 +149,11 @@ await test(
           }
         }
       );
-      const exited = Promise.withResolvers<true>();
-      const onExit = () => {
-        exited.resolve(true);
-      };
-      const errors: Error[] = [];
-      const onError = (error: Error) => {
-        errors.push(error);
-      };
-      const stderr: Buffer[] = [];
-      const onStderr = (chunk: Buffer) => {
-        stderr.push(chunk);
-      };
-      child.once("exit", onExit);
-      child.on("error", onError);
-      child.stderr.on("data", onStderr);
-      cleanup.defer(async () => {
-        const timer = new AbortController();
-        const waitForExit = async (until: number) =>
-          await Promise.race([
-            exited.promise,
-            delay(Math.max(0, until - performance.now()), false, {
-              signal: timer.signal
-            })
-          ]);
-        try {
-          child.stdin.end();
-          if (child.pid !== undefined) {
-            const graceful = await waitForExit(
-              Math.min(testDeadline, performance.now() + 5000)
-            );
-            if (
-              !graceful &&
-              child.exitCode === null &&
-              child.signalCode === null
-            ) {
-              child.kill("SIGKILL");
-            }
-            assert.ok(
-              graceful || (await waitForExit(testDeadline)),
-              "The owned server child is still alive at the test deadline."
-            );
-            assert.ok(
-              graceful,
-              "The owned server exceeded its shutdown grace period."
-            );
-            assert.equal(
-              child.exitCode,
-              0,
-              Buffer.concat(stderr).toString("utf-8")
-            );
-          }
-          assert.deepEqual(errors, []);
-        } finally {
-          timer.abort();
-          child.stdin.destroy();
-          child.stdout.destroy();
-          child.stderr.destroy();
-          child.off("exit", onExit);
-          child.off("error", onError);
-          child.stdin.removeAllListeners();
-          child.stdout.removeAllListeners();
-          child.stderr.off("data", onStderr);
-        }
-      });
-      const client = new Client({
+      const { client } = await connectSpawnedClient(cleanup, child, {
         name: "lean-output-streams-test",
-        version: "1.0.0"
+        deadline: testDeadline,
+        cleanExit: true
       });
-      cleanup.defer(async () => {
-        await client.close();
-      });
-      await once(child, "spawn");
-      await client.connect(
-        new StdioServerTransport(child.stdout, child.stdin),
-        {
-          timeout: 5000
-        }
-      );
       await run(client);
     };
     await context.test(

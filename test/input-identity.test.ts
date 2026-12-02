@@ -1,17 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 
-import { Client } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 
 import { installPackage } from "./support/install.ts";
+import { connectSpawnedClient } from "./support/mcp.ts";
 import { probeSandbox } from "./support/sandbox.ts";
 
 const withInstalledClient = async (
@@ -29,75 +27,12 @@ const withInstalledClient = async (
     },
     stdio: ["pipe", "pipe", "inherit"]
   });
-  const exited = Promise.withResolvers<true>();
-  const closed = Promise.withResolvers<true>();
-  const onExit = () => {
-    exited.resolve(true);
-  };
-  const onClose = () => {
-    closed.resolve(true);
-  };
-  const errors: Error[] = [];
-  const onError = (error: Error) => {
-    errors.push(error);
-  };
-  child.once("exit", onExit);
-  child.once("close", onClose);
-  child.on("error", onError);
   await using cleanup = new AsyncDisposableStack();
-  cleanup.defer(async () => {
-    const timer = new AbortController();
-    try {
-      child.stdin.end();
-      if (
-        child.pid !== undefined &&
-        !(await Promise.race([
-          exited.promise,
-          delay(5000, false, { signal: timer.signal })
-        ]))
-      ) {
-        child.kill("SIGKILL");
-        assert.ok(
-          await Promise.race([
-            exited.promise,
-            delay(3000, false, { signal: timer.signal })
-          ]),
-          "The installed server child did not exit after SIGKILL."
-        );
-        assert.fail(
-          "The installed server child exceeded its shutdown grace period."
-        );
-      }
-      assert.ok(
-        await Promise.race([
-          closed.promise,
-          delay(3000, false, { signal: timer.signal })
-        ]),
-        "The installed server stdio did not close."
-      );
-      assert.deepEqual(errors, []);
-      assert.equal(child.exitCode, 0);
-    } finally {
-      timer.abort();
-      child.stdin.destroy();
-      child.stdout.destroy();
-      child.off("exit", onExit);
-      child.off("close", onClose);
-      child.off("error", onError);
-      child.stdin.removeAllListeners();
-      child.stdout.removeAllListeners();
-    }
-  });
-  const client = new Client({
+  const { client } = await connectSpawnedClient(cleanup, child, {
     name: "lean-input-identity-test",
-    version: "1.0.0"
-  });
-  cleanup.defer(async () => {
-    await client.close();
-  });
-  await once(child, "spawn");
-  await client.connect(new StdioServerTransport(child.stdout, child.stdin), {
-    timeout: 5000
+    waitFor: "exit-and-close",
+    killWait: 3000,
+    cleanExit: true
   });
   await run(client);
 };

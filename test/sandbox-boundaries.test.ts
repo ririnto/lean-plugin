@@ -8,14 +8,12 @@ import { createConnection, createServer } from "node:net";
 import path from "node:path";
 import { text } from "node:stream/consumers";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 
-import { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
 
 import { installPackage } from "./support/install.ts";
+import { connectSpawnedClient } from "./support/mcp.ts";
 import { probeSandbox } from "./support/sandbox.ts";
 
 const bubblewrapSkip = (): string | false => {
@@ -142,68 +140,9 @@ printf 'project write: %s\\n' "$(cat /project/staged-marker)"
         }
       }
     );
-    const exited = Promise.withResolvers<true>();
-    const onExit = () => {
-      exited.resolve(true);
-    };
-    const childErrors: Error[] = [];
-    const onChildError = (error: Error) => {
-      childErrors.push(error);
-    };
-    child.once("exit", onExit);
-    child.on("error", onChildError);
-    child.stderr.resume();
-    cleanup.defer(async () => {
-      const deadline = new AbortController();
-      const waitForExit = async (until: number) =>
-        await Promise.race([
-          exited.promise,
-          delay(Math.max(0, until - performance.now()), false, {
-            signal: deadline.signal
-          })
-        ]);
-      try {
-        child.stdin.end();
-        if (child.pid !== undefined) {
-          const graceful = await waitForExit(
-            Math.min(testDeadline, performance.now() + 5000)
-          );
-          if (!graceful) {
-            if (child.exitCode === null && child.signalCode === null) {
-              child.kill("SIGKILL");
-            }
-            assert.ok(
-              await waitForExit(testDeadline),
-              "The installed server child did not exit."
-            );
-          }
-          assert.ok(
-            graceful,
-            "The installed server exceeded its shutdown grace period."
-          );
-        }
-        assert.deepEqual(childErrors, []);
-      } finally {
-        deadline.abort();
-        child.stdin.destroy();
-        child.stdout.destroy();
-        child.stderr.destroy();
-        child.off("exit", onExit);
-        child.off("error", onChildError);
-        child.stdin.removeAllListeners();
-        child.stdout.removeAllListeners();
-      }
-    });
-    const client = new Client({
+    const { client } = await connectSpawnedClient(cleanup, child, {
       name: "lean-sandbox-boundary-test",
-      version: "1.0.0"
-    });
-    cleanup.defer(async () => {
-      await client.close();
-    });
-    await once(child, "spawn");
-    await client.connect(new StdioServerTransport(child.stdout, child.stdin), {
-      timeout: 5000
+      deadline: testDeadline
     });
     const result = await client.callTool(
       { name: "lean_diagnostics", arguments: { file: "Input.lean" } },

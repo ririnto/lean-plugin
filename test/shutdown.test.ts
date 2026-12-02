@@ -2,14 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import {
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  writeFile
-} from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -19,6 +12,7 @@ import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 
 import { installPackage } from "./support/install.ts";
+import { readProcessFile, waitFor } from "./support/process.ts";
 import { probeSandbox } from "./support/sandbox.ts";
 
 const testTimeout = 60_000;
@@ -119,24 +113,6 @@ esac
   };
 };
 
-const readProcessFile = async (filename: string) => {
-  let contents = "";
-  try {
-    contents = await readFile(filename, "utf-8");
-  } catch (error) {
-    if (
-      !(
-        error instanceof Error &&
-        "code" in error &&
-        (error.code === "ENOENT" || error.code === "ESRCH")
-      )
-    ) {
-      throw error;
-    }
-  }
-  return contents;
-};
-
 const readProcessState = async (id: number) => {
   const stat = await readProcessFile(`/proc/${id}/stat`);
   const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
@@ -179,21 +155,6 @@ const observeOwnedDescendants = async (
       throw result.reason;
     }
   }
-};
-
-const waitFor = async <T>(
-  probe: () => Promise<T | null>,
-  description: string,
-  until: number
-): Promise<T> => {
-  const result = await probe();
-  if (result === null && performance.now() >= until) {
-    throw new Error(`Timed out waiting for ${description}.`);
-  }
-  if (result === null) {
-    await delay(10);
-  }
-  return result ?? (await waitFor(probe, description, until));
 };
 
 const diagnostics = async (client: Client, file: string) =>

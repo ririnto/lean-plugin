@@ -1,24 +1,19 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { existsSync } from "node:fs";
-import {
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  writeFile
-} from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 
-import { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 
 import { installPackage } from "./support/install.ts";
+import { connectSpawnedClient } from "./support/mcp.ts";
+import {
+  ownedDescendants,
+  readProcessFile,
+  waitFor
+} from "./support/process.ts";
 import { probeSandbox } from "./support/sandbox.ts";
 
 const testTimeout = 175_000;
@@ -48,51 +43,6 @@ const cases = [
     sleeper: null
   }
 ] as const;
-
-const readProcessFile = async (filename: string) => {
-  let contents = "";
-  try {
-    contents = await readFile(filename, "utf-8");
-  } catch (error) {
-    if (
-      !(
-        error instanceof Error &&
-        "code" in error &&
-        (error.code === "ENOENT" || error.code === "ESRCH")
-      )
-    ) {
-      throw error;
-    }
-  }
-  return contents;
-};
-
-const ownedDescendants = async (pid: number): Promise<number[]> => {
-  const children = String.prototype.trim
-    .call(await readProcessFile(`/proc/${pid}/task/${pid}/children`))
-    .split(/\s+/u)
-    .filter(Boolean)
-    .map(Number);
-  return [
-    children,
-    ...(await Promise.all(children.map(ownedDescendants)))
-  ].flat();
-};
-
-const waitFor = async <T>(
-  probe: () => Promise<T | null>,
-  description: string,
-  until: number
-): Promise<T> => {
-  const result = await probe();
-  if (result === null && performance.now() >= until) {
-    throw new Error(`Timed out waiting for ${description}.`);
-  }
-  if (result === null) {
-    await delay(10);
-  }
-  return result ?? (await waitFor(probe, description, until));
-};
 
 await test(
   "the installed verifier reports timeout phases and limits",
@@ -185,78 +135,17 @@ syncBuiltinESMExports();
               }
             }
           );
-          const exited = Promise.withResolvers<true>();
-          const onExit = () => {
-            exited.resolve(true);
-          };
-          const errors: Error[] = [];
-          const onError = (error: Error) => {
-            errors.push(error);
-          };
           const stderr: Buffer[] = [];
-          const onStderr = (chunk: Buffer) => {
-            stderr.push(chunk);
-          };
-          child.once("exit", onExit);
-          child.on("error", onError);
-          child.stderr.on("data", onStderr);
-          const timer = new AbortController();
-          const waitForExit = async (until: number) =>
-            await Promise.race([
-              exited.promise,
-              delay(Math.max(0, until - performance.now()), false, {
-                signal: timer.signal
-              })
-            ]);
           await using serverCleanup = new AsyncDisposableStack();
-          serverCleanup.defer(async () => {
-            try {
-              child.stdin.end();
-              if (child.pid !== undefined) {
-                const graceful = await waitForExit(
-                  Math.min(deadline, performance.now() + 5000)
-                );
-                if (
-                  !graceful &&
-                  child.exitCode === null &&
-                  child.signalCode === null
-                ) {
-                  child.kill("SIGKILL");
-                }
-                assert.ok(
-                  graceful || (await waitForExit(deadline)),
-                  "The installed server is still alive at the test deadline."
-                );
-                assert.ok(
-                  graceful,
-                  "The installed server exceeded its shutdown grace period."
-                );
-              }
-              assert.deepEqual(errors, []);
-            } finally {
-              timer.abort();
-              child.stdin.destroy();
-              child.stdout.destroy();
-              child.stderr.destroy();
-              child.off("exit", onExit);
-              child.off("error", onError);
-              child.stdin.removeAllListeners();
-              child.stdout.removeAllListeners();
-              child.stderr.off("data", onStderr);
-            }
-          });
-          const client = new Client({
-            name: "lean-timeout-feedback-test",
-            version: "1.0.0"
-          });
-          serverCleanup.defer(async () => {
-            await client.close();
-          });
-          await once(child, "spawn");
-          await client.connect(
-            new StdioServerTransport(child.stdout, child.stdin),
+          const { client, waitForExit } = await connectSpawnedClient(
+            serverCleanup,
+            child,
             {
-              timeout: 5000
+              name: "lean-timeout-feedback-test",
+              deadline,
+              onStderr: (chunk) => {
+                stderr.push(chunk);
+              }
             }
           );
           const { pid } = child;

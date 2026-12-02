@@ -17,12 +17,11 @@ import { text } from "node:stream/consumers";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
 
 import { installPackage } from "./support/install.ts";
+import { connectSpawnedClient } from "./support/mcp.ts";
 import { sandboxProbeArgs } from "./support/sandbox.ts";
 
 const run = async (command: string, args: string[], cwd?: string) => {
@@ -177,50 +176,11 @@ printf 'mounted file read\\noutside file unavailable\\noutside link unavailable\
         stdio: ["pipe", "pipe", "inherit"]
       }
     );
-    const timer = new AbortController();
-    const closed = Promise.allSettled([
-      once(child, "close", { signal: timer.signal })
-    ]);
-    const waitForClose = async () =>
-      await Promise.race([closed, delay(5000, null, { signal: timer.signal })]);
-    cleanup.defer(async () => {
-      try {
-        child.stdin.end();
-        let outcome = await waitForClose();
-        if (
-          outcome === null &&
-          child.exitCode === null &&
-          child.signalCode === null
-        ) {
-          child.kill("SIGKILL");
-        }
-        outcome ??= await waitForClose();
-        assert.ok(
-          outcome !== null,
-          "The installed server did not close its process and streams."
-        );
-        assert.equal(outcome[0]?.status, "fulfilled");
-        assert.equal(
-          child.exitCode,
-          0,
-          "The installed server did not exit cleanly."
-        );
-      } finally {
-        timer.abort();
-        child.stdin.destroy();
-        child.stdout.destroy();
-      }
-    });
-    const client = new Client({
+    const { client } = await connectSpawnedClient(cleanup, child, {
       name: "lean-workspace-isolation-test",
-      version: "0.0.0"
-    });
-    cleanup.defer(async () => {
-      await client.close();
-    });
-    await once(child, "spawn");
-    await client.connect(new StdioServerTransport(child.stdout, child.stdin), {
-      timeout: 5000
+      version: "0.0.0",
+      waitFor: "close",
+      cleanExit: true
     });
     const result = await client.callTool(
       { name: "lean_verify", arguments: {} },

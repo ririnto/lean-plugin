@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { existsSync } from "node:fs";
 import {
   mkdir,
@@ -14,11 +13,11 @@ import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 
 import { installPackage } from "./support/install.ts";
+import { connectSpawnedClient } from "./support/mcp.ts";
+import { ownedDescendants, readProcessFile } from "./support/process.ts";
 import { probeSandbox } from "./support/sandbox.ts";
 
 const waitFor = async <T>(
@@ -35,33 +34,6 @@ const waitFor = async <T>(
     await delay(20);
   }
   return value ?? (await waitFor(probe, description, deadline));
-};
-
-const readProcessFile = async (filename: string) => {
-  let contents = "";
-  try {
-    contents = await readFile(filename, "utf-8");
-  } catch (error) {
-    if (
-      !(
-        error instanceof Error &&
-        "code" in error &&
-        (error.code === "ENOENT" || error.code === "ESRCH")
-      )
-    ) {
-      throw error;
-    }
-  }
-  return contents;
-};
-
-const descendants = async (pid: number): Promise<number[]> => {
-  const children = String.prototype.trim
-    .call(await readProcessFile(`/proc/${pid}/task/${pid}/children`))
-    .split(/\s+/u)
-    .filter(Boolean)
-    .map(Number);
-  return [children, ...(await Promise.all(children.map(descendants)))].flat();
 };
 
 const ownedStages = async (marker: string) =>
@@ -164,77 +136,11 @@ cat "$2"
         },
         stdio: ["pipe", "pipe", "inherit"]
       });
-      const exited = Promise.withResolvers<true>();
-      const closed = Promise.withResolvers<true>();
-      const onExit = () => {
-        exited.resolve(true);
-      };
-      const onClose = () => {
-        closed.resolve(true);
-      };
-      const errors: Error[] = [];
-      const onError = (error: Error) => {
-        errors.push(error);
-      };
-      child.once("exit", onExit);
-      child.once("close", onClose);
-      child.on("error", onError);
-      cleanup.defer(async () => {
-        const timer = new AbortController();
-        try {
-          child.stdin.end();
-          if (
-            child.pid !== undefined &&
-            !(await Promise.race([
-              exited.promise,
-              delay(5000, false, { signal: timer.signal })
-            ]))
-          ) {
-            child.kill("SIGKILL");
-            assert.ok(
-              await Promise.race([
-                exited.promise,
-                delay(3000, false, { signal: timer.signal })
-              ]),
-              "The installed server child did not exit after SIGKILL."
-            );
-            assert.fail(
-              "The installed server child exceeded its shutdown grace period."
-            );
-          }
-          assert.ok(
-            await Promise.race([
-              closed.promise,
-              delay(3000, false, { signal: timer.signal })
-            ]),
-            "The installed server stdio did not close."
-          );
-          assert.deepEqual(errors, []);
-        } finally {
-          timer.abort();
-          child.stdin.destroy();
-          child.stdout.destroy();
-          child.off("exit", onExit);
-          child.off("close", onClose);
-          child.off("error", onError);
-          child.stdin.removeAllListeners();
-          child.stdout.removeAllListeners();
-        }
-      });
-      const client = new Client({
+      const { client } = await connectSpawnedClient(cleanup, child, {
         name: "lean-concurrent-cancellation-test",
-        version: "1.0.0"
+        waitFor: "exit-and-close",
+        killWait: 3000
       });
-      cleanup.defer(async () => {
-        await client.close();
-      });
-      await once(child, "spawn");
-      await client.connect(
-        new StdioServerTransport(child.stdout, child.stdin),
-        {
-          timeout: 5000
-        }
-      );
       const { pid: serverPid } = child;
       assert.ok(serverPid !== undefined);
       const cancel = new AbortController();
@@ -264,7 +170,7 @@ cat "$2"
         );
         const matching = Iterator.from(
           await Promise.all(
-            Array.from(await descendants(serverPid), async (pid) => ({
+            Array.from(await ownedDescendants(serverPid), async (pid) => ({
               pid,
               command: await readProcessFile(`/proc/${pid}/cmdline`)
             }))

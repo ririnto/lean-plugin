@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { once } from "node:events";
 import {
   mkdir,
   mkdtemp,
@@ -14,17 +13,16 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 
 import { Client } from "@modelcontextprotocol/client";
 import {
   getDefaultEnvironment,
   StdioClientTransport
 } from "@modelcontextprotocol/client/stdio";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
 
 import { installPackage } from "./support/install.ts";
+import { connectSpawnedClient } from "./support/mcp.ts";
 import { probeSandbox } from "./support/sandbox.ts";
 
 await test(
@@ -358,57 +356,14 @@ await test(
           stdio: ["pipe", "pipe", "inherit"]
         }
       );
-      const timer = new AbortController();
-      const exited = Promise.allSettled([
-        once(child, "exit", { signal: timer.signal })
-      ]);
-      cleanup.defer(async () => {
-        try {
-          child.stdin.end();
-          if (child.pid !== undefined) {
-            const waitForExit = async () =>
-              await Promise.race([
-                exited,
-                delay(5000, null, { signal: timer.signal })
-              ]);
-            const graceful = await waitForExit();
-            if (
-              graceful === null &&
-              child.exitCode === null &&
-              child.signalCode === null
-            ) {
-              child.kill("SIGKILL");
-            }
-            assert.equal(
-              (graceful ?? (await waitForExit()))?.[0]?.status,
-              "fulfilled",
-              "The installed server did not emit exit before the cleanup deadline."
-            );
-            assert.equal(
-              child.exitCode,
-              0,
-              "The installed server must exit cleanly."
-            );
-          }
-        } finally {
-          timer.abort();
-          child.stdin.destroy();
-          child.stdout.destroy();
-          child.stdin.removeAllListeners();
-          child.stdout.removeAllListeners();
+      const { client: connection } = await connectSpawnedClient(
+        cleanup,
+        child,
+        {
+          name: "lean-project-consumer",
+          version: "0.0.0",
+          cleanExit: true
         }
-      });
-      const connection = new Client({
-        name: "lean-project-consumer",
-        version: "0.0.0"
-      });
-      cleanup.defer(async () => {
-        await connection.close();
-      });
-      await once(child, "spawn");
-      await connection.connect(
-        new StdioServerTransport(child.stdout, child.stdin),
-        { timeout: 5000 }
       );
       const invalid = await connection.callTool(
         { name: "lean_diagnostics", arguments: { file: "../outside.lean" } },

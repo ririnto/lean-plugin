@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { once } from "node:events";
 import { existsSync } from "node:fs";
 import {
   mkdir,
@@ -16,10 +15,14 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 
+import { connectSpawnedClient } from "./support/mcp.ts";
+import {
+  ownedDescendants,
+  readProcessFile,
+  waitFor
+} from "./support/process.ts";
 import { probeSandbox } from "./support/sandbox.ts";
 
 const bubblewrapSkip = (): string | false => {
@@ -35,21 +38,6 @@ const bubblewrapSkip = (): string | false => {
   return result;
 };
 
-const waitFor = async <T>(
-  probe: () => T | null | Promise<T | null>,
-  description: string,
-  until = performance.now() + 5000
-): Promise<T> => {
-  const result = await probe();
-  if (result === null && performance.now() >= until) {
-    throw new Error(`Timed out waiting for ${description}.`);
-  }
-  if (result === null) {
-    await delay(10);
-  }
-  return result ?? (await waitFor(probe, description, until));
-};
-
 const stagingRoots = async (parent: string) =>
   await readdir(parent, { withFileTypes: true }).then((entries) =>
     entries
@@ -58,38 +46,6 @@ const stagingRoots = async (parent: string) =>
       )
       .map((entry) => path.join(parent, entry.name))
   );
-
-const readProcessFile = async (filename: string) => {
-  let contents = "";
-  try {
-    contents = await readFile(filename, "utf-8");
-  } catch (error) {
-    if (
-      !(
-        error instanceof Error &&
-        "code" in error &&
-        (error.code === "ENOENT" || error.code === "ESRCH")
-      )
-    ) {
-      throw error;
-    }
-  }
-  return contents;
-};
-
-const ownedDescendants = async (pid: number): Promise<number[]> => {
-  const children = await readProcessFile(
-    `/proc/${pid}/task/${pid}/children`
-  ).then((contents) =>
-    contents.trim().split(/\s+/u).filter(Boolean).map(Number)
-  );
-  return [
-    ...children,
-    ...(await Promise.all(children.map(ownedDescendants)).then((trees) =>
-      trees.flat()
-    ))
-  ];
-};
 
 const testTimeout = 35_000;
 
@@ -189,73 +145,13 @@ esac
         }
       }
     );
-    const exited = Promise.withResolvers<true>();
-    const onExit = () => {
-      exited.resolve(true);
-    };
-    const errors: Error[] = [];
-    const onError = (error: Error) => {
-      errors.push(error);
-    };
     const trace: string[] = [];
-    const appendTrace = (chunk: Buffer) => {
-      trace.push(chunk.toString("utf-8"));
-    };
-    child.once("exit", onExit);
-    child.on("error", onError);
-    child.stderr.on("data", appendTrace);
-    cleanup.defer(async () => {
-      const deadline = new AbortController();
-      const waitForExit = async (until: number) =>
-        await Promise.race([
-          exited.promise,
-          delay(Math.max(0, until - performance.now()), false, {
-            signal: deadline.signal
-          })
-        ]);
-      try {
-        child.stdin.end();
-        if (child.pid !== undefined) {
-          const graceful = await waitForExit(
-            Math.min(testDeadline, performance.now() + 5000)
-          );
-          if (!graceful) {
-            if (child.exitCode === null && child.signalCode === null) {
-              child.kill("SIGKILL");
-            }
-            assert.ok(
-              await waitForExit(testDeadline),
-              "The owned server child is still alive at the test deadline."
-            );
-          }
-          assert.ok(
-            graceful,
-            "The owned server exceeded its shutdown grace period."
-          );
-        }
-        assert.deepEqual(errors, []);
-      } finally {
-        deadline.abort();
-        child.stdin.destroy();
-        child.stdout.destroy();
-        child.stderr.destroy();
-        child.off("exit", onExit);
-        child.off("error", onError);
-        child.stdin.removeAllListeners();
-        child.stdout.removeAllListeners();
-        child.stderr.off("data", appendTrace);
-      }
-    });
-    const client = new Client({
+    const { client } = await connectSpawnedClient(cleanup, child, {
       name: "lean-cancellation-test",
-      version: "1.0.0"
-    });
-    cleanup.defer(async () => {
-      await client.close();
-    });
-    await once(child, "spawn");
-    await client.connect(new StdioServerTransport(child.stdout, child.stdin), {
-      timeout: 5000
+      deadline: testDeadline,
+      onStderr: (chunk) => {
+        trace.push(chunk.toString("utf-8"));
+      }
     });
     const { pid: serverPid } = child;
     assert.ok(serverPid !== undefined);
