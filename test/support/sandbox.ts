@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 
-export const sandboxProbeArgs = [
+const sandboxProbeArgs = [
   "--unshare-all",
   "--die-with-parent",
   "--new-session",
@@ -17,8 +17,19 @@ export const sandboxProbeArgs = [
   "/usr/bin/true"
 ];
 
-export const probeSandbox = () =>
+export const probeSandbox = (timeout = 5000) =>
   spawnSync("/usr/bin/bwrap", sandboxProbeArgs, {
     encoding: "utf-8",
-    timeout: 5000
+    killSignal: "SIGKILL",
+    timeout
   });
+
+export const sandboxSkip = (timeout?: number) => {
+  if (process.platform !== "linux") {
+    return "Bubblewrap requires Linux.";
+  }
+  const probe = probeSandbox(timeout);
+  return probe.status === 0
+    ? false
+    : `Bubblewrap cannot start: ${probe.error?.message ?? (probe.stderr.trim() || `status ${probe.status}, signal ${probe.signal}`)}`;
+};

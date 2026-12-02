@@ -16,13 +16,6 @@ const requiredCases = new Map([
     ])
   ],
   [
-    "test/structured-output.test.ts",
-    new Set([
-      "returns a structured passed result",
-      "returns a structured failed result"
-    ])
-  ],
-  [
     "test/protocol-input.test.ts",
     new Set(["reports the Lean version probe exit code"])
   ],

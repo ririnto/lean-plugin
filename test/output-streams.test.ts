@@ -11,19 +11,7 @@ import { z } from "zod/v4";
 
 import { installPackage } from "./support/install.ts";
 import { connectSpawnedClient } from "./support/mcp.ts";
-import { probeSandbox } from "./support/sandbox.ts";
-
-const bubblewrapSkip = (): string | false => {
-  let reason: string | false = "Lean diagnostics require Linux and Bubblewrap.";
-  if (process.platform === "linux") {
-    const probe = probeSandbox();
-    reason =
-      probe.status === 0
-        ? false
-        : `Bubblewrap cannot start: ${probe.error?.message ?? probe.stderr.trim()}`;
-  }
-  return reason;
-};
+import { sandboxSkip } from "./support/sandbox.ts";
 
 const cases = [
   {
@@ -190,10 +178,10 @@ esac
         });
       }
     );
-    const sandboxSkip = bubblewrapSkip();
+    const skip = sandboxSkip();
     await context.test(
       "installed mock toolchain preserves output and status",
-      { skip: sandboxSkip },
+      { skip },
       async (mock) => {
         await withClient(toolchain, async (client) => {
           await finishAll(
@@ -213,9 +201,9 @@ esac
       "real Lean output beginning with bwrap remains a failed check",
       {
         skip:
-          sandboxSkip === false && officialToolchain === ""
+          skip === false && officialToolchain === ""
             ? "The official Lean toolchain is not configured."
-            : sandboxSkip
+            : skip
       },
       async () => {
         await writeFile(

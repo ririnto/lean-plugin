@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+import { z } from "zod/v4";
 
 export const withInstalledClient = async (
   options: {
@@ -22,6 +23,27 @@ export const withInstalledClient = async (
   } finally {
     await client.close();
   }
+};
+
+export const checkTool = async (
+  client: Client,
+  file?: string,
+  timeout = 300_000
+) => {
+  const { content, isError, structuredContent } = await client.callTool(
+    file === undefined
+      ? { name: "lean_verify", arguments: {} }
+      : { name: "lean_diagnostics", arguments: { file } },
+    { timeout }
+  );
+  const result = z
+    .looseObject({ status: z.string(), output: z.string() })
+    .parse(structuredContent);
+  assert.deepEqual(content, [
+    { type: "text", text: JSON.stringify(structuredContent) }
+  ]);
+  assert.equal(isError, result.status !== "passed");
+  return result;
 };
 
 const waitForEvent = async (event: Promise<true>, until: number) => {
