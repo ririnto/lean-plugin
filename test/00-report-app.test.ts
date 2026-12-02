@@ -1,36 +1,16 @@
 import assert from "node:assert/strict";
-import type { ChildProcess } from "node:child_process";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import path from "node:path";
-import { text } from "node:stream/consumers";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 
-import type { Browser, FrameLocator } from "playwright-core";
-import { chromium } from "playwright-core";
+import type { FrameLocator } from "playwright-core";
 import { z } from "zod";
 
-import { packFixture } from "./support/install.ts";
-
-const browserPath =
-  [
-    process.env.CHROME_BIN,
-    ...(process.env.PATH ?? "")
-      .split(path.delimiter)
-      .flatMap((directory) =>
-        ["google-chrome", "chromium", "chromium-browser"].map((name) =>
-          path.join(directory, name)
-        )
-      ),
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    chromium.executablePath()
-  ].find((candidate) => candidate !== undefined && existsSync(candidate)) ??
-  null;
+import {
+  openReport,
+  reportSkip,
+  startReportHost
+} from "./support/report-host.ts";
 
 const toolError = "Install the <em>Lean toolchain</em> before retrying.";
 
@@ -43,276 +23,47 @@ const reportColors = async ({ frame }: { frame: FrameLocator }) =>
     ]`)
   );
 
-const observeExit = (child: ChildProcess) => {
-  let exited = false;
-  const onExit = () => {
-    exited = true;
-  };
-  child.once("exit", onExit);
-  return () => {
-    child.off("exit", onExit);
-    assert.ok(
-      child.pid === undefined || exited,
-      `No exit event was observed for child ${child.pid}.`
-    );
-  };
-};
-
-const run = async (file: string, args: string[], cwd?: string) => {
-  const timeout = 15_000;
-  const child = spawn(file, args, {
-    cwd,
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout,
-    killSignal: "SIGKILL"
-  });
-  const timer = new AbortController();
-  const deadline = delay(timeout + 5000, null, { signal: timer.signal });
-  const output = Promise.allSettled([
-    text(child.stdout),
-    text(child.stderr),
-    once(child, "close", { signal: timer.signal })
-  ]);
-  try {
-    const [exit] = (await Promise.race([
-      Promise.allSettled([once(child, "exit", { signal: timer.signal })]),
-      deadline
-    ])) ?? [null];
-    if (exit === null) {
-      throw new Error(`Timed out waiting for ${file} to exit after SIGKILL.`);
-    }
-    if (exit.status === "rejected") {
-      throw exit.reason instanceof Error
-        ? exit.reason
-        : new Error(`Could not run ${file}.`, { cause: exit.reason });
-    }
-    const drained = await Promise.race([output, deadline]);
-    if (drained === null) {
-      throw new Error(
-        `Timed out draining stdout and stderr and waiting for close from ${file}.`
-      );
-    }
-    const [stdout, stderr, closed] = drained;
-    if (closed.status === "rejected") {
-      throw closed.reason instanceof Error
-        ? closed.reason
-        : new Error(`Could not close ${file}.`, { cause: closed.reason });
-    }
-    if (stdout.status !== "fulfilled" || stderr.status !== "fulfilled") {
-      throw new Error(`Could not read output from ${file}.`);
-    }
-    if (child.exitCode !== 0) {
-      throw new Error(
-        stderr.value.trim() ||
-          `${file} exited with ${String(child.exitCode ?? child.signalCode)}.`
-      );
-    }
-    return stdout.value;
-  } finally {
-    timer.abort();
-    child.stdout.destroy();
-    child.stderr.destroy();
+const passed = {
+  result: {
+    content: [
+      {
+        type: "text",
+        text: JSON.stringify({ status: "passed", output: "Lake check passed." })
+      }
+    ]
   }
-};
+} as const;
 
 await test(
   "the packaged verification report follows the MCP Apps host lifecycle",
   { timeout: 60_000 },
   async (context) => {
-    const skip =
-      browserPath === null
-        ? "No installed Chrome or Chromium found. Set CHROME_BIN to its executable."
-        : false;
+    const skip = reportSkip;
     await using cleanup = new AsyncDisposableStack();
-    let fixture: { browser: Browser; report: string } | null = null;
-    if (browserPath !== null) {
-      const packageDirectory = await mkdtemp(
-        path.join(tmpdir(), "lean-report-")
-      );
-      cleanup.defer(async () => {
-        await rm(packageDirectory, { recursive: true, force: true });
-      });
-      const tarball = await packFixture(packageDirectory);
-      fixture = {
-        report: await run("tar", [
-          "-xOf",
-          tarball,
-          "package/assets/verification.html"
-        ]),
-        browser: await (async () => {
-          const server = await chromium.launchServer({
-            executablePath: browserPath,
-            timeout: 15_000
-          });
-          const confirmExit = observeExit(server.process());
-          cleanup.defer(async () => {
-            try {
-              await server.close();
-            } finally {
-              confirmExit();
-            }
-          });
-          const browser = await chromium.connect(server.wsEndpoint(), {
-            timeout: 5000
-          });
-          cleanup.defer(async () => {
-            await browser.close();
-          });
-          return browser;
-        })()
-      };
-    }
-    const openReport = async (
+    const fixture = skip === false ? await startReportHost(cleanup) : null;
+    const open = async (
       subtest: TestContext,
-      {
-        colorScheme = "light",
-        hostTheme = null,
-        serverTools = true
-      }: {
-        colorScheme?: "light" | "dark";
-        hostTheme?: "light" | "dark" | null;
-        serverTools?: boolean;
-      } = {}
+      options?: Parameters<typeof openReport>[2]
     ) => {
       assert.ok(fixture !== null);
-      const page = await fixture.browser.newPage({ colorScheme });
-      subtest.after(async () => {
-        await page.close();
-      });
-      await page.clock.install();
-      await page.route("http://host.test/**", async (route) => {
-        await route.fulfill({
-          body: route.request().url().endsWith("/report")
-            ? fixture.report
-            : `<!doctype html>
-  <meta charset="utf-8">
-  <meta name="color-scheme" content="light dark">
-  <iframe title="Lean verification" src="/report" sandbox="allow-scripts"
-    width="680" height="235" style="display:block;border:0"></iframe>
-  <button id="result">Return result</button>
-  <button id="structured-result">Return structured result</button>
-  <button id="tool-error">Return tool error</button>
-  <button id="error">Return error</button>
-  <button id="teardown">Tear down resource</button>
-  <button id="ping">Ping</button>
-  <button id="theme-light">Set light theme</button>
-  <button id="theme-unsupported">Set unsupported theme</button>
-  <button id="context-other">Update other context</button>
-  <output id="trace" data-calls="0" data-initializations="0" hidden></output>
-  <script>
-    const frame = document.querySelector("iframe");
-    const trace = document.getElementById("trace").dataset;
-    let call = null;
-    const send = (message) =>
-      frame.contentWindow.postMessage({ jsonrpc: "2.0", ...message }, "*");
-    const updateContext = (id, params) => {
-      send({ method: "ui/notifications/host-context-changed", params });
-      send({ id, method: "ping" });
+      return await openReport(subtest, fixture, options);
     };
-    window.addEventListener("message", ({ data, source }) => {
-      if (source !== frame.contentWindow || data.jsonrpc !== "2.0") return;
-      if (data.method === "ui/initialize") {
-        trace.initializations = String(Number(trace.initializations) + 1);
-        send({ id: data.id, result: {
-          protocolVersion: "2026-01-26",
-          hostInfo: { name: "Report test host", version: "1.0.0" },
-          hostCapabilities: ${JSON.stringify(serverTools ? { serverTools: {} } : {})}${
-            hostTheme === null
-              ? ""
-              : `, hostContext: { theme: ${JSON.stringify(hostTheme)} }`
-          }
-        } });
-      } else if (data.method === "ui/notifications/initialized") {
-        trace.ready = "true";
-      } else if (data.method === "tools/call") {
-        trace.calls = String(Number(trace.calls) + 1);
-        trace.params = JSON.stringify(data.params);
-        call = data.id;
-      } else if (data.method === "notifications/cancelled") {
-        trace.cancelled = "true";
-      } else if (["teardown", "ping", "themeLight", "themeUnsupported", "contextOther"].includes(data.id)) {
-        trace[data.id] = JSON.stringify(data.result);
-      }
-    });
-    document.getElementById("result").onclick = () => send({
-      id: call,
-      result: { content: [{ type: "text", text: JSON.stringify({
-        status: "passed", output: "Lake check passed."
-      }) }] }
-    });
-    document.getElementById("structured-result").onclick = () => send({
-      id: call,
-      result: {
-        isError: true,
-        content: [],
-        structuredContent: {
-          status: "unavailable", output: "The Lean toolchain is unavailable."
-        }
-      }
-    });
-    document.getElementById("tool-error").onclick = () => send({
-      id: call,
-      result: {
-        isError: true,
-        content: [{ type: "text", text: ${JSON.stringify(toolError)} }]
-      }
-    });
-    document.getElementById("error").onclick = () => send({
-      id: call, error: { code: -32_000, message: "Host refused the tool call." }
-    });
-    document.getElementById("teardown").onclick = () => send({
-      id: "teardown", method: "ui/resource-teardown", params: {}
-    });
-    document.getElementById("ping").onclick = () => send({ id: "ping", method: "ping" });
-    document.getElementById("theme-light").onclick = () => updateContext("themeLight", { theme: "light" });
-    document.getElementById("theme-unsupported").onclick = () => updateContext("themeUnsupported", { theme: "sepia" });
-    document.getElementById("context-other").onclick = () => updateContext("contextOther", { displayMode: "inline" });
-  </script>`,
-          contentType: "text/html"
-        });
-      });
-      await page.goto("http://host.test/");
-      const frame = page.frameLocator("iframe");
-      const verify = frame.getByRole("button", { name: "Verify" });
-      const status = frame.getByRole("status");
-      const waitForStatus = async (hasText: string) => {
-        await status.filter({ hasText }).waitFor();
-      };
-      const trace = page.locator("#trace");
-      await page.locator('#trace[data-ready="true"]').waitFor({
-        state: "attached"
-      });
-      if (serverTools) {
-        await waitForStatus("Ready. Select Verify to run the package check.");
-        await verify.and(frame.locator(":enabled")).dispatchEvent("click");
-        await page.locator('#trace[data-calls="1"]').waitFor({
-          state: "attached"
-        });
-        await waitForStatus("Verification is running…");
-        assert.deepEqual(
-          JSON.parse((await trace.getAttribute("data-params")) ?? "null"),
-          {
-            arguments: {},
-            name: "lean_verify"
-          }
-        );
-      }
-      return { page, frame, status, trace, verify, waitForStatus };
+    const scenario = async (
+      name: string,
+      run: (subtest: TestContext) => Promise<void>
+    ) => {
+      await context.test(name, { skip }, run);
     };
-    await context.test(
+    await scenario(
       "a host without serverTools keeps verification unavailable",
-      { skip },
       async (subtest) => {
-        const { page, frame, trace, verify, waitForStatus } = await openReport(
+        const { frame, host, trace, verify, waitForStatus } = await open(
           subtest,
           { serverTools: false }
         );
         const disabled = await verify.isDisabled();
         await verify.dispatchEvent("click");
-        await page.locator("#ping").dispatchEvent("click");
-        await page
-          .locator('#trace[data-ping="{}"]')
-          .waitFor({ state: "attached" });
+        await host.send({ id: "ping", method: "ping" });
         assert.equal(await trace.getAttribute("data-calls"), "0");
         assert.ok(disabled);
         await waitForStatus("Lean verification is unavailable.");
@@ -322,59 +73,66 @@ await test(
           await reason.textContent(),
           "This host does not support app-initiated server tool calls."
         );
-
-        await openReport(subtest);
       }
     );
-    await context.test(
+    await scenario(
       "a dark host overrides a light browser and can change the open report",
-      { skip },
       async (subtest) => {
-        const light = await reportColors(await openReport(subtest));
-        const dark = await reportColors(
-          await openReport(subtest, { colorScheme: "dark" })
-        );
-        const report = await openReport(subtest, { hostTheme: "dark" });
+        const browserTheme = await open(subtest);
+        const light = await reportColors(browserTheme);
+        await browserTheme.page.emulateMedia({ colorScheme: "dark" });
+        const dark = await reportColors(browserTheme);
+        const report = await open(subtest, { hostTheme: "dark" });
         assert.deepEqual(await reportColors(report), dark);
         assert.ok(dark.every((color, index) => color !== light[index]));
-        await report.page.locator("#context-other").dispatchEvent("click");
-        await report.page
-          .locator("[data-context-other]")
-          .waitFor({ state: "attached" });
+        await report.host.send(
+          {
+            method: "ui/notifications/host-context-changed",
+            params: { displayMode: "inline" }
+          },
+          "context-other"
+        );
         assert.deepEqual(await reportColors(report), dark);
-        await report.page.locator("#theme-light").dispatchEvent("click");
-        await report.page
-          .locator("[data-theme-light]")
-          .waitFor({ state: "attached" });
+        await report.host.send(
+          {
+            method: "ui/notifications/host-context-changed",
+            params: { theme: "light" }
+          },
+          "theme-light"
+        );
         assert.deepEqual(await reportColors(report), light);
         assert.equal(
           await report.trace.getAttribute("data-initializations"),
           "1"
         );
         assert.equal(await report.trace.getAttribute("data-calls"), "1");
-        await report.page.locator("#result").dispatchEvent("click");
+        await report.host.send(passed);
         await report.waitForStatus("Verification passed.");
       }
     );
-    await context.test(
+    await scenario(
       "a light host overrides a dark browser and an unsupported theme restores the browser",
-      { skip },
       async (subtest) => {
-        const report = await openReport(subtest, {
+        const report = await open(subtest, {
           colorScheme: "dark",
           hostTheme: "light"
         });
+        const browserTheme = await open(subtest);
         assert.deepEqual(
           await reportColors(report),
-          await reportColors(await openReport(subtest))
+          await reportColors(browserTheme)
         );
-        await report.page.locator("#theme-unsupported").dispatchEvent("click");
-        await report.page
-          .locator("[data-theme-unsupported]")
-          .waitFor({ state: "attached" });
+        await browserTheme.page.emulateMedia({ colorScheme: "dark" });
+        await report.host.send(
+          {
+            method: "ui/notifications/host-context-changed",
+            params: { theme: "sepia" }
+          },
+          "theme-unsupported"
+        );
         assert.deepEqual(
           await reportColors(report),
-          await reportColors(await openReport(subtest, { colorScheme: "dark" }))
+          await reportColors(browserTheme)
         );
         assert.equal(
           await report.trace.getAttribute("data-initializations"),
@@ -382,59 +140,47 @@ await test(
         );
       }
     );
-    const checkLongVerification = async (
-      subtest: TestContext,
-      color: "light" | "dark"
-    ) => {
-      const { page, frame, trace, verify, waitForStatus } = await openReport(
-        subtest,
-        { colorScheme: color }
-      );
-      await page.clock.fastForward(31_000);
-      await waitForStatus("Verification is still running after 30 seconds.");
-      await page.clock.fastForward(660_000);
-      assert.ok(await verify.isDisabled());
-      await verify.dispatchEvent("click");
-      await verify.dispatchEvent("click");
-      await page.locator("#ping").dispatchEvent("click");
-      await page
-        .locator('#trace[data-ping="{}"]')
-        .waitFor({ state: "attached" });
-      assert.equal(await trace.getAttribute("data-calls"), "1");
-      const screenshots = process.env.LEAN_PLUGIN_REPORT_SCREENSHOTS;
-      if (screenshots !== undefined) {
-        await page.locator("iframe").screenshot({
-          path: path.join(screenshots, `verification-notice-${color}.png`)
-        });
-      }
-      await page.locator("#result").dispatchEvent("click");
-      await waitForStatus("Verification passed.");
-      assert.equal(
-        await frame.locator("pre").textContent(),
-        "Lake check passed."
-      );
-      assert.ok(await verify.isEnabled());
-    };
-    await context.test(
+    const checkLongVerification =
+      (color: "light" | "dark") => async (subtest: TestContext) => {
+        const { page, frame, host, trace, verify, waitForStatus } = await open(
+          subtest,
+          { colorScheme: color }
+        );
+        await page.clock.fastForward(31_000);
+        await waitForStatus("Verification is still running after 30 seconds.");
+        await page.clock.fastForward(660_000);
+        assert.ok(await verify.isDisabled());
+        await verify.dispatchEvent("click");
+        await verify.dispatchEvent("click");
+        await host.send({ id: "ping", method: "ping" });
+        assert.equal(await trace.getAttribute("data-calls"), "1");
+        const screenshots = process.env.LEAN_PLUGIN_REPORT_SCREENSHOTS;
+        if (screenshots !== undefined) {
+          await page.locator("iframe").screenshot({
+            path: path.join(screenshots, `verification-notice-${color}.png`)
+          });
+        }
+        await host.send(passed);
+        await waitForStatus("Verification passed.");
+        assert.equal(
+          await frame.locator("pre").textContent(),
+          "Lake check passed."
+        );
+        assert.ok(await verify.isEnabled());
+      };
+    await scenario(
       "a long verification stays pending in light mode",
-      { skip },
-      async (subtest) => {
-        await checkLongVerification(subtest, "light");
-      }
+      checkLongVerification("light")
     );
-    await context.test(
+    await scenario(
       "a long verification stays pending in dark mode",
-      { skip },
-      async (subtest) => {
-        await checkLongVerification(subtest, "dark");
-      }
+      checkLongVerification("dark")
     );
-    await context.test(
+    await scenario(
       "stopping a wait ignores its old result and requires reopening",
-      { skip },
       async (subtest) => {
-        const { page, frame, status, trace, verify, waitForStatus } =
-          await openReport(subtest);
+        const { page, frame, host, status, trace, verify, waitForStatus } =
+          await open(subtest);
         const stop = frame.getByRole("button", {
           name: "Stop waiting",
           includeHidden: true
@@ -446,12 +192,9 @@ await test(
         assert.ok(await stop.isHidden());
         assert.equal(await status.and(frame.locator(":focus")).count(), 1);
         await page.clock.fastForward(31_000);
-        await page.locator("#result").dispatchEvent("click");
+        await host.send(passed);
         await verify.dispatchEvent("click");
-        await page.locator("#ping").dispatchEvent("click");
-        await page
-          .locator('#trace[data-ping="{}"]')
-          .waitFor({ state: "attached" });
+        await host.send({ id: "ping", method: "ping" });
         assert.equal(await status.textContent(), abandoned);
         assert.ok(await frame.locator("pre").isHidden());
         assert.ok(await verify.isDisabled());
@@ -464,30 +207,44 @@ await test(
         await page
           .locator('#trace[data-calls="1"]')
           .waitFor({ state: "attached" });
-        await page.locator("#result").dispatchEvent("click");
+        await host.send(passed);
         await waitForStatus("Verification passed.");
       }
     );
-    await context.test(
+    await scenario(
       "a short response completes without a later notice",
-      { skip },
       async (subtest) => {
-        const { page, status, verify, waitForStatus } =
-          await openReport(subtest);
-        await page.locator("#result").dispatchEvent("click");
+        const { page, host, status, trace, verify, waitForStatus } =
+          await open(subtest);
+        await waitForStatus("Verification is running…");
+        assert.deepEqual(
+          JSON.parse((await trace.getAttribute("data-params")) ?? "null"),
+          {
+            arguments: {},
+            name: "lean_verify"
+          }
+        );
+        await host.send(passed);
         await waitForStatus("Verification passed.");
         await page.clock.fastForward(31_000);
         assert.equal(await status.textContent(), "Verification passed.");
         assert.ok(await verify.isEnabled());
       }
     );
-    await context.test(
+    await scenario(
       "a structured verification result keeps its status and output",
-      { skip },
       async (subtest) => {
-        const { page, frame, verify, waitForStatus } =
-          await openReport(subtest);
-        await page.locator("#structured-result").dispatchEvent("click");
+        const { frame, host, verify, waitForStatus } = await open(subtest);
+        await host.send({
+          result: {
+            isError: true,
+            content: [],
+            structuredContent: {
+              status: "unavailable",
+              output: "The Lean toolchain is unavailable."
+            }
+          }
+        });
         await waitForStatus("Verification unavailable.");
         assert.equal(
           await frame.locator("pre").textContent(),
@@ -496,14 +253,18 @@ await test(
         assert.ok(await verify.isEnabled());
       }
     );
-    await context.test(
+    await scenario(
       "a tool execution error appears as literal text",
-      { skip },
       async (subtest) => {
-        const { page, frame, status, verify, waitForStatus } =
-          await openReport(subtest);
+        const { page, frame, host, status, verify, waitForStatus } =
+          await open(subtest);
         assert.ok(await verify.isDisabled());
-        await page.locator("#tool-error").dispatchEvent("click");
+        await host.send({
+          result: {
+            isError: true,
+            content: [{ type: "text", text: toolError }]
+          }
+        });
         await waitForStatus("The verification tool returned an error.");
         assert.ok(await frame.locator("pre").isVisible());
         assert.equal(await frame.locator("pre").textContent(), toolError);
@@ -516,15 +277,16 @@ await test(
         assert.ok(await verify.isEnabled());
       }
     );
-    await context.test(
+    await scenario(
       "a host error appears after the long-wait notice",
-      { skip },
       async (subtest) => {
-        const { page, frame, verify, waitForStatus } =
-          await openReport(subtest);
+        const { page, frame, host, verify, waitForStatus } =
+          await open(subtest);
         await page.clock.fastForward(31_000);
         await waitForStatus("Verification is still running after 30 seconds.");
-        await page.locator("#error").dispatchEvent("click");
+        await host.send({
+          error: { code: -32_000, message: "Host refused the tool call." }
+        });
         await waitForStatus("The verification request could not be completed.");
         assert.equal(
           await frame.locator("pre").textContent(),
@@ -533,48 +295,33 @@ await test(
         assert.ok(await verify.isEnabled());
       }
     );
-    await context.test(
+    const checkClosedConnection =
+      (action: "teardown" | "pagehide") => async (subtest: TestContext) => {
+        const { page, frame, host, status, trace, verify, waitForStatus } =
+          await open(subtest);
+        await (action === "teardown"
+          ? host.send({ id: "teardown", method: "ui/resource-teardown" })
+          : frame
+              .locator("body")
+              .evaluate("window.dispatchEvent(new Event('pagehide'))"));
+        await waitForStatus("Connection to the MCP Apps host closed.");
+        await page.clock.fastForward(660_000);
+        await host.send(passed);
+        await verify.dispatchEvent("click");
+        assert.equal(
+          await status.textContent(),
+          "Connection to the MCP Apps host closed."
+        );
+        assert.ok(await verify.isDisabled());
+        assert.equal(await trace.getAttribute("data-calls"), "1");
+      };
+    await scenario(
       "teardown closes a pending verification",
-      { skip },
-      async (subtest) => {
-        const { page, status, trace, verify, waitForStatus } =
-          await openReport(subtest);
-        await page.locator("#teardown").dispatchEvent("click");
-        await waitForStatus("Connection to the MCP Apps host closed.");
-        await page
-          .locator('#trace[data-teardown="{}"]')
-          .waitFor({ state: "attached" });
-        await page.clock.fastForward(660_000);
-        await page.locator("#result").dispatchEvent("click");
-        await verify.dispatchEvent("click");
-        assert.equal(
-          await status.textContent(),
-          "Connection to the MCP Apps host closed."
-        );
-        assert.ok(await verify.isDisabled());
-        assert.equal(await trace.getAttribute("data-calls"), "1");
-      }
+      checkClosedConnection("teardown")
     );
-    await context.test(
+    await scenario(
       "pagehide closes a pending connection",
-      { skip },
-      async (subtest) => {
-        const { page, frame, status, trace, verify, waitForStatus } =
-          await openReport(subtest);
-        await frame
-          .locator("body")
-          .evaluate("window.dispatchEvent(new Event('pagehide'))");
-        await waitForStatus("Connection to the MCP Apps host closed.");
-        await page.clock.fastForward(660_000);
-        await page.locator("#result").dispatchEvent("click");
-        await verify.dispatchEvent("click");
-        assert.equal(
-          await status.textContent(),
-          "Connection to the MCP Apps host closed."
-        );
-        assert.ok(await verify.isDisabled());
-        assert.equal(await trace.getAttribute("data-calls"), "1");
-      }
+      checkClosedConnection("pagehide")
     );
   }
 );
