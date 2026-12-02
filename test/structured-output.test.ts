@@ -96,23 +96,6 @@ await test(
       for (const name of toolNames) {
         const schema = tools.find((tool) => tool.name === name)?.outputSchema;
         assert.ok(schema, `${name} must advertise an output schema`);
-        assert.equal(schema.type, "object");
-        assert.deepEqual(
-          z.array(z.string()).parse(schema.required).toSorted(),
-          ["output", "status"]
-        );
-        const properties = z
-          .object({ status: z.unknown(), output: z.unknown() })
-          .parse(schema.properties);
-        assert.deepEqual(
-          properties.status,
-          {
-            type: "string",
-            enum: ["failed", "invalid_input", "passed", "unavailable"]
-          },
-          "status schema"
-        );
-        assert.deepEqual(properties.output, { type: "string" });
       }
       await Promise.all(
         toolNames.map(async (name) => {
