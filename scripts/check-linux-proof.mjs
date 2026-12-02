@@ -3,6 +3,8 @@ import { pipeline } from "node:stream/promises";
 import { run } from "node:test";
 import { spec as SpecReporter } from "node:test/reporters";
 
+import { globalSetup, globalTeardown } from "../test/support/install.ts";
+
 const requiredCases = new Map([
   [
     "test/consumer.test.ts",
@@ -30,23 +32,28 @@ const requiredCases = new Map([
   ]
 ]);
 
-const tests = run({ concurrency: true });
-tests.on("test:pass", ({ file, name, skip, todo }) => {
-  if (
-    typeof file === "string" &&
-    (skip ?? false) === false &&
-    (todo ?? false) === false
-  ) {
-    requiredCases.get(path.relative(process.cwd(), file))?.delete(name);
-  }
-});
-tests.on("test:summary", ({ success }) => {
-  if (!success) {
-    process.exitCode = 1;
-  }
-});
+await globalSetup();
+try {
+  const tests = run({ concurrency: true, globPatterns: ["**/*.test.ts"] });
+  tests.on("test:pass", ({ file, name, skip, todo }) => {
+    if (
+      typeof file === "string" &&
+      (skip ?? false) === false &&
+      (todo ?? false) === false
+    ) {
+      requiredCases.get(path.relative(process.cwd(), file))?.delete(name);
+    }
+  });
+  tests.on("test:summary", ({ success }) => {
+    if (!success) {
+      process.exitCode = 1;
+    }
+  });
 
-await pipeline(tests, new SpecReporter(), process.stdout, { end: false });
+  await pipeline(tests, new SpecReporter(), process.stdout, { end: false });
+} finally {
+  await globalTeardown();
+}
 
 for (const [file, names] of requiredCases) {
   for (const name of names) {

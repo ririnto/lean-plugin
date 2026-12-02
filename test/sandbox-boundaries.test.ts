@@ -1,53 +1,26 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import {
-  copyFile,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  symlink,
-  writeFile
-} from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { Socket } from "node:net";
 import { createConnection, createServer } from "node:net";
 import path from "node:path";
 import { text } from "node:stream/consumers";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 
-import { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
+
+import { installPackage } from "./support/install.ts";
+import { connectSpawnedClient } from "./support/mcp.ts";
+import { probeSandbox } from "./support/sandbox.ts";
 
 const bubblewrapSkip = (): string | false => {
   let reason: string | false =
     "Lean sandbox checks require Linux and Bubblewrap.";
   if (process.platform === "linux") {
-    const probe = spawnSync(
-      "/usr/bin/bwrap",
-      [
-        "--unshare-all",
-        "--die-with-parent",
-        "--new-session",
-        "--ro-bind",
-        "/usr",
-        "/usr",
-        "--ro-bind",
-        "/lib",
-        "/lib",
-        "--ro-bind-try",
-        "/lib64",
-        "/lib64",
-        "--",
-        "/usr/bin/true"
-      ],
-      { encoding: "utf-8", timeout: 5000 }
-    );
+    const probe = probeSandbox();
     reason =
       probe.status === 0
         ? false
@@ -115,36 +88,11 @@ await test(
       control.off("timeout", onControlTimeout);
       control.destroy();
     }
-    const source = path.join(fixture, "source");
     const project = path.join(fixture, "project");
     const toolchain = path.join(fixture, "toolchain");
     const bin = path.join(toolchain, "bin");
-    const repo = fileURLToPath(new URL("..", import.meta.url));
+    await Promise.all([mkdir(project), mkdir(bin, { recursive: true })]);
     await Promise.all([
-      mkdir(project),
-      mkdir(bin, { recursive: true }),
-      writeFile(path.join(fixture, "package.json"), "{}\n"),
-      ...[
-        "LICENSE",
-        "README.md",
-        "assets/verification.html",
-        "package.json",
-        "pnpm-workspace.yaml",
-        "src/server.ts",
-        "src/tsconfig.build.json",
-        "src/verifier.ts",
-        "tsconfig.json"
-      ].map(async (file) => {
-        const destination = path.join(source, file);
-        await mkdir(path.dirname(destination), { recursive: true });
-        await copyFile(path.join(repo, file), destination);
-      })
-    ]);
-    await Promise.all([
-      symlink(
-        path.join(repo, "node_modules"),
-        path.join(source, "node_modules")
-      ),
       writeFile(path.join(project, "Input.lean"), "def sandboxControl := 1\n"),
       writeFile(
         path.join(bin, "lean"),
@@ -179,17 +127,7 @@ printf 'project write: %s\\n' "$(cat /project/staged-marker)"
         { mode: 0o700 }
       )
     ]);
-    const artifact = path.join(fixture, "lean-plugin.tgz");
-    execFileSync("pnpm", ["pack", "--out", artifact], {
-      cwd: source,
-      stdio: "pipe",
-      timeout: 25_000
-    });
-    execFileSync(
-      "npm",
-      ["install", "--ignore-scripts", "--no-audit", "--no-fund", artifact],
-      { cwd: fixture, stdio: "pipe", timeout: 25_000 }
-    );
+    await installPackage(fixture, 25_000);
     const child = spawn(
       path.join(fixture, "node_modules", ".bin", "lean-plugin"),
       {
@@ -202,68 +140,9 @@ printf 'project write: %s\\n' "$(cat /project/staged-marker)"
         }
       }
     );
-    const exited = Promise.withResolvers<true>();
-    const onExit = () => {
-      exited.resolve(true);
-    };
-    const childErrors: Error[] = [];
-    const onChildError = (error: Error) => {
-      childErrors.push(error);
-    };
-    child.once("exit", onExit);
-    child.on("error", onChildError);
-    child.stderr.resume();
-    cleanup.defer(async () => {
-      const deadline = new AbortController();
-      const waitForExit = async (until: number) =>
-        await Promise.race([
-          exited.promise,
-          delay(Math.max(0, until - performance.now()), false, {
-            signal: deadline.signal
-          })
-        ]);
-      try {
-        child.stdin.end();
-        if (child.pid !== undefined) {
-          const graceful = await waitForExit(
-            Math.min(testDeadline, performance.now() + 5000)
-          );
-          if (!graceful) {
-            if (child.exitCode === null && child.signalCode === null) {
-              child.kill("SIGKILL");
-            }
-            assert.ok(
-              await waitForExit(testDeadline),
-              "The installed server child did not exit."
-            );
-          }
-          assert.ok(
-            graceful,
-            "The installed server exceeded its shutdown grace period."
-          );
-        }
-        assert.deepEqual(childErrors, []);
-      } finally {
-        deadline.abort();
-        child.stdin.destroy();
-        child.stdout.destroy();
-        child.stderr.destroy();
-        child.off("exit", onExit);
-        child.off("error", onChildError);
-        child.stdin.removeAllListeners();
-        child.stdout.removeAllListeners();
-      }
-    });
-    const client = new Client({
+    const { client } = await connectSpawnedClient(cleanup, child, {
       name: "lean-sandbox-boundary-test",
-      version: "1.0.0"
-    });
-    cleanup.defer(async () => {
-      await client.close();
-    });
-    await once(child, "spawn");
-    await client.connect(new StdioServerTransport(child.stdout, child.stdin), {
-      timeout: 5000
+      deadline: testDeadline
     });
     const result = await client.callTool(
       { name: "lean_diagnostics", arguments: { file: "Input.lean" } },

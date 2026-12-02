@@ -19,7 +19,7 @@
     "build": "tsc -p src/tsconfig.build.json",
     "check": "run-p check:*",
     "check:markdownlint-cli2": "markdownlint-cli2",
-    "check:test": "node --test",
+    "check:test": "node --test --test-global-setup=./test/support/install.ts '**/*.test.ts'",
     "check:typescript": "tsc",
     "check:ultracite": "ultracite check",
     "fix": "run-p fix:*",

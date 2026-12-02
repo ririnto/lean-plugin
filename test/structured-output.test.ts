@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import type { Client } from "@modelcontextprotocol/client";
 import { z } from "zod/v4";
 
-import { installPackage } from "../test-support/package.ts";
+import { installPackage } from "./support/install.ts";
+import { withInstalledClient } from "./support/mcp.ts";
+import { probeSandbox } from "./support/sandbox.ts";
 
 const toolNames = ["lean_diagnostics", "lean_verify"] as const;
 const checkResult = async (
@@ -71,13 +71,10 @@ await test(
       toolchain: string,
       run: (client: Client) => Promise<void>
     ) => {
-      const client = new Client({
-        name: "lean-plugin-output-test",
-        version: "0.0.0"
-      });
-      try {
-        await client.connect(
-          new StdioClientTransport({
+      await withInstalledClient(
+        {
+          name: "lean-plugin-output-test",
+          transport: {
             command: process.execPath,
             args: [
               path.join(
@@ -89,12 +86,10 @@ await test(
               LEAN_PLUGIN_PROJECT: project,
               LEAN_PLUGIN_TOOLCHAIN: toolchain
             }
-          })
-        );
-        await run(client);
-      } finally {
-        await client.close();
-      }
+          }
+        },
+        run
+      );
     };
     await withClient("", async (client) => {
       const { tools } = await client.listTools();
@@ -129,26 +124,7 @@ await test(
     const proofSkip =
       process.platform === "linux" && LEAN_PLUGIN_TOOLCHAIN !== ""
         ? (() => {
-            const probe = spawnSync(
-              "/usr/bin/bwrap",
-              [
-                "--unshare-all",
-                "--die-with-parent",
-                "--new-session",
-                "--ro-bind",
-                "/usr",
-                "/usr",
-                "--ro-bind",
-                "/lib",
-                "/lib",
-                "--ro-bind-try",
-                "/lib64",
-                "/lib64",
-                "--",
-                "/usr/bin/true"
-              ],
-              { encoding: "utf-8", timeout: 5000 }
-            );
+            const probe = probeSandbox();
             return probe.status === 0
               ? false
               : `Bubblewrap cannot start: ${probe.error?.message ?? (probe.stderr.trim() || `status ${probe.status}, signal ${probe.signal}`)}`;

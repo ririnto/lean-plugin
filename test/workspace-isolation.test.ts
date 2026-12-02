@@ -3,7 +3,6 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import {
-  cp,
   mkdir,
   mkdtemp,
   readdir,
@@ -17,14 +16,14 @@ import path from "node:path";
 import { text } from "node:stream/consumers";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 
-import { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
 
-const repo = fileURLToPath(new URL("..", import.meta.url));
+import { installPackage } from "./support/install.ts";
+import { connectSpawnedClient } from "./support/mcp.ts";
+import { sandboxProbeArgs } from "./support/sandbox.ts";
+
 const run = async (command: string, args: string[], cwd?: string) => {
   const timeout = 15_000;
   const child = spawn(command, args, {
@@ -91,22 +90,7 @@ await test(
       process.platform === "linux"
         ? await (async () => {
             try {
-              await run("/usr/bin/bwrap", [
-                "--unshare-all",
-                "--die-with-parent",
-                "--new-session",
-                "--ro-bind",
-                "/usr",
-                "/usr",
-                "--ro-bind",
-                "/lib",
-                "/lib",
-                "--ro-bind-try",
-                "/lib64",
-                "/lib64",
-                "--",
-                "/usr/bin/true"
-              ]);
+              await run("/usr/bin/bwrap", sandboxProbeArgs);
               return false;
             } catch (error) {
               return `Bubblewrap cannot start: ${error instanceof Error ? error.message : String(error)}`;
@@ -121,33 +105,15 @@ await test(
     cleanup.defer(async () => {
       await rm(fixture, { recursive: true, force: true });
     });
-    const source = path.join(fixture, "source");
     const project = path.join(fixture, "project");
     const toolchain = path.join(fixture, "toolchain");
     const bin = path.join(toolchain, "bin");
     const inside = `${path.basename(fixture)}.txt`;
     const outside = path.join(fixture, "host-only.txt");
-    await mkdir(source);
     await mkdir(project);
     await mkdir(bin, { recursive: true });
     const preparationErrors: unknown[] = [];
     for (const result of await Promise.allSettled([
-      ...[
-        "assets",
-        "package.json",
-        "pnpm-workspace.yaml",
-        "src",
-        "tsconfig.json"
-      ].map(async (entry) => {
-        await cp(path.join(repo, entry), path.join(source, entry), {
-          recursive: true
-        });
-      }),
-      symlink(
-        path.join(repo, "node_modules"),
-        path.join(source, "node_modules")
-      ),
-      writeFile(path.join(fixture, "package.json"), "{}\n"),
       writeFile(outside, "Synthetic host-only file.\n"),
       writeFile(path.join(project, inside), "Synthetic mounted file.\n"),
       writeFile(path.join(project, "outside-path.txt"), `${outside}\n`),
@@ -197,13 +163,7 @@ printf 'mounted file read\\noutside file unavailable\\noutside link unavailable\
         "Could not prepare the workspace fixture."
       );
     }
-    const artifact = path.join(fixture, "lean-plugin.tgz");
-    await run("pnpm", ["pack", "--out", artifact], source);
-    await run(
-      "npm",
-      ["install", "--ignore-scripts", "--no-audit", "--no-fund", artifact],
-      fixture
-    );
+    await installPackage(fixture, 15_000);
     const child = spawn(
       path.join(fixture, "node_modules/.bin/lean-plugin"),
       [],
@@ -216,50 +176,11 @@ printf 'mounted file read\\noutside file unavailable\\noutside link unavailable\
         stdio: ["pipe", "pipe", "inherit"]
       }
     );
-    const timer = new AbortController();
-    const closed = Promise.allSettled([
-      once(child, "close", { signal: timer.signal })
-    ]);
-    const waitForClose = async () =>
-      await Promise.race([closed, delay(5000, null, { signal: timer.signal })]);
-    cleanup.defer(async () => {
-      try {
-        child.stdin.end();
-        let outcome = await waitForClose();
-        if (
-          outcome === null &&
-          child.exitCode === null &&
-          child.signalCode === null
-        ) {
-          child.kill("SIGKILL");
-        }
-        outcome ??= await waitForClose();
-        assert.ok(
-          outcome !== null,
-          "The installed server did not close its process and streams."
-        );
-        assert.equal(outcome[0]?.status, "fulfilled");
-        assert.equal(
-          child.exitCode,
-          0,
-          "The installed server did not exit cleanly."
-        );
-      } finally {
-        timer.abort();
-        child.stdin.destroy();
-        child.stdout.destroy();
-      }
-    });
-    const client = new Client({
+    const { client } = await connectSpawnedClient(cleanup, child, {
       name: "lean-workspace-isolation-test",
-      version: "0.0.0"
-    });
-    cleanup.defer(async () => {
-      await client.close();
-    });
-    await once(child, "spawn");
-    await client.connect(new StdioServerTransport(child.stdout, child.stdin), {
-      timeout: 5000
+      version: "0.0.0",
+      waitFor: "close",
+      cleanExit: true
     });
     const result = await client.callTool(
       { name: "lean_verify", arguments: {} },

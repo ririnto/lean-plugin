@@ -1,49 +1,22 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { once } from "node:events";
-import {
-  copyFile,
-  cp,
-  mkdir,
-  mkdtemp,
-  rm,
-  symlink,
-  writeFile
-} from "node:fs/promises";
+import { spawn, spawnSync } from "node:child_process";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 
-import { Client } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
+
+import { installPackage } from "./support/install.ts";
+import { connectSpawnedClient } from "./support/mcp.ts";
+import { probeSandbox } from "./support/sandbox.ts";
 
 const bubblewrapSkip = (): string | false => {
   let reason: string | false = "Lean diagnostics require Linux and Bubblewrap.";
   if (process.platform === "linux") {
-    const probe = spawnSync(
-      "/usr/bin/bwrap",
-      [
-        "--unshare-all",
-        "--die-with-parent",
-        "--new-session",
-        "--ro-bind",
-        "/usr",
-        "/usr",
-        "--ro-bind",
-        "/lib",
-        "/lib",
-        "--ro-bind-try",
-        "/lib64",
-        "/lib64",
-        "--",
-        "/usr/bin/true"
-      ],
-      { encoding: "utf-8", timeout: 5000 }
-    );
+    const probe = probeSandbox();
     reason =
       probe.status === 0
         ? false
@@ -148,49 +121,18 @@ await test(
     const toolchain = path.join(fixture, "toolchain");
     const bin = path.join(toolchain, "bin");
     const broken = path.join(fixture, "broken-toolchain");
-    const source = path.join(fixture, "source");
-    const repo = fileURLToPath(new URL("..", import.meta.url));
     await mkdir(project);
     await mkdir(bin, { recursive: true });
     await mkdir(path.join(broken, "bin"), { recursive: true });
-    await mkdir(source);
-    await finishAll([
-      ...["assets", "src"].map(async (entry) => {
-        await cp(path.join(repo, entry), path.join(source, entry), {
-          recursive: true
-        });
-      }),
-      ...[
-        "LICENSE",
-        "README.md",
-        "package.json",
-        "pnpm-workspace.yaml",
-        "tsconfig.json"
-      ].map(async (entry) => {
-        await copyFile(path.join(repo, entry), path.join(source, entry));
-      }),
-      ...cases.map(async ({ file }) => {
+    await finishAll(
+      cases.map(async ({ file }) => {
         await writeFile(
           path.join(project, file),
           "example : True := trivial\n"
         );
       })
-    ]);
-    await symlink(
-      path.join(repo, "node_modules"),
-      path.join(source, "node_modules")
     );
-    await writeFile(path.join(fixture, "package.json"), "{}\n");
-    const artifact = path.join(fixture, "lean-plugin.tgz");
-    execFileSync("pnpm", ["pack", "--out", artifact], {
-      cwd: source,
-      timeout: 15_000
-    });
-    execFileSync(
-      "npm",
-      ["install", "--ignore-scripts", "--no-audit", "--no-fund", artifact],
-      { cwd: fixture, timeout: 20_000 }
-    );
+    await installPackage(fixture, 15_000);
     await writeFile(
       path.join(bin, "lean"),
       "#!/bin/sh\nprintf 'Lean (version 4.36.0, stub)\\n'\n",
@@ -226,84 +168,11 @@ esac
           }
         }
       );
-      const exited = Promise.withResolvers<true>();
-      const onExit = () => {
-        exited.resolve(true);
-      };
-      const errors: Error[] = [];
-      const onError = (error: Error) => {
-        errors.push(error);
-      };
-      const stderr: Buffer[] = [];
-      const onStderr = (chunk: Buffer) => {
-        stderr.push(chunk);
-      };
-      child.once("exit", onExit);
-      child.on("error", onError);
-      child.stderr.on("data", onStderr);
-      cleanup.defer(async () => {
-        const timer = new AbortController();
-        const waitForExit = async (until: number) =>
-          await Promise.race([
-            exited.promise,
-            delay(Math.max(0, until - performance.now()), false, {
-              signal: timer.signal
-            })
-          ]);
-        try {
-          child.stdin.end();
-          if (child.pid !== undefined) {
-            const graceful = await waitForExit(
-              Math.min(testDeadline, performance.now() + 5000)
-            );
-            if (
-              !graceful &&
-              child.exitCode === null &&
-              child.signalCode === null
-            ) {
-              child.kill("SIGKILL");
-            }
-            assert.ok(
-              graceful || (await waitForExit(testDeadline)),
-              "The owned server child is still alive at the test deadline."
-            );
-            assert.ok(
-              graceful,
-              "The owned server exceeded its shutdown grace period."
-            );
-            assert.equal(
-              child.exitCode,
-              0,
-              Buffer.concat(stderr).toString("utf-8")
-            );
-          }
-          assert.deepEqual(errors, []);
-        } finally {
-          timer.abort();
-          child.stdin.destroy();
-          child.stdout.destroy();
-          child.stderr.destroy();
-          child.off("exit", onExit);
-          child.off("error", onError);
-          child.stdin.removeAllListeners();
-          child.stdout.removeAllListeners();
-          child.stderr.off("data", onStderr);
-        }
-      });
-      const client = new Client({
+      const { client } = await connectSpawnedClient(cleanup, child, {
         name: "lean-output-streams-test",
-        version: "1.0.0"
+        deadline: testDeadline,
+        cleanExit: true
       });
-      cleanup.defer(async () => {
-        await client.close();
-      });
-      await once(child, "spawn");
-      await client.connect(
-        new StdioServerTransport(child.stdout, child.stdin),
-        {
-          timeout: 5000
-        }
-      );
       await run(client);
     };
     await context.test(

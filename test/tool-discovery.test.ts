@@ -1,20 +1,19 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { text } from "node:stream/consumers";
 import { before, test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 
-import { Client } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
 
-const repo = fileURLToPath(new URL("..", import.meta.url));
+import { installPackage } from "./support/install.ts";
+import { connectSpawnedClient } from "./support/mcp.ts";
+import { sandboxProbeArgs } from "./support/sandbox.ts";
 
 const run = async (command: string, args: string[], cwd?: string) => {
   const child = spawn(command, args, {
@@ -48,22 +47,7 @@ const run = async (command: string, args: string[], cwd?: string) => {
 let skip: string | false = "Lean tool discovery checks require Linux.";
 if (process.platform === "linux") {
   try {
-    await run("/usr/bin/bwrap", [
-      "--unshare-all",
-      "--die-with-parent",
-      "--new-session",
-      "--ro-bind",
-      "/usr",
-      "/usr",
-      "--ro-bind",
-      "/lib",
-      "/lib",
-      "--ro-bind-try",
-      "/lib64",
-      "/lib64",
-      "--",
-      "/usr/bin/true"
-    ]);
+    await run("/usr/bin/bwrap", sandboxProbeArgs);
     skip = false;
   } catch (error) {
     skip = `Bubblewrap cannot start: ${error instanceof Error ? error.message : String(error)}`;
@@ -82,45 +66,7 @@ before(
       cleanup.defer(async () => {
         await rm(consumer, { recursive: true, force: true });
       });
-      const source = path.join(consumer, "source");
-      await mkdir(source);
-      const preparationErrors: unknown[] = [];
-      for (const result of await Promise.allSettled([
-        ...[
-          "assets",
-          "package.json",
-          "pnpm-workspace.yaml",
-          "src",
-          "tsconfig.json"
-        ].map(async (entry) => {
-          await cp(path.join(repo, entry), path.join(source, entry), {
-            recursive: true
-          });
-        }),
-        symlink(
-          path.join(repo, "node_modules"),
-          path.join(source, "node_modules"),
-          "junction"
-        ),
-        writeFile(path.join(consumer, "package.json"), "{}\n")
-      ])) {
-        if (result.status === "rejected") {
-          preparationErrors.push(result.reason);
-        }
-      }
-      if (preparationErrors.length > 0) {
-        throw new AggregateError(
-          preparationErrors,
-          "Could not prepare the tool discovery fixture."
-        );
-      }
-      const artifact = path.join(consumer, "lean-plugin.tgz");
-      await run("pnpm", ["pack", "--out", artifact], source);
-      await run(
-        "npm",
-        ["install", "--ignore-scripts", "--no-audit", "--no-fund", artifact],
-        consumer
-      );
+      await installPackage(consumer, 15_000);
       const child = spawn(
         process.execPath,
         [
@@ -131,55 +77,12 @@ before(
         ],
         { env: getDefaultEnvironment(), stdio: ["pipe", "pipe", "inherit"] }
       );
-      const timer = new AbortController();
-      const closed = Promise.allSettled([
-        once(child, "close", { signal: timer.signal })
-      ]);
-      const waitForClose = async () =>
-        await Promise.race([
-          closed,
-          delay(5000, null, { signal: timer.signal })
-        ]);
-      cleanup.defer(async () => {
-        try {
-          child.stdin.end();
-          let outcome = await waitForClose();
-          if (
-            outcome === null &&
-            child.exitCode === null &&
-            child.signalCode === null
-          ) {
-            child.kill("SIGKILL");
-          }
-          outcome ??= await waitForClose();
-          assert.ok(
-            outcome !== null,
-            "The installed server did not close its process and streams."
-          );
-          assert.equal(outcome[0]?.status, "fulfilled");
-          assert.equal(
-            child.exitCode,
-            0,
-            "The installed server did not exit cleanly."
-          );
-        } finally {
-          timer.abort();
-          child.stdin.destroy();
-          child.stdout.destroy();
-        }
-      });
-      const client = new Client({
+      const { client } = await connectSpawnedClient(cleanup, child, {
         name: "lean-plugin-discovery-test",
-        version: "0.0.0"
+        version: "0.0.0",
+        waitFor: "close",
+        cleanExit: true
       });
-      cleanup.defer(async () => {
-        await client.close();
-      });
-      await once(child, "spawn");
-      await client.connect(
-        new StdioServerTransport(child.stdout, child.stdin),
-        { timeout: 5000 }
-      );
       ({ tools } = await client.listTools({}, { timeout: 5000 }));
     }
   },

@@ -1,25 +1,24 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { once } from "node:events";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
-  copyFile,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
   rm,
-  symlink,
   writeFile
 } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 
-import { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+
+import { installPackage } from "./support/install.ts";
+import { connectSpawnedClient } from "./support/mcp.ts";
+import { ownedDescendants, readProcessFile } from "./support/process.ts";
+import { probeSandbox } from "./support/sandbox.ts";
 
 const waitFor = async <T>(
   probe: () => Promise<T | null>,
@@ -35,33 +34,6 @@ const waitFor = async <T>(
     await delay(20);
   }
   return value ?? (await waitFor(probe, description, deadline));
-};
-
-const readProcessFile = async (filename: string) => {
-  let contents = "";
-  try {
-    contents = await readFile(filename, "utf-8");
-  } catch (error) {
-    if (
-      !(
-        error instanceof Error &&
-        "code" in error &&
-        (error.code === "ENOENT" || error.code === "ESRCH")
-      )
-    ) {
-      throw error;
-    }
-  }
-  return contents;
-};
-
-const descendants = async (pid: number): Promise<number[]> => {
-  const children = String.prototype.trim
-    .call(await readProcessFile(`/proc/${pid}/task/${pid}/children`))
-    .split(/\s+/u)
-    .filter(Boolean)
-    .map(Number);
-  return [children, ...(await Promise.all(children.map(descendants)))].flat();
 };
 
 const ownedStages = async (marker: string) =>
@@ -88,26 +60,7 @@ await test(
     timeout: 120_000
   },
   async (context) => {
-    const probe = spawnSync(
-      "/usr/bin/bwrap",
-      [
-        "--unshare-all",
-        "--die-with-parent",
-        "--new-session",
-        "--ro-bind",
-        "/usr",
-        "/usr",
-        "--ro-bind",
-        "/lib",
-        "/lib",
-        "--ro-bind-try",
-        "/lib64",
-        "/lib64",
-        "--",
-        "/usr/bin/true"
-      ],
-      { encoding: "utf-8", timeout: 5000 }
-    );
+    const probe = probeSandbox();
     if (probe.status === 0) {
       const fixture = await mkdtemp("/tmp/concurrent-cancellation-");
       await using cleanup = new AsyncDisposableStack();
@@ -115,7 +68,6 @@ await test(
         await rm(fixture, { recursive: true, force: true });
       });
       const project = path.join(fixture, "project");
-      const source = path.join(fixture, "source");
       const toolchain = path.join(fixture, "toolchain");
       const bin = path.join(toolchain, "bin");
       const marker = `${path.basename(fixture)}.txt`;
@@ -124,24 +76,7 @@ await test(
         ["Survive.lean", "def survived := 2\n"],
         [marker, "Concurrent cancellation fixture.\n"]
       ]);
-      const repo = fileURLToPath(new URL("..", import.meta.url));
       await finishAll([
-        ...[
-          "LICENSE",
-          "README.md",
-          "assets/verification.html",
-          "package.json",
-          "pnpm-workspace.yaml",
-          "src/server.ts",
-          "src/tsconfig.build.json",
-          "src/verifier.ts",
-          "tsconfig.json"
-        ].map(async (file) => {
-          await mkdir(path.dirname(path.join(source, file)), {
-            recursive: true
-          });
-          await copyFile(path.join(repo, file), path.join(source, file));
-        }),
         (async () => {
           await mkdir(project);
           await finishAll(
@@ -178,24 +113,9 @@ cat "$2"
 `,
             { mode: 0o700 }
           );
-        })(),
-        writeFile(path.join(fixture, "package.json"), "{}\n")
+        })()
       ]);
-      await symlink(
-        path.join(repo, "node_modules"),
-        path.join(source, "node_modules")
-      );
-      const artifact = path.join(fixture, "lean-plugin.tgz");
-      execFileSync("pnpm", ["pack", "--out", artifact], {
-        cwd: source,
-        stdio: "pipe",
-        timeout: 30_000
-      });
-      execFileSync(
-        "npm",
-        ["install", "--ignore-scripts", "--no-audit", "--no-fund", artifact],
-        { cwd: fixture, stdio: "pipe", timeout: 30_000 }
-      );
+      await installPackage(fixture, 30_000);
       const stages = new Set<string>();
       cleanup.defer(async () => {
         await finishAll(
@@ -216,77 +136,11 @@ cat "$2"
         },
         stdio: ["pipe", "pipe", "inherit"]
       });
-      const exited = Promise.withResolvers<true>();
-      const closed = Promise.withResolvers<true>();
-      const onExit = () => {
-        exited.resolve(true);
-      };
-      const onClose = () => {
-        closed.resolve(true);
-      };
-      const errors: Error[] = [];
-      const onError = (error: Error) => {
-        errors.push(error);
-      };
-      child.once("exit", onExit);
-      child.once("close", onClose);
-      child.on("error", onError);
-      cleanup.defer(async () => {
-        const timer = new AbortController();
-        try {
-          child.stdin.end();
-          if (
-            child.pid !== undefined &&
-            !(await Promise.race([
-              exited.promise,
-              delay(5000, false, { signal: timer.signal })
-            ]))
-          ) {
-            child.kill("SIGKILL");
-            assert.ok(
-              await Promise.race([
-                exited.promise,
-                delay(3000, false, { signal: timer.signal })
-              ]),
-              "The installed server child did not exit after SIGKILL."
-            );
-            assert.fail(
-              "The installed server child exceeded its shutdown grace period."
-            );
-          }
-          assert.ok(
-            await Promise.race([
-              closed.promise,
-              delay(3000, false, { signal: timer.signal })
-            ]),
-            "The installed server stdio did not close."
-          );
-          assert.deepEqual(errors, []);
-        } finally {
-          timer.abort();
-          child.stdin.destroy();
-          child.stdout.destroy();
-          child.off("exit", onExit);
-          child.off("close", onClose);
-          child.off("error", onError);
-          child.stdin.removeAllListeners();
-          child.stdout.removeAllListeners();
-        }
-      });
-      const client = new Client({
+      const { client } = await connectSpawnedClient(cleanup, child, {
         name: "lean-concurrent-cancellation-test",
-        version: "1.0.0"
+        waitFor: "exit-and-close",
+        killWait: 3000
       });
-      cleanup.defer(async () => {
-        await client.close();
-      });
-      await once(child, "spawn");
-      await client.connect(
-        new StdioServerTransport(child.stdout, child.stdin),
-        {
-          timeout: 5000
-        }
-      );
       const { pid: serverPid } = child;
       assert.ok(serverPid !== undefined);
       const cancel = new AbortController();
@@ -316,7 +170,7 @@ cat "$2"
         );
         const matching = Iterator.from(
           await Promise.all(
-            Array.from(await descendants(serverPid), async (pid) => ({
+            Array.from(await ownedDescendants(serverPid), async (pid) => ({
               pid,
               command: await readProcessFile(`/proc/${pid}/cmdline`)
             }))

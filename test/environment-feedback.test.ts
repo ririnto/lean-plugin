@@ -1,64 +1,19 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { once } from "node:events";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import {
-  copyFile,
-  mkdir,
-  mkdtemp,
-  rm,
-  symlink,
-  writeFile
-} from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 
-import { Client } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+
+import { installPackage } from "./support/install.ts";
+import { connectSpawnedClient } from "./support/mcp.ts";
 
 const bubblewrap = "/usr/bin/bwrap";
 const sandboxArgs = ["--unshare-all", "--die-with-parent", "--new-session"];
-const repo = fileURLToPath(new URL("..", import.meta.url));
 const testTimeout = 60_000;
-
-const installCommand = async (fixture: string) => {
-  const source = path.join(fixture, "source");
-  await Promise.all(
-    [
-      "LICENSE",
-      "README.md",
-      "assets/verification.html",
-      "package.json",
-      "pnpm-workspace.yaml",
-      "src/server.ts",
-      "src/tsconfig.build.json",
-      "src/verifier.ts",
-      "tsconfig.json"
-    ].map(async (file) => {
-      const target = path.join(source, file);
-      await mkdir(path.dirname(target), { recursive: true });
-      await copyFile(path.join(repo, file), target);
-    })
-  );
-  await Promise.all([
-    symlink(path.join(repo, "node_modules"), path.join(source, "node_modules")),
-    writeFile(path.join(fixture, "package.json"), "{}\n")
-  ]);
-  const archive = path.join(fixture, "lean-plugin.tgz");
-  execFileSync("pnpm", ["pack", "--out", archive], {
-    cwd: source,
-    timeout: 15_000
-  });
-  execFileSync(
-    "npm",
-    ["install", "--ignore-scripts", "--no-audit", "--no-fund", archive],
-    { cwd: fixture, timeout: 15_000 }
-  );
-  return path.join(fixture, "node_modules", ".bin", "lean-plugin");
-};
 
 const withInstalledClient = async (
   executable: string,
@@ -75,77 +30,11 @@ const withInstalledClient = async (
       LEAN_PLUGIN_TOOLCHAIN: path.join(fixture, "toolchain")
     }
   });
-  const exited = Promise.withResolvers<true>();
-  const onExit = () => {
-    exited.resolve(true);
-  };
-  const errors: Error[] = [];
-  const onError = (error: Error) => {
-    errors.push(error);
-  };
-  const stderr: Buffer[] = [];
-  const onStderr = (chunk: Buffer) => {
-    stderr.push(chunk);
-  };
-  child.once("exit", onExit);
-  child.on("error", onError);
-  child.stderr.on("data", onStderr);
   await using cleanup = new AsyncDisposableStack();
-  cleanup.defer(async () => {
-    const timer = new AbortController();
-    const waitForExit = async (until: number) =>
-      await Promise.race([
-        exited.promise,
-        delay(Math.max(0, until - performance.now()), false, {
-          signal: timer.signal
-        })
-      ]);
-    try {
-      child.stdin.end();
-      if (child.pid !== undefined) {
-        const graceful = await waitForExit(
-          Math.min(deadline, performance.now() + 5000)
-        );
-        if (!graceful && child.exitCode === null && child.signalCode === null) {
-          child.kill("SIGKILL");
-        }
-        assert.ok(
-          graceful || (await waitForExit(deadline)),
-          "The installed server is still alive at the test deadline."
-        );
-        assert.ok(
-          graceful,
-          "The installed server exceeded its shutdown grace period."
-        );
-        assert.equal(
-          child.exitCode,
-          0,
-          Buffer.concat(stderr).toString("utf-8")
-        );
-      }
-      assert.deepEqual(errors, []);
-    } finally {
-      timer.abort();
-      child.stdin.destroy();
-      child.stdout.destroy();
-      child.stderr.destroy();
-      child.off("exit", onExit);
-      child.off("error", onError);
-      child.stdin.removeAllListeners();
-      child.stdout.removeAllListeners();
-      child.stderr.off("data", onStderr);
-    }
-  });
-  const client = new Client({
+  const { client } = await connectSpawnedClient(cleanup, child, {
     name: "lean-environment-feedback-test",
-    version: "1.0.0"
-  });
-  cleanup.defer(async () => {
-    await client.close();
-  });
-  await once(child, "spawn");
-  await client.connect(new StdioServerTransport(child.stdout, child.stdin), {
-    timeout: 5000
+    deadline,
+    cleanExit: true
   });
   await check(client);
 };
@@ -217,7 +106,7 @@ await test(
           { mode: 0o700 }
         )
       ]);
-      const command = await installCommand(fixture);
+      const command = await installPackage(fixture, 15_000);
       await context.test(
         "missing Bubblewrap names its expected path",
         {
