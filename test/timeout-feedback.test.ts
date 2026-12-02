@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -15,6 +15,7 @@ import {
   waitFor
 } from "./support/process.ts";
 import { probeSandbox } from "./support/sandbox.ts";
+import { prepareStaging } from "./support/staging.ts";
 
 const testTimeout = 175_000;
 const cases = [
@@ -58,44 +59,15 @@ await test(
           : `Bubblewrap cannot start: ${probe.error?.message ?? probe.stderr.trim()}`;
     }
     await using cleanup = new AsyncDisposableStack();
-    const root =
-      skip === false ? await mkdtemp("/tmp/lean-timeout-feedback-") : null;
     const fixture =
-      root === null
-        ? null
-        : {
-            root,
-            project: path.join(root, "project"),
-            staging: path.join(root, "staging"),
-            preload: path.join(root, "staging.mjs")
-          };
+      skip === false
+        ? await prepareStaging("/tmp/lean-timeout-feedback-", cleanup)
+        : null;
     if (fixture !== null) {
-      cleanup.defer(async () => {
-        await rm(fixture.root, { recursive: true, force: true });
-      });
-      await Promise.all([mkdir(fixture.project), mkdir(fixture.staging)]);
-      await Promise.all([
-        writeFile(
-          path.join(fixture.project, "Fixture.lean"),
-          "example : True := trivial\n"
-        ),
-        writeFile(
-          fixture.preload,
-          `import fs from "node:fs/promises";
-import { syncBuiltinESMExports } from "node:module";
-import { fileURLToPath } from "node:url";
-const { mkdtemp } = fs;
-fs.mkdtemp = async (prefix, options) =>
-  await mkdtemp(
-    prefix === "/tmp/lean-plugin-"
-      ? fileURLToPath(new URL("./staging/lean-plugin-", import.meta.url))
-      : prefix,
-    options
-  );
-syncBuiltinESMExports();
-`
-        )
-      ]);
+      await writeFile(
+        path.join(fixture.project, "Fixture.lean"),
+        "example : True := trivial\n"
+      );
       await installPackage(fixture.root, 15_000);
     }
     await Promise.all(

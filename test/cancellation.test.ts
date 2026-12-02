@@ -1,15 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import {
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  symlink,
-  writeFile
-} from "node:fs/promises";
+import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -24,6 +16,7 @@ import {
   waitFor
 } from "./support/process.ts";
 import { probeSandbox } from "./support/sandbox.ts";
+import { prepareStaging } from "./support/staging.ts";
 
 const bubblewrapSkip = (): string | false => {
   let result: string | false =
@@ -54,25 +47,28 @@ await test(
   { skip: bubblewrapSkip(), timeout: testTimeout },
   async (context) => {
     const testDeadline = performance.now() + testTimeout;
-    const fixture = await mkdtemp("/tmp/lean-cancellation-");
-    const project = path.join(fixture, "project");
+    const cleanup = new AsyncDisposableStack();
+    const staging = prepareStaging("/tmp/lean-cancellation-", cleanup);
+    context.after(async () => {
+      try {
+        await staging;
+      } finally {
+        await cleanup.disposeAsync();
+      }
+    });
+    const {
+      root: fixture,
+      project,
+      staging: stagingParent,
+      preload
+    } = await staging;
     const toolchain = path.join(fixture, "toolchain");
     const bin = path.join(toolchain, "bin");
-    const stagingParent = path.join(fixture, "staging");
-    const preload = path.join(fixture, "staging.mjs");
     const bulk = "bulk";
     const repo = fileURLToPath(new URL("..", import.meta.url));
-    const cleanup = new AsyncDisposableStack();
-    context.after(async () => {
-      await cleanup.disposeAsync();
-    });
-    cleanup.defer(async () => {
-      await rm(fixture, { recursive: true, force: true });
-    });
+    await mkdir(toolchain);
     await Promise.all([
-      mkdir(project),
-      mkdir(stagingParent),
-      mkdir(bin, { recursive: true }),
+      mkdir(bin),
       symlink(
         path.join(repo, "node_modules"),
         path.join(fixture, "node_modules")
@@ -83,22 +79,6 @@ await test(
       )
     ]);
     await Promise.all([
-      writeFile(
-        preload,
-        `import fs from "node:fs/promises";
-import { syncBuiltinESMExports } from "node:module";
-import { fileURLToPath } from "node:url";
-const { mkdtemp } = fs;
-fs.mkdtemp = async (prefix, options) =>
-  await mkdtemp(
-    prefix === "/tmp/lean-plugin-"
-      ? fileURLToPath(new URL("./staging/lean-plugin-", import.meta.url))
-      : prefix,
-    options
-  );
-syncBuiltinESMExports();
-`
-      ),
       writeFile(path.join(project, "Cancel.lean"), "def cancelled := 1\n"),
       writeFile(path.join(project, "Control.lean"), "def control := 2\n"),
       writeFile(
@@ -128,6 +108,7 @@ esac
         { mode: 0o700 }
       )
     ]);
+    context.signal.throwIfAborted();
     execFileSync("pnpm", ["build", "--outDir", path.join(fixture, "dist")], {
       cwd: repo,
       stdio: "pipe",
