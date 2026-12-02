@@ -37,7 +37,7 @@ export const checkTool = async (
     { timeout }
   );
   const result = z
-    .object({ status: z.string(), output: z.string() })
+    .looseObject({ status: z.string(), output: z.string() })
     .parse(structuredContent);
   assert.deepEqual(content, [
     { type: "text", text: JSON.stringify(structuredContent) }
