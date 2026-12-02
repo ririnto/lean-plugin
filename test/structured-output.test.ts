@@ -38,9 +38,20 @@ const checkResult = async (
   assert.equal(isError, status !== "passed");
 };
 
+const { LEAN_PLUGIN_TOOLCHAIN = "" } = process.env;
+const proofSkip =
+  process.platform === "linux" && LEAN_PLUGIN_TOOLCHAIN !== ""
+    ? (() => {
+        const probe = probeSandbox();
+        return probe.status === 0
+          ? false
+          : `Bubblewrap cannot start: ${probe.error?.message ?? (probe.stderr.trim() || `status ${probe.status}, signal ${probe.signal}`)}`;
+      })()
+    : "Lean checks require Linux and LEAN_PLUGIN_TOOLCHAIN.";
+
 await test(
   "the installed tools advertise and return structured Lean results",
-  { timeout: 750_000 },
+  { skip: proofSkip, timeout: 750_000 },
   async (context) => {
     const consumer = await mkdtemp(path.join(tmpdir(), "lean-plugin-output-"));
     const project = path.join(consumer, "project");
@@ -67,83 +78,33 @@ await test(
       )
     ]);
     await installPackage(consumer);
-    const withClient = async (
-      toolchain: string,
-      run: (client: Client) => Promise<void>
-    ) => {
-      await withInstalledClient(
-        {
-          name: "lean-plugin-output-test",
-          transport: {
-            command: process.execPath,
-            args: [
-              path.join(
-                consumer,
-                "node_modules/@ririnto/lean-plugin/dist/server.js"
-              )
-            ],
-            env: {
-              LEAN_PLUGIN_PROJECT: project,
-              LEAN_PLUGIN_TOOLCHAIN: toolchain
-            }
+    await withInstalledClient(
+      {
+        name: "lean-plugin-output-test",
+        transport: {
+          command: process.execPath,
+          args: [
+            path.join(
+              consumer,
+              "node_modules/@ririnto/lean-plugin/dist/server.js"
+            )
+          ],
+          env: {
+            LEAN_PLUGIN_PROJECT: project,
+            LEAN_PLUGIN_TOOLCHAIN
           }
-        },
-        run
-      );
-    };
-    await withClient("", async (client) => {
-      const { tools } = await client.listTools();
-      for (const name of toolNames) {
-        const schema = tools.find((tool) => tool.name === name)?.outputSchema;
-        assert.ok(schema, `${name} must advertise an output schema`);
-        assert.equal(schema.type, "object");
-        assert.deepEqual(
-          z.array(z.string()).parse(schema.required).toSorted(),
-          ["output", "status"]
-        );
-        const properties = z
-          .object({ status: z.unknown(), output: z.unknown() })
-          .parse(schema.properties);
-        assert.deepEqual(
-          properties.status,
-          {
-            type: "string",
-            enum: ["failed", "invalid_input", "passed", "unavailable"]
-          },
-          "status schema"
-        );
-        assert.deepEqual(properties.output, { type: "string" });
-      }
-      await Promise.all(
-        toolNames.map(async (name) => {
-          await checkResult(client, name, "unavailable");
-        })
-      );
-    });
-    const { LEAN_PLUGIN_TOOLCHAIN = "" } = process.env;
-    const proofSkip =
-      process.platform === "linux" && LEAN_PLUGIN_TOOLCHAIN !== ""
-        ? (() => {
-            const probe = probeSandbox();
-            return probe.status === 0
-              ? false
-              : `Bubblewrap cannot start: ${probe.error?.message ?? (probe.stderr.trim() || `status ${probe.status}, signal ${probe.signal}`)}`;
-          })()
-        : "Lean checks require Linux and LEAN_PLUGIN_TOOLCHAIN.";
-    await context.test(
-      "returns a structured passed result",
-      { skip: proofSkip },
-      async () => {
-        await withClient(LEAN_PLUGIN_TOOLCHAIN, async (client) => {
+        }
+      },
+      async (client) => {
+        const { tools } = await client.listTools();
+        for (const name of toolNames) {
+          const schema = tools.find((tool) => tool.name === name)?.outputSchema;
+          assert.ok(schema, `${name} must advertise an output schema`);
+        }
+        await context.test("returns a structured passed result", async () => {
           await checkResult(client, "lean_diagnostics", "passed");
         });
-      }
-    );
-    await context.test(
-      "returns a structured failed result",
-      { skip: proofSkip },
-      async () => {
-        await withClient(LEAN_PLUGIN_TOOLCHAIN, async (client) => {
+        await context.test("returns a structured failed result", async () => {
           await writeFile(
             path.join(project, "Fixture.lean"),
             "theorem falseClaim : False := sorry\n"

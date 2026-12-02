@@ -1,93 +1,37 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { text } from "node:stream/consumers";
-import { before, test } from "node:test";
+import { after, before, test } from "node:test";
 
-import type { Client } from "@modelcontextprotocol/client";
-import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 
-import { installPackage } from "./support/install.ts";
-import { connectSpawnedClient } from "./support/mcp.ts";
-import { sandboxProbeArgs } from "./support/sandbox.ts";
+import { registerLeanTools } from "../src/mcp-tools.ts";
 
-const run = async (command: string, args: string[], cwd?: string) => {
-  const child = spawn(command, args, {
-    cwd,
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 15_000,
-    killSignal: "SIGKILL"
-  });
-  const [stdout, stderr, closed] = await Promise.allSettled([
-    text(child.stdout),
-    text(child.stderr),
-    once(child, "close")
-  ]);
-  if (closed.status === "rejected") {
-    throw closed.reason instanceof Error
-      ? closed.reason
-      : new Error(`Could not run ${command}.`, { cause: closed.reason });
-  }
-  if (stdout.status !== "fulfilled" || stderr.status !== "fulfilled") {
-    throw new Error(`Could not read output from ${command}.`);
-  }
-  if (child.exitCode !== 0) {
-    throw new Error(
-      stderr.value.trim() ||
-        stdout.value.trim() ||
-        `${command} exited with ${String(child.exitCode ?? child.signalCode)}.`
-    );
-  }
-};
+const client = new Client({
+  name: "lean-plugin-discovery-test",
+  version: "0.0.0"
+});
+const server = new McpServer({ name: "lean-plugin", version: "0.0.0" });
+registerLeanTools(server, () => {
+  assert.fail("Tool discovery must not start a Lean check.");
+});
 
-let skip: string | false = "Lean tool discovery checks require Linux.";
-if (process.platform === "linux") {
+let tools: Awaited<ReturnType<Client["listTools"]>>["tools"];
+before(async () => {
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  ({ tools } = await client.listTools());
+});
+
+after(async () => {
   try {
-    await run("/usr/bin/bwrap", sandboxProbeArgs);
-    skip = false;
-  } catch (error) {
-    skip = `Bubblewrap cannot start: ${error instanceof Error ? error.message : String(error)}`;
+    await client.close();
+  } finally {
+    await server.close();
   }
-}
-
-let tools: Awaited<ReturnType<Client["listTools"]>>["tools"] = [];
-
-before(
-  async () => {
-    if (skip === false) {
-      await using cleanup = new AsyncDisposableStack();
-      const consumer = await mkdtemp(
-        path.join(tmpdir(), "lean-plugin-discovery-")
-      );
-      cleanup.defer(async () => {
-        await rm(consumer, { recursive: true, force: true });
-      });
-      await installPackage(consumer, 15_000);
-      const child = spawn(
-        process.execPath,
-        [
-          path.join(
-            consumer,
-            "node_modules/@ririnto/lean-plugin/dist/server.js"
-          )
-        ],
-        { env: getDefaultEnvironment(), stdio: ["pipe", "pipe", "inherit"] }
-      );
-      const { client } = await connectSpawnedClient(cleanup, child, {
-        name: "lean-plugin-discovery-test",
-        version: "0.0.0",
-        waitFor: "close",
-        cleanExit: true
-      });
-      ({ tools } = await client.listTools({}, { timeout: 5000 }));
-    }
-  },
-  { timeout: 60_000 }
-);
+});
 
 const findTool = (name: string) => {
   const tool = tools.find((candidate) => candidate.name === name);
@@ -95,7 +39,7 @@ const findTool = (name: string) => {
   return tool;
 };
 
-await test("tool discovery preserves the names and schemas", { skip }, () => {
+await test("tool discovery preserves the names and schemas", () => {
   assert.deepEqual(tools.map(({ name }) => name).toSorted(), [
     "lean_diagnostics",
     "lean_open_verification",
@@ -119,81 +63,61 @@ await test("tool discovery preserves the names and schemas", { skip }, () => {
       z.array(z.string()).parse(tool.outputSchema?.required).toSorted(),
       ["output", "status"]
     );
+    assert.deepEqual(tool.outputSchema?.properties, {
+      status: {
+        type: "string",
+        enum: ["failed", "invalid_input", "passed", "unavailable"]
+      },
+      output: { type: "string" }
+    });
   }
 });
 
-await test(
-  "diagnostic description identifies one Lean source file",
-  { skip },
-  () => {
-    assert.match(
-      findTool("lean_diagnostics").description ?? "",
-      /elaborate (?:a|one) project-relative Lean source file/iu
-    );
-  }
-);
+await test("diagnostic description identifies one Lean source file", () => {
+  assert.match(
+    findTool("lean_diagnostics").description ?? "",
+    /elaborate (?:a|one) project-relative Lean source file/iu
+  );
+});
 
-await test(
-  "diagnostic description distinguishes proof verification",
-  { skip },
-  () => {
-    assert.match(
-      findTool("lean_diagnostics").description ?? "",
-      /successful result is not proof verification/iu
-    );
-  }
-);
+await test("diagnostic description distinguishes proof verification", () => {
+  assert.match(
+    findTool("lean_diagnostics").description ?? "",
+    /successful result is not proof verification/iu
+  );
+});
 
-await test(
-  "verification description identifies the default targets",
-  { skip },
-  () => {
-    assert.match(
-      findTool("lean_verify").description ?? "",
-      /default targets/iu
-    );
-  }
-);
+await test("verification description identifies the default targets", () => {
+  assert.match(findTool("lean_verify").description ?? "", /default targets/iu);
+});
 
-await test(
-  "verification description reports kernel replay and standard axioms",
-  { skip },
-  () => {
-    assert.match(
-      findTool("lean_verify").description ?? "",
-      /kernel replay and standard-axiom checks/iu
-    );
-  }
-);
+await test("verification description reports kernel replay and standard axioms", () => {
+  assert.match(
+    findTool("lean_verify").description ?? "",
+    /kernel replay and standard-axiom checks/iu
+  );
+});
 
-await test(
-  "diagnostic description gives fixed timeout guidance",
-  { skip },
-  () => {
-    const description = findTool("lean_diagnostics").description ?? "";
-    assert.match(
-      description,
-      /lake diagnostics phase has a fixed 120-second limit/iu
-    );
-    assert.match(
-      description,
-      /client timeout to also cover workspace copying and the lean version probe/iu
-    );
-  }
-);
+await test("diagnostic description gives fixed timeout guidance", () => {
+  const description = findTool("lean_diagnostics").description ?? "";
+  assert.match(
+    description,
+    /lake diagnostics phase has a fixed 120-second limit/iu
+  );
+  assert.match(
+    description,
+    /client timeout to also cover workspace copying and the lean version probe/iu
+  );
+});
 
-await test(
-  "verification description gives configurable timeout guidance",
-  { skip },
-  () => {
-    const description = findTool("lean_verify").description ?? "";
-    assert.match(
-      description,
-      /Lake check phase defaults to 240 seconds and can be set to 240–600 seconds at server startup with LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS/u
-    );
-    assert.match(
-      description,
-      /client timeout above the selected limit plus 25 seconds for sandbox probes, and allow additional time for workspace copying/iu
-    );
-  }
-);
+await test("verification description gives configurable timeout guidance", () => {
+  const description = findTool("lean_verify").description ?? "";
+  assert.match(
+    description,
+    /Lake check phase defaults to 240 seconds and can be set to 240–600 seconds at server startup with LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS/u
+  );
+  assert.match(
+    description,
+    /client timeout above the selected limit plus 25 seconds for sandbox probes, and allow additional time for workspace copying/iu
+  );
+});
