@@ -14,6 +14,7 @@ import { packFixture } from "./install.ts";
 const browserPath =
   [
     process.env.CHROME_BIN,
+    chromium.executablePath(),
     ...(process.env.PATH ?? "")
       .split(path.delimiter)
       .flatMap((directory) =>
@@ -21,8 +22,7 @@ const browserPath =
           path.join(directory, name)
         )
       ),
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    chromium.executablePath()
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
   ].find((candidate) => candidate !== undefined && existsSync(candidate)) ??
   null;
 
