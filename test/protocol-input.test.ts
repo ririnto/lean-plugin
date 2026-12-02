@@ -78,28 +78,38 @@ const withServer = async (
 };
 
 const malformedCalls = async (request: Request) => {
-  const diagnosticError = async (params: Record<string, unknown>) => {
-    const reply = await request("tools/call", {
-      name: "lean_diagnostics",
-      ...params
-    });
-    assert.equal(reply.error, undefined);
-    assert.match(
-      toolError.parse(reply.result).content[0].text,
-      /Input validation error: .*lean_diagnostics: file:/u
-    );
-  };
-  const invalidRequest = async (params: Record<string, unknown>) => {
-    const reply = await request("tools/call", params);
-    assert.equal(reply.error?.code, -32_602);
-    assert.equal(reply.result, undefined);
-  };
-  await diagnosticError({});
-  await diagnosticError({ arguments: { file: "" } });
-  await diagnosticError({ arguments: { file: 42 } });
-  await invalidRequest({ name: "lean_verify", arguments: "" });
-  await invalidRequest({ name: "lean_verify", arguments: 42 });
-  await invalidRequest({ name: "unknown_tool", arguments: {} });
+  let checked = Promise.resolve();
+  for (const { params, outcome } of [
+    { params: { name: "lean_diagnostics" }, outcome: "tool-error" },
+    {
+      params: { name: "lean_diagnostics", arguments: { file: "" } },
+      outcome: "tool-error"
+    },
+    {
+      params: { name: "lean_diagnostics", arguments: { file: 42 } },
+      outcome: "tool-error"
+    },
+    { params: { name: "lean_verify", arguments: "" }, outcome: "rpc-error" },
+    { params: { name: "lean_verify", arguments: 42 }, outcome: "rpc-error" },
+    { params: { name: "unknown_tool", arguments: {} }, outcome: "rpc-error" }
+  ] as const) {
+    const previous = checked;
+    checked = (async () => {
+      await previous;
+      const reply = await request("tools/call", params);
+      if (outcome === "tool-error") {
+        assert.equal(reply.error, undefined);
+        assert.match(
+          toolError.parse(reply.result).content[0].text,
+          /Input validation error: .*lean_diagnostics: file:/u
+        );
+      } else {
+        assert.equal(reply.error?.code, -32_602);
+        assert.equal(reply.result, undefined);
+      }
+    })();
+  }
+  await checked;
 };
 
 const verifyWithoutArguments = async (request: Request) => {
@@ -117,10 +127,6 @@ const verifyWithoutArguments = async (request: Request) => {
   assert.deepEqual(ping.result, {});
 };
 
-const writeStub = async (file: string, code: number) => {
-  await writeFile(file, `#!/bin/sh\nexit ${code}\n`, { mode: 0o700 });
-};
-
 await test(
   "the installed stdio server rejects malformed tool calls",
   { timeout: 60_000 },
@@ -131,21 +137,22 @@ await test(
     context.after(async () => {
       await rm(consumer, { recursive: true, force: true });
     });
-    await installPackage(consumer);
-    const executable = path.join(
-      consumer,
-      "node_modules/@ririnto/lean-plugin/dist/server.js"
-    );
+    const executable = await installPackage(consumer);
     const project = path.join(consumer, "project");
     const toolchain = path.join(consumer, "toolchain");
     await Promise.all([
       mkdir(project),
       mkdir(path.join(toolchain, "bin"), { recursive: true })
     ]);
-    await Promise.all([
-      writeStub(path.join(toolchain, "bin", "lean"), 65),
-      writeStub(path.join(toolchain, "bin", "lake"), 66)
-    ]);
+    await Promise.all(
+      Object.entries({ lean: 65, lake: 66 }).map(async ([command, code]) => {
+        await writeFile(
+          path.join(toolchain, "bin", command),
+          `#!/bin/sh\nexit ${code}\n`,
+          { mode: 0o700 }
+        );
+      })
+    );
     const environment = {
       LEAN_PLUGIN_PROJECT: project,
       LEAN_PLUGIN_TOOLCHAIN: toolchain

@@ -4,39 +4,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import type { Client } from "@modelcontextprotocol/client";
-import { z } from "zod/v4";
-
 import { installPackage } from "./support/install.ts";
-import { withInstalledClient } from "./support/mcp.ts";
+import { checkTool, withInstalledClient } from "./support/mcp.ts";
 import { probeSandbox } from "./support/sandbox.ts";
-
-const toolNames = ["lean_diagnostics", "lean_verify"] as const;
-const checkResult = async (
-  client: Client,
-  name: (typeof toolNames)[number],
-  status: string
-) => {
-  const { content, isError, structuredContent } = await client.callTool(
-    {
-      name,
-      arguments: name === "lean_diagnostics" ? { file: "Fixture.lean" } : {}
-    },
-    { timeout: 300_000 }
-  );
-  assert.equal(content.length, 1);
-  const [message] = content;
-  assert.ok(message?.type === "text");
-  assert.deepEqual(structuredContent, JSON.parse(message.text));
-  assert.equal(
-    z
-      .object({ status: z.string(), output: z.string() })
-      .parse(structuredContent).status,
-    status,
-    message.text
-  );
-  assert.equal(isError, status !== "passed");
-};
 
 const { LEAN_PLUGIN_TOOLCHAIN = "" } = process.env;
 const proofSkip =
@@ -77,18 +47,13 @@ await test(
         "theorem identity (n : Nat) : n = n := rfl\n"
       )
     ]);
-    await installPackage(consumer);
+    const executable = await installPackage(consumer);
     await withInstalledClient(
       {
         name: "lean-plugin-output-test",
         transport: {
           command: process.execPath,
-          args: [
-            path.join(
-              consumer,
-              "node_modules/@ririnto/lean-plugin/dist/server.js"
-            )
-          ],
+          args: [executable],
           env: {
             LEAN_PLUGIN_PROJECT: project,
             LEAN_PLUGIN_TOOLCHAIN
@@ -96,20 +61,17 @@ await test(
         }
       },
       async (client) => {
-        const { tools } = await client.listTools();
-        for (const name of toolNames) {
-          const schema = tools.find((tool) => tool.name === name)?.outputSchema;
-          assert.ok(schema, `${name} must advertise an output schema`);
-        }
         await context.test("returns a structured passed result", async () => {
-          await checkResult(client, "lean_diagnostics", "passed");
+          const result = await checkTool(client, "Fixture.lean");
+          assert.equal(result.status, "passed", result.output);
         });
         await context.test("returns a structured failed result", async () => {
           await writeFile(
             path.join(project, "Fixture.lean"),
             "theorem falseClaim : False := sorry\n"
           );
-          await checkResult(client, "lean_verify", "failed");
+          const result = await checkTool(client);
+          assert.equal(result.status, "failed", result.output);
         });
       }
     );

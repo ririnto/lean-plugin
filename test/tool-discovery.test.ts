@@ -73,51 +73,50 @@ await test("tool discovery preserves the names and schemas", () => {
   }
 });
 
-await test("diagnostic description identifies one Lean source file", () => {
-  assert.match(
-    findTool("lean_diagnostics").description ?? "",
-    /elaborate (?:a|one) project-relative Lean source file/iu
-  );
-});
-
-await test("diagnostic description distinguishes proof verification", () => {
-  assert.match(
-    findTool("lean_diagnostics").description ?? "",
-    /successful result is not proof verification/iu
-  );
-});
-
-await test("verification description identifies the default targets", () => {
-  assert.match(findTool("lean_verify").description ?? "", /default targets/iu);
-});
-
-await test("verification description reports kernel replay and standard axioms", () => {
-  assert.match(
-    findTool("lean_verify").description ?? "",
-    /kernel replay and standard-axiom checks/iu
-  );
-});
-
-await test("diagnostic description gives fixed timeout guidance", () => {
-  const description = findTool("lean_diagnostics").description ?? "";
-  assert.match(
-    description,
-    /lake diagnostics phase has a fixed 120-second limit/iu
-  );
-  assert.match(
-    description,
-    /client timeout to also cover workspace copying and the lean version probe/iu
-  );
-});
-
-await test("verification description gives configurable timeout guidance", () => {
-  const description = findTool("lean_verify").description ?? "";
-  assert.match(
-    description,
-    /Lake check phase defaults to 240 seconds and can be set to 240–600 seconds at server startup with LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS/u
-  );
-  assert.match(
-    description,
-    /client timeout above the selected limit plus 25 seconds for sandbox probes, and allow additional time for workspace copying/iu
-  );
-});
+const descriptions = [
+  {
+    name: "diagnostic description identifies one Lean source file",
+    tool: "lean_diagnostics",
+    patterns: [/elaborate (?:a|one) project-relative Lean source file/iu]
+  },
+  {
+    name: "diagnostic description distinguishes proof verification",
+    tool: "lean_diagnostics",
+    patterns: [/successful result is not proof verification/iu]
+  },
+  {
+    name: "verification description identifies the default targets",
+    tool: "lean_verify",
+    patterns: [/default targets/iu]
+  },
+  {
+    name: "verification description reports kernel replay and standard axioms",
+    tool: "lean_verify",
+    patterns: [/kernel replay and standard-axiom checks/iu]
+  },
+  {
+    name: "diagnostic description gives fixed timeout guidance",
+    tool: "lean_diagnostics",
+    patterns: [
+      /lake diagnostics phase has a fixed 120-second limit/iu,
+      /client timeout to also cover workspace copying and the lean version probe/iu
+    ]
+  },
+  {
+    name: "verification description gives configurable timeout guidance",
+    tool: "lean_verify",
+    patterns: [
+      /Lake check phase defaults to 240 seconds and can be set to 240–600 seconds at server startup with LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS/u,
+      /client timeout above the selected limit plus 25 seconds for sandbox probes, and allow additional time for workspace copying/iu
+    ]
+  }
+];
+await Promise.all(
+  descriptions.map(async ({ name, tool, patterns }) => {
+    await test(name, () => {
+      for (const pattern of patterns) {
+        assert.match(findTool(tool).description ?? "", pattern);
+      }
+    });
+  })
+);
