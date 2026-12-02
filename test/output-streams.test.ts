@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -133,6 +133,25 @@ await test(
       })
     );
     await installPackage(fixture, 15_000);
+    await writeFile(
+      path.join(bin, "lean"),
+      "#!/bin/sh\nprintf 'Lean (version 4.36.0, stub)\\n'\n",
+      { mode: 0o700 }
+    );
+    await writeFile(
+      path.join(bin, "lake"),
+      `#!/bin/sh
+case "$1:$2" in
+${cases.map(({ file, command }) => `  lean:/project/${file}) ${command} ;;`).join("\n")}
+  *) exit 1 ;;
+esac
+`,
+      { mode: 0o700 }
+    );
+    await writeFile(path.join(broken, "bin", "lean"), "#!/bin/sh\nexit 0\n", {
+      mode: 0o600
+    });
+    await copyFile(path.join(bin, "lake"), path.join(broken, "bin", "lake"));
     const withClient = async (
       approvedToolchain: string,
       run: (client: Client) => Promise<void>
