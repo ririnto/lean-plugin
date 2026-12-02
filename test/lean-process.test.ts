@@ -1,0 +1,60 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { runPhase } from "../src/lean-process.ts";
+
+await test("a phase distinguishes an exit status from sandbox startup failure", async () => {
+  const { signal } = new AbortController();
+  await Promise.all(
+    [true, false].map(async (reportsExit) => {
+      const result = await runPhase(
+        {
+          phase: "lean version",
+          executable: "/bin/sh",
+          args: [
+            "-c",
+            `${reportsExit ? "printf '{\"exit-code\":7}\\n' >&3;" : ""} printf 'fixture failure\\n' >&2; exit 7`
+          ]
+        },
+        { signal, clock: globalThis }
+      );
+      assert.equal(result.code, 7);
+      assert.equal(result.output, "fixture failure");
+      assert.equal(result.sandboxStartupFailed, !reportsExit);
+      assert.equal(
+        result.sandboxStartupNotice,
+        reportsExit
+          ? null
+          : "Bubblewrap could not start the Linux sandbox.\nfixture failure"
+      );
+    })
+  );
+});
+
+await test("a phase expires through its clock and returns the configured timeout", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const cases = [
+    ["lean version", 5000],
+    ["lake diagnostics", 120_000]
+  ] as const;
+  const results = Promise.all(
+    cases.map(async ([phase, milliseconds]) => {
+      const result = await runPhase(
+        {
+          phase,
+          executable: process.execPath,
+          args: ["--eval", "setTimeout(() => {}, 1_000)"]
+        },
+        { signal: new AbortController().signal, clock: globalThis }
+      );
+      assert.equal(result.code, null);
+      assert.equal(
+        result.timeoutNotice,
+        `${phase} timed out after ${milliseconds / 1000} seconds.`
+      );
+      assert.equal(result.output, result.timeoutNotice);
+    })
+  );
+  context.mock.timers.tick(120_000);
+  await results;
+});

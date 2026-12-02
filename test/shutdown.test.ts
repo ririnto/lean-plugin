@@ -1,19 +1,18 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 
-import { Client } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 
 import { installPackage } from "./support/install.ts";
+import { connectSpawnedClient } from "./support/mcp.ts";
 import { readProcessFile, waitFor } from "./support/process.ts";
 import { probeSandbox } from "./support/sandbox.ts";
+import { prepareStaging } from "./support/staging.ts";
 
 const testTimeout = 60_000;
 const heldFiles = ["First.lean", "Second.lean"];
@@ -47,40 +46,17 @@ const bubblewrapSkip = (): string | false => {
 };
 
 const prepare = async (cleanup: AsyncDisposableStack) => {
-  const root = await mkdtemp("/tmp/lean-shutdown-");
-  cleanup.defer(async () => {
-    await rm(root, { recursive: true, force: true });
-  });
-  const project = path.join(root, "project");
+  const { root, project, staging, preload } = await prepareStaging(
+    "/tmp/lean-shutdown-",
+    cleanup
+  );
   const toolchain = path.join(root, "toolchain");
   const bin = path.join(toolchain, "bin");
-  const staging = path.join(root, "staging");
-  const preload = path.join(root, "staging.mjs");
-  await Promise.all([
-    mkdir(project),
-    mkdir(staging),
-    mkdir(bin, { recursive: true })
-  ]);
+  await mkdir(bin, { recursive: true });
   await Promise.all([
     ...[...heldFiles, "Control.lean"].map(async (file) => {
       await writeFile(path.join(project, file), "example : True := trivial\n");
     }),
-    writeFile(
-      preload,
-      `import fs from "node:fs/promises";
-import { syncBuiltinESMExports } from "node:module";
-import { fileURLToPath } from "node:url";
-const { mkdtemp } = fs;
-fs.mkdtemp = async (prefix, options) =>
-  await mkdtemp(
-    prefix === "/tmp/lean-plugin-"
-      ? fileURLToPath(new URL("./staging/lean-plugin-", import.meta.url))
-      : prefix,
-    options
-  );
-syncBuiltinESMExports();
-`
-    ),
     writeFile(
       path.join(bin, "lean"),
       "#!/bin/sh\nprintf 'Lean (version 4.36.0, stub)\\n'\n",
@@ -189,29 +165,6 @@ const exercise = async (
       }
     }
   );
-  const exited = Promise.withResolvers<true>();
-  const onExit = () => {
-    exited.resolve(true);
-  };
-  const errors: Error[] = [];
-  const onError = (error: Error) => {
-    errors.push(error);
-  };
-  const stderr: Buffer[] = [];
-  const onStderr = (chunk: Buffer) => {
-    stderr.push(chunk);
-  };
-  child.once("exit", onExit);
-  child.on("error", onError);
-  child.stderr.on("data", onStderr);
-  const timer = new AbortController();
-  const waitForExit = async (until: number) =>
-    await Promise.race([
-      exited.promise,
-      delay(Math.max(0, until - performance.now()), false, {
-        signal: timer.signal
-      })
-    ]);
   const descendants = new Map<string, OwnedProcess>();
   const observe = async () => {
     const { pid, exitCode, signalCode } = child;
@@ -229,73 +182,43 @@ const exercise = async (
   };
   await using cleanup = new AsyncDisposableStack();
   cleanup.defer(async () => {
-    try {
-      child.stdin.end();
-      if (child.pid !== undefined) {
-        const graceful = await waitForExit(
-          Math.min(deadline, performance.now() + 5000)
-        );
-        if (!graceful && child.exitCode === null && child.signalCode === null) {
-          child.kill("SIGKILL");
-        }
-        assert.ok(
-          graceful || (await waitForExit(deadline)),
-          "The installed server is still alive at the test deadline."
-        );
-        await waitFor(
-          async () =>
-            Array.prototype.every.call(
-              await Promise.all(
-                Array.from(descendants.values(), async ({ id, started }) => {
-                  const current = await readProcessState(id);
-                  return current.started !== started || current.exited;
-                })
-              ),
-              Boolean
-            )
-              ? true
-              : null,
-          "the owned toolchain processes to end",
-          Math.min(deadline, performance.now() + 5000)
-        );
-        assert.ok(
-          graceful,
-          "The installed server exceeded its shutdown grace period."
-        );
-        if (action === "readiness-timeout") {
-          assert.ok(
-            [...descendants.values()].some(
-              ({ command }) => command === "sleep\u000060\u0000"
-            ),
-            "The readiness-timeout case must observe the started toolchain child."
+    if (child.pid !== undefined) {
+      await waitFor(
+        async () => {
+          const exited = await Promise.all(
+            Array.from(descendants.values(), async ({ id, started }) => {
+              const current = await readProcessState(id);
+              return current.started !== started || current.exited;
+            })
           );
-          assert.equal(child.exitCode, code);
-          assert.deepEqual(await readdir(fixture.staging), []);
-        }
+          return exited.every(Boolean) ? true : null;
+        },
+        "the owned toolchain processes to end",
+        Math.min(deadline, performance.now() + 5000)
+      );
+      if (action === "readiness-timeout") {
+        assert.ok(
+          [...descendants.values()].some(
+            ({ command }) => command === "sleep\u000060\u0000"
+          ),
+          "The readiness-timeout case must observe the started toolchain child."
+        );
+        assert.equal(child.exitCode, code);
+        assert.deepEqual(await readdir(fixture.staging), []);
       }
-      assert.deepEqual(errors, []);
-    } finally {
-      timer.abort();
-      child.stdin.destroy();
-      child.stdout.destroy();
-      child.stderr.destroy();
-      child.off("exit", onExit);
-      child.off("error", onError);
-      child.stdin.removeAllListeners();
-      child.stdout.removeAllListeners();
-      child.stderr.off("data", onStderr);
     }
   });
-  const client = new Client({ name: "lean-shutdown-test", version: "1.0.0" });
-  cleanup.defer(async () => {
-    await client.close();
+  const stderr: Buffer[] = [];
+  const { client, waitForExit } = await connectSpawnedClient(cleanup, child, {
+    name: "lean-shutdown-test",
+    deadline,
+    killWait: testTimeout,
+    onStderr: (chunk) => {
+      stderr.push(chunk);
+    }
   });
   cleanup.defer(async () => {
     await observe();
-  });
-  await once(child, "spawn");
-  await client.connect(new StdioServerTransport(child.stdout, child.stdin), {
-    timeout: 5000
   });
   if (action === "control") {
     const result = await diagnostics(client, "Control.lean");

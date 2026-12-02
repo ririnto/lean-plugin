@@ -47,6 +47,7 @@ export const connectSpawnedClient = async (
     deadline = Infinity,
     waitFor = "exit",
     cleanExit = false,
+    shutdownGrace = 5000,
     killWait = 5000,
     onStderr
   }: {
@@ -55,6 +56,7 @@ export const connectSpawnedClient = async (
     deadline?: number;
     waitFor?: "exit" | "close" | "exit-and-close";
     cleanExit?: boolean;
+    shutdownGrace?: number;
     killWait?: number;
     onStderr?: (chunk: Buffer) => void;
   }
@@ -90,7 +92,7 @@ export const connectSpawnedClient = async (
         child.pid !== undefined &&
         !(await waitForEvent(
           event,
-          Math.min(deadline, performance.now() + 5000)
+          Math.min(deadline, performance.now() + shutdownGrace)
         ))
       ) {
         if (child.exitCode === null && child.signalCode === null) {
