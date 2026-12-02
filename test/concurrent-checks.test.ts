@@ -17,20 +17,7 @@ import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 
 import { installPackage } from "./support/install.ts";
 import { connectSpawnedClient } from "./support/mcp.ts";
-import { probeSandbox } from "./support/sandbox.ts";
-
-const bubblewrapSkip = (): string | false => {
-  let result: string | false =
-    "Concurrent Lean checks require Linux and Bubblewrap.";
-  if (process.platform === "linux") {
-    const probe = probeSandbox();
-    result =
-      probe.status === 0
-        ? false
-        : `Bubblewrap cannot start: ${probe.error?.message ?? probe.stderr.trim()} (status ${probe.status}, signal ${probe.signal})`;
-  }
-  return result;
-};
+import { sandboxSkip } from "./support/sandbox.ts";
 
 const stagedCopies = async (marker: string) =>
   await readdir("/tmp", { withFileTypes: true }).then((entries) =>
@@ -60,7 +47,7 @@ const waitForPendingCopies = async (
 
 await test(
   "the installed verifier keeps overlapping requests and staged copies separate",
-  { skip: bubblewrapSkip(), timeout: 90_000 },
+  { skip: sandboxSkip(), timeout: 90_000 },
   async (context) => {
     const fixture = await mkdtemp("/tmp/concurrent-checks-");
     context.after(async () => {

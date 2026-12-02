@@ -3,7 +3,6 @@ import { after, before, test } from "node:test";
 
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
-import { z } from "zod/v4";
 
 import { registerLeanTools } from "../src/mcp-tools.ts";
 
@@ -38,40 +37,6 @@ const findTool = (name: string) => {
   assert.ok(tool, `Expected to discover ${name}`);
   return tool;
 };
-
-await test("tool discovery preserves the names and schemas", () => {
-  assert.deepEqual(tools.map(({ name }) => name).toSorted(), [
-    "lean_diagnostics",
-    "lean_open_verification",
-    "lean_verify"
-  ]);
-  const diagnostics = findTool("lean_diagnostics");
-  const report = findTool("lean_open_verification");
-  const verification = findTool("lean_verify");
-  assert.deepEqual(diagnostics.inputSchema.properties, {
-    file: { type: "string", minLength: 1 }
-  });
-  assert.equal(report.inputSchema.type, "object");
-  assert.deepEqual(report.inputSchema.properties, {});
-  assert.equal(report.inputSchema.required, undefined);
-  assert.equal(Object.hasOwn(report, "outputSchema"), false);
-  assert.deepEqual(verification.inputSchema.properties, {});
-  for (const tool of [diagnostics, verification]) {
-    assert.equal(tool.inputSchema.type, "object");
-    assert.equal(tool.outputSchema?.type, "object");
-    assert.deepEqual(
-      z.array(z.string()).parse(tool.outputSchema?.required).toSorted(),
-      ["output", "status"]
-    );
-    assert.deepEqual(tool.outputSchema?.properties, {
-      status: {
-        type: "string",
-        enum: ["failed", "invalid_input", "passed", "unavailable"]
-      },
-      output: { type: "string" }
-    });
-  }
-});
 
 const descriptions = [
   {

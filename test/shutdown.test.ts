@@ -11,7 +11,7 @@ import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import { installPackage } from "./support/install.ts";
 import { connectSpawnedClient } from "./support/mcp.ts";
 import { readProcessFile, waitFor } from "./support/process.ts";
-import { probeSandbox } from "./support/sandbox.ts";
+import { sandboxSkip } from "./support/sandbox.ts";
 import { prepareStaging } from "./support/staging.ts";
 
 const testTimeout = 60_000;
@@ -32,18 +32,6 @@ const cases = [
     code: 0
   }
 ] as const;
-
-const bubblewrapSkip = (): string | false => {
-  let reason: string | false = "Lean shutdown checks require Linux.";
-  if (process.platform === "linux") {
-    const probe = probeSandbox();
-    reason =
-      probe.status === 0
-        ? false
-        : `Bubblewrap cannot start: ${probe.error?.message ?? (probe.stderr.trim() || `status ${probe.status}, signal ${probe.signal}`)}`;
-  }
-  return reason;
-};
 
 const prepare = async (cleanup: AsyncDisposableStack) => {
   const { root, project, staging, preload } = await prepareStaging(
@@ -281,7 +269,7 @@ await test(
   { timeout: testTimeout },
   async (context) => {
     const deadline = performance.now() + testTimeout;
-    const skip = bubblewrapSkip();
+    const skip = sandboxSkip();
     await using cleanup = new AsyncDisposableStack();
     const fixture = skip === false ? await prepare(cleanup) : null;
     await Promise.all(

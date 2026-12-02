@@ -14,7 +14,7 @@ import {
   readProcessFile,
   waitFor
 } from "./support/process.ts";
-import { probeSandbox } from "./support/sandbox.ts";
+import { sandboxSkip } from "./support/sandbox.ts";
 import { prepareStaging } from "./support/staging.ts";
 
 const testTimeout = 175_000;
@@ -50,14 +50,7 @@ await test(
   { timeout: testTimeout },
   async (context) => {
     const deadline = performance.now() + testTimeout;
-    let skip: string | false = "Lean shutdown checks require Linux.";
-    if (process.platform === "linux") {
-      const probe = probeSandbox();
-      skip =
-        probe.status === 0
-          ? false
-          : `Bubblewrap cannot start: ${probe.error?.message ?? probe.stderr.trim()}`;
-    }
+    const skip = sandboxSkip();
     await using cleanup = new AsyncDisposableStack();
     const fixture =
       skip === false

@@ -14,26 +14,13 @@ import { z } from "zod/v4";
 
 import { installPackage } from "./support/install.ts";
 import { connectSpawnedClient } from "./support/mcp.ts";
-import { probeSandbox } from "./support/sandbox.ts";
-
-const bubblewrapSkip = (): string | false => {
-  let reason: string | false =
-    "Lean sandbox checks require Linux and Bubblewrap.";
-  if (process.platform === "linux") {
-    const probe = probeSandbox();
-    reason =
-      probe.status === 0
-        ? false
-        : `Bubblewrap cannot start: ${probe.error?.message ?? probe.stderr.trim()} (status ${probe.status}, signal ${probe.signal})`;
-  }
-  return reason;
-};
+import { sandboxSkip } from "./support/sandbox.ts";
 
 const testTimeout = 90_000;
 
 await test(
   "the installed Lean command enforces network, environment, and toolchain boundaries",
-  { skip: bubblewrapSkip(), timeout: testTimeout },
+  { skip: sandboxSkip(), timeout: testTimeout },
   async (context) => {
     const testDeadline = performance.now() + testTimeout;
     const fixture = await mkdtemp("/tmp/lean-sandbox-boundaries-");

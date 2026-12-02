@@ -15,21 +15,8 @@ import {
   readProcessFile,
   waitFor
 } from "./support/process.ts";
-import { probeSandbox } from "./support/sandbox.ts";
+import { sandboxSkip } from "./support/sandbox.ts";
 import { prepareStaging } from "./support/staging.ts";
-
-const bubblewrapSkip = (): string | false => {
-  let result: string | false =
-    "Lean cancellation requires Linux and Bubblewrap.";
-  if (process.platform === "linux") {
-    const probe = probeSandbox();
-    result =
-      probe.status === 0
-        ? false
-        : `Bubblewrap cannot start: ${probe.error?.message ?? probe.stderr.trim()}`;
-  }
-  return result;
-};
 
 const stagingRoots = async (parent: string) =>
   await readdir(parent, { withFileTypes: true }).then((entries) =>
@@ -44,7 +31,7 @@ const testTimeout = 35_000;
 
 await test(
   "MCP cancellation stops running and preparing Lean checks and preserves a normal result",
-  { skip: bubblewrapSkip(), timeout: testTimeout },
+  { skip: sandboxSkip(), timeout: testTimeout },
   async (context) => {
     const testDeadline = performance.now() + testTimeout;
     const cleanup = new AsyncDisposableStack();

@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { z } from "zod/v4";
 
 import { installPackage } from "./support/install.ts";
-import { probeSandbox } from "./support/sandbox.ts";
+import { sandboxSkip } from "./support/sandbox.ts";
 
 const response = z.object({
   jsonrpc: z.literal("2.0"),
@@ -181,15 +181,9 @@ await test(
       "reports the Lean version probe exit code",
       {
         skip:
-          process.platform === "linux" &&
-          (process.env.LEAN_PLUGIN_TOOLCHAIN ?? "") !== ""
-            ? (() => {
-                const probe = probeSandbox();
-                return probe.status === 0
-                  ? false
-                  : `Bubblewrap cannot start: ${probe.error?.message ?? (probe.stderr.trim() || `status ${probe.status}, signal ${probe.signal}`)}`;
-              })()
-            : "Lean checks require Linux and LEAN_PLUGIN_TOOLCHAIN."
+          (process.env.LEAN_PLUGIN_TOOLCHAIN ?? "") === ""
+            ? "Lean checks require Linux and LEAN_PLUGIN_TOOLCHAIN."
+            : sandboxSkip()
       },
       () => {
         assert.match(trace, /^\[lean-plugin\] lean version exited 65\b/mu);
