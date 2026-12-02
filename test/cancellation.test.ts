@@ -45,21 +45,30 @@ const testTimeout = 35_000;
 await test(
   "MCP cancellation stops running and preparing Lean checks and preserves a normal result",
   { skip: bubblewrapSkip(), timeout: testTimeout },
-  async () => {
+  async (context) => {
     const testDeadline = performance.now() + testTimeout;
-    await using cleanup = new AsyncDisposableStack();
+    const cleanup = new AsyncDisposableStack();
+    const staging = prepareStaging("/tmp/lean-cancellation-", cleanup);
+    context.after(async () => {
+      try {
+        await staging;
+      } finally {
+        await cleanup.disposeAsync();
+      }
+    });
     const {
       root: fixture,
       project,
       staging: stagingParent,
       preload
-    } = await prepareStaging("/tmp/lean-cancellation-", cleanup);
+    } = await staging;
     const toolchain = path.join(fixture, "toolchain");
     const bin = path.join(toolchain, "bin");
     const bulk = "bulk";
     const repo = fileURLToPath(new URL("..", import.meta.url));
+    await mkdir(toolchain);
     await Promise.all([
-      mkdir(bin, { recursive: true }),
+      mkdir(bin),
       symlink(
         path.join(repo, "node_modules"),
         path.join(fixture, "node_modules")
@@ -99,6 +108,7 @@ esac
         { mode: 0o700 }
       )
     ]);
+    context.signal.throwIfAborted();
     execFileSync("pnpm", ["build", "--outDir", path.join(fixture, "dist")], {
       cwd: repo,
       stdio: "pipe",
