@@ -133,5 +133,6 @@ esac
     assert.ok(!existsSync(cancelledStage));
     await fixture.assertStagesEmpty();
     assert.doesNotMatch(trace.join(""), /lake diagnostics started/u);
+    await fixture.assertSources();
   }
 );
