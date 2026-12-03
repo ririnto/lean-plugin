@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import type { ChildProcessByStdio } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  getDefaultEnvironment,
+  StdioClientTransport
+} from "@modelcontextprotocol/client/stdio";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
 
@@ -169,3 +173,23 @@ export const connectSpawnedClient = async (
       await waitForEvent(exit.promise, until)
   };
 };
+
+export const spawnVerifier = (
+  executable: string,
+  project: string,
+  toolchain: string,
+  {
+    args = [],
+    cwd,
+    env
+  }: { args?: string[]; cwd?: string; env?: Record<string, string> } = {}
+) =>
+  spawn(executable, args, {
+    cwd,
+    env: {
+      ...getDefaultEnvironment(),
+      LEAN_PLUGIN_PROJECT: project,
+      LEAN_PLUGIN_TOOLCHAIN: toolchain,
+      ...env
+    }
+  });

@@ -5,8 +5,11 @@ import { runPhase } from "../src/lean-process.ts";
 
 await test("a phase distinguishes an exit status from sandbox startup failure", async () => {
   const { signal } = new AbortController();
+  const startupNotice =
+    "Bubblewrap could not start the Linux sandbox.\nfixture failure";
   await Promise.all(
-    [true, false].map(async (reportsExit) => {
+    [null, startupNotice].map(async (notice) => {
+      const reportsExit = notice === null;
       const result = await runPhase(
         {
           phase: "lean version",
@@ -21,12 +24,7 @@ await test("a phase distinguishes an exit status from sandbox startup failure", 
       assert.equal(result.code, 7);
       assert.equal(result.output, "fixture failure");
       assert.equal(result.sandboxStartupFailed, !reportsExit);
-      assert.equal(
-        result.sandboxStartupNotice,
-        reportsExit
-          ? null
-          : "Bubblewrap could not start the Linux sandbox.\nfixture failure"
-      );
+      assert.equal(result.sandboxStartupNotice, notice);
     })
   );
 });

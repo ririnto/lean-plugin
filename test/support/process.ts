@@ -16,13 +16,15 @@ export const readProcessFile = async (filename: string) => {
   }
 };
 
-export const ownedDescendants = async (pid: number): Promise<number[]> => {
+export const readOwnedChildren = async (pid: number) => {
   const contents = await readProcessFile(`/proc/${pid}/task/${pid}/children`);
-  const children = contents.trim().split(/\s+/u).filter(Boolean).map(Number);
-  return [
-    children,
-    ...(await Promise.all(children.map(ownedDescendants)))
-  ].flat();
+  return contents.trim().split(/\s+/u).filter(Boolean).map(Number);
+};
+
+export const ownedDescendantIds = async (pid: number): Promise<number[]> => {
+  const children = await readOwnedChildren(pid);
+  const descendants = await Promise.all(children.map(ownedDescendantIds));
+  return [children, ...descendants].flat();
 };
 
 export const waitFor = async <T>(
