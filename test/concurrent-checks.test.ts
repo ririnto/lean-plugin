@@ -5,6 +5,8 @@ import { readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 
+import { SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
+
 import { observeStage, processCommand, processEnded } from "./shutdown.test.ts";
 import { connectSpawnedClient } from "./support/mcp.ts";
 import { waitFor } from "./support/process.ts";
@@ -114,10 +116,14 @@ cat "$2"
       assert.ok(!existsSync(request.stage));
     };
     if (cancel) {
-      const reason = new Error("cancel only the first diagnostics request");
-      const rejected = assert.rejects(a.result, reason);
+      const reason = new SdkError(
+        SdkErrorCode.RequestTimeout,
+        "cancel only the first diagnostics request"
+      );
       a.controller.abort(reason);
-      await rejected;
+      const [outcome] = await Promise.allSettled([a.result]);
+      assert.ok(outcome.status === "rejected");
+      assert.equal(outcome.reason, reason);
       await waitFor(
         async () =>
           !existsSync(a.stage) &&
