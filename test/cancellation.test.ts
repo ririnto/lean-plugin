@@ -99,6 +99,7 @@ esac
         await waitFor(running, "Lake and its descendants in the stage")
     );
     await waitForProcesses(owned);
+    await fixture.assertSources();
     await fixture.assertStagesEmpty();
 
     const control = await diagnostics("Control.lean", 10_000);
