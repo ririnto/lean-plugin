@@ -1,280 +1,229 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import {
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  writeFile
-} from "node:fs/promises";
+import { readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 
-import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
+import { SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
 
-import { installPackage } from "./support/install.ts";
+import { observeStage, processCommand, processEnded } from "./shutdown.test.ts";
 import { connectSpawnedClient } from "./support/mcp.ts";
+import { waitFor } from "./support/process.ts";
 import { sandboxSkip } from "./support/sandbox.ts";
+import { prepareInstalledProject, writeToolchain } from "./support/staging.ts";
 
-const stagedCopies = async (marker: string) =>
-  await readdir("/tmp", { withFileTypes: true }).then((entries) =>
-    entries
-      .filter(
-        (entry) => entry.isDirectory() && entry.name.startsWith("lean-plugin-")
-      )
-      .map((entry) => path.join("/tmp", entry.name))
-      .filter((directory) =>
-        existsSync(path.join(directory, "project", marker))
-      )
+const readyPath = (stage: string, file: string) =>
+  path.join(stage, "project", `${file}.ready`);
+
+const runOverlappingDiagnostics = async (cancel: boolean) => {
+  await using cleanup = new AsyncDisposableStack();
+  const sources = {
+    "First.lean": "def first := 1\n",
+    "Second.lean": "def second := 2\n"
+  };
+  const fixture = await prepareInstalledProject(
+    cleanup,
+    "/tmp/concurrent-checks-",
+    sources
   );
-
-const waitForPendingCopies = async (
-  marker: string,
-  deadline: number
-): Promise<string[]> => {
-  let pending = await stagedCopies(marker).then((copies) =>
-    copies.filter((copy) => existsSync(path.join(copy, "project", "pending")))
-  );
-  if (pending.length < 2 && performance.now() < deadline) {
-    await delay(25);
-    pending = await waitForPendingCopies(marker, deadline);
-  }
-  return pending;
-};
-
-await test(
-  "the installed verifier keeps overlapping requests and staged copies separate",
-  { skip: sandboxSkip(), timeout: 90_000 },
-  async (context) => {
-    const fixture = await mkdtemp("/tmp/concurrent-checks-");
-    context.after(async () => {
-      await rm(fixture, { recursive: true, force: true });
-    });
-    const project = path.join(fixture, "project");
-    const toolchain = path.join(fixture, "toolchain");
-    const bin = path.join(toolchain, "bin");
-    const marker = `${path.basename(fixture)}.txt`;
-    const firstFile = "First.lean";
-    const secondFile = "Second.lean";
-    const firstText = "def first := 1\n";
-    const secondText = "def second := 2\n";
-    const files = [
-      [firstFile, firstText],
-      [secondFile, secondText],
-      [marker, "Concurrent checks fixture.\n"]
-    ] as const;
-    await Promise.all([mkdir(project), mkdir(bin, { recursive: true })]);
-    await Promise.all([
-      ...files.map(async ([file, text]) => {
-        await writeFile(path.join(project, file), text);
-      }),
-      writeFile(
-        path.join(bin, "lean"),
-        "#!/bin/sh\nprintf 'Lean (version 4.36.0, concurrent checks fixture)\\n'\n",
-        { mode: 0o700 }
-      ),
-      writeFile(
-        path.join(bin, "lake"),
-        `#!/bin/sh
+  const lake = `#!/bin/sh
 set -eu
 [ "$#" -eq 2 ] && [ "$1" = lean ] || exit 1
 case "$2" in
-  /project/${firstFile}|/project/${secondFile}) ;;
-  *) exit 1 ;;
+/project/First.lean|/project/Second.lean) ;;
+*) exit 1 ;;
 esac
-printf '%s' "$2" > pending.tmp
-mv pending.tmp pending
-remaining=200
+touch "\${2##*/}.ready"
+remaining=250
 while [ ! -f release ] && [ "$remaining" -gt 0 ]; do
-  sleep 0.1
-  remaining=$((remaining - 1))
+sleep 0.1
+remaining=$((remaining - 1))
 done
-if [ -f release ]; then
-  cat "$2"
-else
-  printf 'The test did not release %s\\n' "$2"
-  exit 1
-fi
-`,
-        { mode: 0o700 }
-      )
-    ]);
-    await installPackage(fixture, 30_000);
-    await using cleanup = new AsyncDisposableStack();
-    const { client } = await connectSpawnedClient(
-      cleanup,
-      spawn(path.join(fixture, "node_modules/.bin/lean-plugin"), {
-        env: {
-          ...getDefaultEnvironment(),
-          LEAN_PLUGIN_PROJECT: project,
-          LEAN_PLUGIN_TOOLCHAIN: toolchain
-        },
-        stdio: ["pipe", "pipe", "inherit"]
-      }),
-      {
-        name: "lean-concurrent-checks-test",
-        waitFor: "close",
-        killWait: 1000
-      }
+[ -f release ] || exit 1
+cat "$2"
+`;
+  const interpreter = lake.slice(2, lake.indexOf("\n"));
+  const toolchain = await writeToolchain(
+    path.join(fixture.root, "toolchain"),
+    lake
+  );
+  const { child, client, diagnostics } = await fixture.start(
+    cleanup,
+    toolchain,
+    {
+      name: "lean-concurrent-checks-test",
+      waitFor: "exit-and-close"
+    },
+    { staged: true }
+  );
+  const { pid } = child;
+  assert.ok(pid !== undefined);
+  const pending = new Set<string>();
+  const begin = (file: keyof typeof sources) => {
+    const controller = new AbortController();
+    pending.add(file);
+    const result = diagnostics(file, 30_000, controller.signal).finally(() => {
+      pending.delete(file);
+    });
+    return { file, controller, result };
+  };
+  const requests = [begin("First.lean"), begin("Second.lean")] as const;
+  const [first, second] = requests;
+  const settled = Promise.allSettled([first.result, second.result]);
+  try {
+    const [a, b] = await waitFor(
+      async () => {
+        const { stages, processes } = await observeStage(fixture.staging, pid);
+        const prepared = requests.map((request) => {
+          const stage = stages.find((copy) =>
+            existsSync(readyPath(copy, request.file))
+          );
+          const command = `${interpreter}\u0000/toolchain/bin/lake\u0000lean\u0000/project/${request.file}\u0000`;
+          const process = processes.find((owned) => owned.command === command);
+          return stage !== undefined && process
+            ? { ...request, stage, process }
+            : null;
+        });
+        const [left, right] = prepared;
+        if (!left || !right) {
+          return null;
+        }
+        assert.equal(stages.length, 2);
+        return [left, right] as const;
+      },
+      "both diagnostics in their stages",
+      performance.now() + 12_000
     );
-    const completed = new Set<string>();
-    const check = async (file: string) => {
-      try {
-        return await client.callTool(
-          { name: "lean_diagnostics", arguments: { file } },
-          { timeout: 55_000 }
-        );
-      } finally {
-        completed.add(file);
-      }
+    assert.notEqual(a.process.id, b.process.id);
+    assert.notEqual(a.stage, b.stage);
+    assert.equal(pending.size, 2);
+    const { tools } = await client.listTools({}, { timeout: 5000 });
+    assert.deepEqual(tools.map(({ name }) => name).toSorted(), [
+      "lean_diagnostics",
+      "lean_open_verification",
+      "lean_verify"
+    ]);
+    assert.equal(pending.size, 2);
+    const release = async (request: typeof a) => {
+      await writeFile(path.join(request.stage, "project", "release"), "");
+      const result = await request.result;
+      assert.equal(result.isError, false);
+      assert.deepEqual(result.structuredContent, {
+        status: "passed",
+        output: sources[request.file].trimEnd()
+      });
+      assert.ok(!existsSync(request.stage));
     };
-    const first = check(firstFile);
-    const second = check(secondFile);
-    const settled = Promise.allSettled([first, second]);
-    try {
-      const copies = await waitForPendingCopies(
-        marker,
-        performance.now() + 12_000
+    if (cancel) {
+      const reason = new SdkError(
+        SdkErrorCode.RequestTimeout,
+        "cancel only the first diagnostics request"
       );
-      assert.equal(
-        copies.length,
-        2,
-        "each pending request needs its own stage"
+      a.controller.abort(reason);
+      const [outcome] = await Promise.allSettled([a.result]);
+      assert.ok(outcome.status === "rejected");
+      assert.equal(outcome.reason, reason);
+      await waitFor(
+        async () =>
+          !existsSync(a.stage) &&
+          (await processEnded(a.process)) &&
+          (await processCommand(a.process.id)) !== a.process.command
+            ? true
+            : null,
+        "cancelled request cleanup"
       );
-      const stageByInput = new Map(
-        await Promise.all(
-          copies.map(
-            async (copy) =>
-              [
-                await readFile(path.join(copy, "project", "pending"), "utf-8"),
-                copy
-              ] as const
-          )
-        )
-      );
-      const firstStage = stageByInput.get(`/project/${firstFile}`) ?? null;
-      const secondStage = stageByInput.get(`/project/${secondFile}`) ?? null;
-      assert.ok(firstStage !== null && secondStage !== null);
-      assert.equal(completed.size, 0);
-      assert.deepEqual(
-        await client
-          .listTools({}, { timeout: 5000 })
-          .then((result) => result.tools.map(({ name }) => name).toSorted()),
-        ["lean_diagnostics", "lean_open_verification", "lean_verify"]
-      );
-      assert.equal(
-        completed.size,
-        0,
-        "control responds while both checks wait"
-      );
-      await writeFile(path.join(secondStage, "project", "release"), "");
-      const secondResult = await second;
-      assert.equal(secondResult.isError, false);
-      assert.deepEqual(secondResult.structuredContent, {
-        status: "passed",
-        output: secondText.trimEnd()
-      });
-      assert.ok(!completed.has(firstFile), "the first check still waits");
-      assert.ok(
-        !existsSync(secondStage),
-        "the completed second stage is removed"
-      );
-      await writeFile(path.join(firstStage, "project", "release"), "");
-      const firstResult = await first;
-      assert.equal(firstResult.isError, false);
-      assert.deepEqual(firstResult.structuredContent, {
-        status: "passed",
-        output: firstText.trimEnd()
-      });
-      assert.ok(
-        !existsSync(firstStage),
-        "the completed first stage is removed"
-      );
-      assert.deepEqual(await stagedCopies(marker), []);
-      assert.deepEqual(
-        await readdir(project).then((entries) => entries.toSorted()),
-        [firstFile, secondFile, marker].toSorted()
-      );
-      await Promise.all(
-        files.map(async ([file, text]) => {
-          assert.equal(await readFile(path.join(project, file), "utf-8"), text);
-        })
-      );
-    } finally {
-      await settled;
+      assert.ok(pending.has(b.file));
+      assert.equal(await processEnded(b.process), false);
+      assert.equal(await processCommand(b.process.id), b.process.command);
+      assert.ok(existsSync(readyPath(b.stage, b.file)));
     }
+    await release(b);
+    if (!cancel) {
+      assert.ok(pending.has(a.file));
+      await release(a);
+    }
+    await fixture.assertStagesEmpty();
+    const files = await readdir(fixture.project);
+    assert.deepEqual(files.toSorted(), Object.keys(sources));
+    await fixture.assertSources();
+  } finally {
+    first.controller.abort();
+    second.controller.abort();
+    await settled;
+  }
+};
+
+await test(
+  "the installed verifier completes overlapping Lean diagnostics in reverse order",
+  { skip: sandboxSkip(), timeout: 90_000 },
+  async () => {
+    await runOverlappingDiagnostics(false);
+  }
+);
+await test(
+  "cancelling one installed MCP diagnostics request leaves the other running",
+  { skip: sandboxSkip(), timeout: 120_000 },
+  async () => {
+    await runOverlappingDiagnostics(true);
   }
 );
 
-await Promise.all(
-  [false, true].map(async (holdOpen) => {
-    await test(
-      holdOpen
-        ? "a stdio child that outlives failed initialization is terminated at the deadline"
-        : "failed stdio initialization closes the owned child and its pipes",
-      async () => {
-        const child = spawn(
-          process.execPath,
-          [
-            "--eval",
-            `
+const failure = { code: -32_603, message: "Fixture rejected initialization." };
+const checkInitializationFailure = async (hold: boolean) => {
+  const name = hold
+    ? "failed initialization kills a stuck child"
+    : "failed initialization closes the child";
+  await test(name, async () => {
+    const child = spawn(
+      process.execPath,
+      [
+        "--eval",
+        `
 const { createInterface } = require("node:readline");
 const input = createInterface({ input: process.stdin });
 input.once("line", (line) => {
-  if (${holdOpen}) {
-    setInterval(() => {}, 1000);
-  }
+  ${hold ? "setInterval(() => {}, 1000);" : ""}
   const { id } = JSON.parse(line);
-  process.stdout.write(JSON.stringify({
-    jsonrpc: "2.0",
-    id,
-    error: { code: -32_603, message: "Fixture rejected initialization." }
-  }) + "\\n");
+  const response = { jsonrpc: "2.0", id, error: ${JSON.stringify(failure)} };
+  process.stdout.write(JSON.stringify(response) + "\\n");
 });
 `
-          ],
-          { stdio: ["pipe", "pipe", "inherit"] }
-        );
-        await assert.rejects(
-          (async () => {
-            await using cleanup = new AsyncDisposableStack();
-            await connectSpawnedClient(cleanup, child, {
-              name: "lean-concurrent-checks-test",
-              waitFor: "close",
-              shutdownGrace: holdOpen ? 250 : 5000,
-              killWait: 1000
-            });
-            assert.fail("The fixture unexpectedly completed initialization.");
-          })(),
-          holdOpen
-            ? (error: unknown) => {
-                assert.ok(error instanceof SuppressedError);
-                assert.ok(error.error instanceof Error);
-                assert.equal(
-                  error.error.message,
-                  "The stdio child exceeded its shutdown grace period."
-                );
-                assert.ok(error.suppressed instanceof Error);
-                assert.equal(
-                  error.suppressed.message,
-                  "Fixture rejected initialization."
-                );
-                return true;
-              }
-            : { code: -32_603, message: "Fixture rejected initialization." }
-        );
-        assert.equal(child.exitCode, holdOpen ? null : 0);
-        assert.equal(child.signalCode, holdOpen ? "SIGKILL" : null);
-        assert.ok(child.stdin.destroyed);
-        assert.ok(child.stdout.destroyed);
-        assert.equal(child.listenerCount("close"), 0);
-        assert.equal(child.listenerCount("error"), 0);
-        assert.deepEqual(child.stdin.eventNames(), []);
-        assert.deepEqual(child.stdout.eventNames(), []);
-      }
+      ],
+      { stdio: ["pipe", "pipe", "inherit"] }
     );
-  })
-);
+    await assert.rejects(
+      async () => {
+        await using cleanup = new AsyncDisposableStack();
+        await connectSpawnedClient(cleanup, child, {
+          name: "lean-concurrent-checks-test",
+          waitFor: "close",
+          shutdownGrace: hold ? 250 : 5000,
+          killWait: 1000
+        });
+      },
+      hold
+        ? (error: unknown) => {
+            assert.ok(error instanceof SuppressedError);
+            assert.ok(error.error instanceof Error);
+            assert.match(
+              error.error.message,
+              /^The stdio child exceeded its shutdown grace period\.$/u
+            );
+            assert.ok(error.suppressed instanceof Error);
+            assert.equal(error.suppressed.message, failure.message);
+            return true;
+          }
+        : failure
+    );
+    assert.equal(child.exitCode, hold ? null : 0);
+    assert.equal(child.signalCode, hold ? "SIGKILL" : null);
+    for (const stream of [child.stdin, child.stdout]) {
+      assert.ok(stream.destroyed);
+      assert.deepEqual(stream.eventNames(), []);
+    }
+    assert.equal(child.listenerCount("close"), 0);
+    assert.equal(child.listenerCount("error"), 0);
+  });
+};
+await Promise.all([false, true].map(checkInitializationFailure));

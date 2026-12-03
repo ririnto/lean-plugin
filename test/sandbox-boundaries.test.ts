@@ -1,36 +1,30 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { Socket } from "node:net";
 import { createConnection, createServer } from "node:net";
 import path from "node:path";
 import { text } from "node:stream/consumers";
 import { test } from "node:test";
 
-import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
-import { z } from "zod/v4";
-
-import { installPackage } from "./support/install.ts";
-import { connectSpawnedClient } from "./support/mcp.ts";
+import { checkTool } from "./support/mcp.ts";
 import { sandboxSkip } from "./support/sandbox.ts";
+import { prepareInstalledProject, writeToolchain } from "./support/staging.ts";
 
 const testTimeout = 90_000;
 
 await test(
   "the installed Lean command enforces network, environment, and toolchain boundaries",
   { skip: sandboxSkip(), timeout: testTimeout },
-  async (context) => {
+  async () => {
     const testDeadline = performance.now() + testTimeout;
-    const fixture = await mkdtemp("/tmp/lean-sandbox-boundaries-");
-    const cleanup = new AsyncDisposableStack();
-    context.after(async () => {
-      await cleanup.disposeAsync();
-    });
-    cleanup.defer(async () => {
-      await rm(fixture, { recursive: true, force: true });
-    });
+    await using cleanup = new AsyncDisposableStack();
+    const fixture = await prepareInstalledProject(
+      cleanup,
+      "/tmp/lean-sandbox-boundaries-",
+      { "Input.lean": "def sandboxControl := 1\n" }
+    );
+    const { root, project } = fixture;
     const sockets = new Set<Socket>();
     const listenerErrors: Error[] = [];
     const onListenerError = (error: Error) => {
@@ -63,32 +57,19 @@ await test(
     await once(listener, "listening");
     const address = listener.address();
     assert.ok(address !== null && typeof address === "object");
-    const control = createConnection({ host: "127.0.0.1", port: address.port });
-    const onControlTimeout = () => {
-      control.destroy(new Error("The host loopback control did not respond."));
-    };
+    const control = createConnection({
+      host: "127.0.0.1",
+      port: address.port,
+      signal: AbortSignal.timeout(5000)
+    });
     try {
-      control.setTimeout(5000, onControlTimeout);
       assert.equal(await text(control), "host loopback control\n");
     } finally {
-      control.setTimeout(0);
-      control.off("timeout", onControlTimeout);
       control.destroy();
     }
-    const project = path.join(fixture, "project");
-    const toolchain = path.join(fixture, "toolchain");
-    const bin = path.join(toolchain, "bin");
-    await Promise.all([mkdir(project), mkdir(bin, { recursive: true })]);
-    await Promise.all([
-      writeFile(path.join(project, "Input.lean"), "def sandboxControl := 1\n"),
-      writeFile(
-        path.join(bin, "lean"),
-        "#!/bin/sh\nprintf 'Lean (version 4.36.0, stub)\\n'\n",
-        { mode: 0o700 }
-      ),
-      writeFile(
-        path.join(bin, "lake"),
-        `#!/bin/sh
+    const toolchain = await writeToolchain(
+      path.join(root, "toolchain"),
+      `#!/bin/sh
 set -eu
 test "$1" = lean
 test "$2" = /project/Input.lean
@@ -110,46 +91,32 @@ fi
 printf 'project read: %s\\n' "$(cat "$2")"
 printf 'staged write succeeded\\n' > /project/staged-marker
 printf 'project write: %s\\n' "$(cat /project/staged-marker)"
-`,
-        { mode: 0o700 }
-      )
-    ]);
-    await installPackage(fixture, 25_000);
-    const child = spawn(
-      path.join(fixture, "node_modules", ".bin", "lean-plugin"),
+`
+    );
+    const { client } = await fixture.start(
+      cleanup,
+      toolchain,
+      { name: "lean-sandbox-boundary-test", deadline: testDeadline },
       {
-        cwd: fixture,
-        env: {
-          ...getDefaultEnvironment(),
-          LEAN_PLUGIN_PROJECT: project,
-          LEAN_PLUGIN_TOOLCHAIN: toolchain,
-          LEAN_SANDBOX_BOUNDARY_DUMMY: "synthetic-sandbox-test-value"
-        }
+        cwd: root,
+        env: { LEAN_SANDBOX_BOUNDARY_DUMMY: "synthetic-sandbox-test-value" }
       }
     );
-    const { client } = await connectSpawnedClient(cleanup, child, {
-      name: "lean-sandbox-boundary-test",
-      deadline: testDeadline
-    });
-    const result = await client.callTool(
-      { name: "lean_diagnostics", arguments: { file: "Input.lean" } },
-      { timeout: 15_000 }
-    );
-    assert.equal(result.isError, false);
-    const { output } = z
-      .object({ status: z.literal("passed"), output: z.string() })
-      .parse(result.structuredContent);
-    assert.match(output, /^network: blocked$/mu);
-    assert.match(output, /Connection refused|Network is unreachable/u);
-    assert.match(output, /^environment: dummy variable is absent$/mu);
-    assert.match(output, /^toolchain: blocked$/mu);
-    assert.match(output, /Read-only file system/u);
-    assert.match(output, /^project read: def sandboxControl := 1$/mu);
-    assert.match(output, /^project write: staged write succeeded$/mu);
-    assert.equal(
-      await readFile(path.join(project, "Input.lean"), "utf-8"),
-      "def sandboxControl := 1\n"
-    );
+    const { status, output } = await checkTool(client, "Input.lean", 15_000);
+    assert.equal(status, "passed");
+    const expected = [
+      /^network: blocked$/mu,
+      /Connection refused|Network is unreachable/u,
+      /^environment: dummy variable is absent$/mu,
+      /^toolchain: blocked$/mu,
+      /Read-only file system/u,
+      /^project read: def sandboxControl := 1$/mu,
+      /^project write: staged write succeeded$/mu
+    ];
+    for (const line of expected) {
+      assert.match(output, line);
+    }
+    await fixture.assertSources();
     assert.ok(!existsSync(path.join(project, "staged-marker")));
     assert.ok(!existsSync(path.join(toolchain, "boundary-marker")));
   }

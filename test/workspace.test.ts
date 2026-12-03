@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import {
   mkdir,
-  mkdtemp,
+  mkdtempDisposable,
   readFile,
   readlink,
-  rm,
   symlink,
   writeFile
 } from "node:fs/promises";
@@ -14,17 +13,16 @@ import { test } from "node:test";
 
 import { withStagedWorkspace } from "../src/workspace.ts";
 
-await test("a staged workspace preserves project files and cleans up when its callback rejects", async (context) => {
-  const project = await mkdtemp(path.join(tmpdir(), "lean-workspace-test-"));
-  context.after(async () => {
-    await rm(project, { recursive: true, force: true });
-  });
+await test("a staged workspace preserves project files and cleans up when its callback rejects", async () => {
+  await using directory = await mkdtempDisposable(
+    path.join(tmpdir(), "lean-workspace-test-")
+  );
+  const project = directory.path;
+  const source = "example : True := trivial\n";
+  const input = path.join(project, "Input.lean");
   await mkdir(path.join(project, ".git"));
   await writeFile(path.join(project, ".git", "config"), "fixture");
-  await writeFile(
-    path.join(project, "Input.lean"),
-    "example : True := trivial\n"
-  );
+  await writeFile(input, source);
   await symlink("Input.lean", path.join(project, "Link.lean"));
   const controller = new AbortController();
   const reason = new Error("cancel the staged check");
@@ -35,14 +33,9 @@ await test("a staged workspace preserves project files and cleans up when its ca
       controller.signal,
       async ({ copy }) => {
         stagedCopy = copy;
-        assert.equal(
-          await readlink(path.join(copy, "Link.lean")),
-          "Input.lean"
-        );
-        assert.equal(
-          await readFile(path.join(copy, "Link.lean"), "utf-8"),
-          "example : True := trivial\n"
-        );
+        const link = path.join(copy, "Link.lean");
+        assert.equal(await readlink(link), "Input.lean");
+        assert.equal(await readFile(link, "utf-8"), source);
         await assert.rejects(readFile(path.join(copy, ".git", "config")), {
           code: "ENOENT"
         });
@@ -56,8 +49,5 @@ await test("a staged workspace preserves project files and cleans up when its ca
   await assert.rejects(readFile(path.join(stagedCopy, "Input.lean")), {
     code: "ENOENT"
   });
-  assert.equal(
-    await readFile(path.join(project, "Input.lean"), "utf-8"),
-    "example : True := trivial\n"
-  );
+  assert.equal(await readFile(input, "utf-8"), source);
 });
