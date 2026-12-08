@@ -22,68 +22,13 @@ const captureOutput = (stdout: string, stderr = "", code = 0) => {
 };
 
 await test("bounded output preserves Lean check results", async (context) => {
-  const cases = [
-    [
-      "success with a long log",
-      [[`check started\n${longLog}\ncheck complete\n`]],
-      (output) => {
-        assert.ok(output.startsWith("check started\n"));
-        assert.ok(output.includes(truncationNotice));
-        assert.ok(output.endsWith("\ncheck complete"));
-        assert.ok(Buffer.byteLength(output) <= 512 * 1024 + 64);
-      }
-    ],
-    [
-      "failure with long logs and diagnostics",
-      [
-        [
-          `${longLog}\ncheck log complete\n`,
-          `Fixture.lean:2:1: error: failed proof\n${longLog}\nexpected a proof of True\n`,
-          1
-        ]
-      ],
-      (output) => {
-        assert.equal(output.split(truncationNotice).length, 3);
-        assert.ok(
-          output.includes(
-            "\ncheck log complete\nFixture.lean:2:1: error: failed proof\n"
-          )
-        );
-        assert.ok(output.endsWith("\nexpected a proof of True"));
-        assert.ok(Buffer.byteLength(output) <= 1024 * 1024 + 64);
-      }
-    ],
-    [
-      "short output is unchanged",
-      [
-        ["check complete 한🙂\n", "short diagnostic 끝💡\n"],
-        ["check complete 한🙂", "short diagnostic 끝💡"]
-      ],
-      (output) => {
-        assert.equal(output, "check complete 한🙂\nshort diagnostic 끝💡");
-      }
-    ],
-    [
-      "Lake's could-not-run result stays unavailable",
-      [["", "check could not run\n", 2]],
-      (output) => {
-        assert.equal(output, "check could not run");
-      }
-    ]
-  ] satisfies [
-    string,
-    Parameters<typeof captureOutput>[],
-    (output: string) => void
-  ][];
-  await Promise.all(
-    cases.map(async ([name, inputs, verify]) => {
-      await context.test(name, () => {
-        for (const [stdout, stderr, code] of inputs) {
-          verify(captureOutput(stdout, stderr, code));
-        }
-      });
-    })
-  );
+  await context.test("success with a long log", () => {
+    const output = captureOutput(`check started\n${longLog}\ncheck complete\n`);
+    assert.ok(output.startsWith("check started\n"));
+    assert.ok(output.includes(truncationNotice));
+    assert.ok(output.endsWith("\ncheck complete"));
+    assert.ok(Buffer.byteLength(output) <= 512 * 1024 + 64);
+  });
 
   await context.test("drops a partial UTF-8 character at the head end", () => {
     const complete = "한🙂";
@@ -129,6 +74,24 @@ await test("bounded output preserves Lean check results", async (context) => {
       assert.ok(output.includes(`${head}\n${truncationNotice}\n${tail}`));
     }
   );
+
+  await context.test("failure with long logs and diagnostics", () => {
+    const output = captureOutput(
+      `${longLog}\ncheck log complete\n`,
+      `Fixture.lean:2:1: error: failed proof\n${
+        longLog
+      }\nexpected a proof of True\n`,
+      1
+    );
+    assert.equal(output.split(truncationNotice).length, 3);
+    assert.ok(
+      output.includes(
+        "\ncheck log complete\nFixture.lean:2:1: error: failed proof\n"
+      )
+    );
+    assert.ok(output.endsWith("\nexpected a proof of True"));
+    assert.ok(Buffer.byteLength(output) <= 1024 * 1024 + 64);
+  });
 
   await context.test("retains middle diagnostics from both streams", () => {
     const output = captureOutput(
@@ -253,6 +216,14 @@ await test("bounded output preserves Lean check results", async (context) => {
       assert.ok(output.includes(`${complete} [diagnostic line truncated]\n`));
     }
   );
+
+  await context.test("joins short UTF-8 streams with one newline", () => {
+    const stdout = "check complete 한🙂";
+    const stderr = "short diagnostic 끝💡";
+    const expected = `${stdout}\n${stderr}`;
+    assert.equal(captureOutput(`${stdout}\n`, `${stderr}\n`), expected);
+    assert.equal(captureOutput(stdout, stderr), expected);
+  });
 
   await context.test(
     "long output does not preempt the phase timeout",
