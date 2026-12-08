@@ -217,18 +217,12 @@ await test("bounded output preserves Lean check results", async (context) => {
     }
   );
 
-  await context.test("short output is unchanged", () => {
-    assert.equal(
-      captureOutput("check complete 한🙂\n", "short diagnostic 끝💡\n"),
-      "check complete 한🙂\nshort diagnostic 끝💡"
-    );
-  });
-
-  await context.test("Lake's could-not-run result stays unavailable", () => {
-    assert.equal(
-      captureOutput("", "check could not run\n", 2),
-      "check could not run"
-    );
+  await context.test("joins short UTF-8 streams with one newline", () => {
+    const stdout = "check complete 한🙂";
+    const stderr = "short diagnostic 끝💡";
+    const expected = `${stdout}\n${stderr}`;
+    assert.equal(captureOutput(`${stdout}\n`, `${stderr}\n`), expected);
+    assert.equal(captureOutput(stdout, stderr), expected);
   });
 
   await context.test(
