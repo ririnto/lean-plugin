@@ -24,6 +24,14 @@ await test("a staged workspace preserves project files and cleans up when its ca
   await writeFile(path.join(project, ".git", "config"), "fixture");
   await writeFile(input, source);
   await symlink("Input.lean", path.join(project, "Link.lean"));
+  assert.equal(
+    await withStagedWorkspace(
+      { project, source: "/project/Link.lean" },
+      new AbortController().signal,
+      () => assert.fail("A linked staged input must not be elaborated.")
+    ),
+    null
+  );
   const controller = new AbortController();
   const reason = new Error("cancel the staged check");
   let stagedCopy = "";

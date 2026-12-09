@@ -1,7 +1,7 @@
 # Lean plugin
 
 Run Lean file diagnostics and verify a Lake package through MCP stdio.
-The npm package provides the MCP adapter.
+The npm package provides the MCP adapter for [Lean 4](https://github.com/leanprover/lean4).
 The package does not ship or download any of the following:
 
 - Lean
@@ -10,9 +10,11 @@ The package does not ship or download any of the following:
 
 ## Configure the server
 
-1. On Linux, install Bubblewrap at `/usr/bin/bwrap`.
+1. Install the official Lean 4.36.0 release for the server OS.
 
-   - Provision the [official Lean 4.36.0 Linux release][release].
+   - On Linux, install Bubblewrap at `/usr/bin/bwrap`.
+   - On macOS, use the [official macOS release][release].
+     File diagnostics run natively with `/usr/bin/sandbox-exec`.
    - Use the unpacked release directory, not an elan shim.
 
 2. Prepare one approved Lake workspace and its manifest.
@@ -39,7 +41,7 @@ The package does not ship or download any of the following:
        Use an absolute path such as `/srv/lean/proof-project`.
        The workspace contains `lake-manifest.json`.
        It also contains either `lakefile.toml` or `lakefile.lean`.
-     - Set `LEAN_PLUGIN_TOOLCHAIN` to the unpacked official Lean Linux release.
+     - Set `LEAN_PLUGIN_TOOLCHAIN` to the unpacked release for the server OS.
        Use an absolute path such as `/opt/lean/lean-4.36.0-linux`.
        The release directory contains `bin/lean` and `bin/lake`.
    - Use distinct real paths after resolving symbolic links.
@@ -111,7 +113,11 @@ A server-side timeout returns `unavailable`.
 
 For local editing, use elan and the [official Lean 4 extension for VS Code][editor].
 The server needs Linux isolation and the exact toolchain for verification.
-On a host other than Linux, verification returns `unavailable`.
+For a macOS MCP client, see [run verified checks from a Mac](docs/macos.md).
+A non-Linux server omits `lean_verify` and its report from discovery.
+macOS runs `lean_diagnostics` locally, without a Linux VM.
+Servers on other non-Linux platforms provide only the skill resources.
+The server OS, not the MCP client OS, determines which tools appear.
 The server runs checks only inside the required sandbox.
 
 ## Tools
@@ -119,13 +125,17 @@ The server runs checks only inside the required sandbox.
 - While editing a file, use `lean_diagnostics` with a project-relative `.lean`
   path in `file`.
 - Before relying on a proof, use `lean_verify` with `{}`.
+  It checks package targets, not a file selected by the caller.
+  The tools reject unrecognized argument names rather than ignoring them.
 
 Diagnostics return Lake's elaboration messages for that file.
 A successful diagnostic check proves no theorem.
 Verification uses Lake to replay the default targets' proofs against the kernel.
 It also checks standard axioms on those targets.
 
-Both tools return `status` and `output` in `structuredContent`.
+For schema-valid calls, both tools return `status` and `output`
+in `structuredContent`.
+Malformed arguments produce a validation error before a check starts.
 They advertise the result schema in `tools/list`.
 The single MCP text item in `content[0].text` carries the same result as JSON.
 The outer MCP result sets `isError` to `true` for every status except `passed`.
@@ -144,6 +154,28 @@ A path printed by Lean or Lake can be a copied symbolic link's target.
 `lean_diagnostics` rejects any requested path with a symbolic link component.
 Diagnostics reject ineligible paths before checking the verifier's availability.
 If the approved project is accessible, diagnostics also check the file there.
+
+## Read the official Lean skills
+
+Use `resources/list` to discover the bundled Lean and Mathlib guides.
+Read a listed URI with `resources/read`, for example:
+
+```js
+const guide = await client.readResource({
+  uri: "lean-skill:///lean-proof/SKILL.md"
+});
+console.log(guide.contents[0].text);
+```
+
+The server returns Markdown without running Lean or contacting GitHub.
+It does not expose the bisector, minimizers, Mathlib build or cache commands,
+or toolchain and GitHub administration as MCP tools.
+Reading a guide does not install a skill in the client.
+It does not execute the guide’s commands or verify a proof.
+The tarball includes all nine `SKILL.md` files from [leanprover/skills][skills].
+Find them under `dist/lean-skills/skills/`.
+The upstream Apache-2.0 license is at `dist/lean-skills/LICENSE`.
+The package does not include upstream plugin manifests or evaluation fixtures.
 
 ## What a verification result covers
 
@@ -174,7 +206,7 @@ Its scope also excludes the current workspace and an atomic snapshot.
 
 ## Thread verification report
 
-To see the report, open **Lean verification** in a thread.
+On a Linux server, open **Lean verification** in a thread to see the report.
 The MCP Apps host must support thread entrypoints.
 Its initialization response must include the `serverTools` capability.
 Select **Verify** to run `lean_verify` and see its status and output in that tab.
@@ -187,3 +219,4 @@ Reopen the report to run verification again.
 
 [editor]: https://marketplace.visualstudio.com/items?itemName=leanprover.lean4
 [release]: https://github.com/leanprover/lean4/releases/tag/v4.36.0
+[skills]: https://github.com/leanprover/skills/tree/7d3da0282e7b724b07620e45cf212f2e05e19334

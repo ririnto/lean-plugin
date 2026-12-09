@@ -4,6 +4,7 @@ import {
   mkdir,
   mkdtemp,
   realpath,
+  readFile,
   rm,
   symlink,
   writeFile
@@ -20,7 +21,9 @@ import { checkTool, connectSpawnedClient } from "./support/mcp.ts";
 import { sandboxSkip } from "./support/sandbox.ts";
 
 const unconfigured =
-  "Configure absolute project and toolchain paths on Linux with Bubblewrap.";
+  process.platform === "darwin"
+    ? "Configure absolute paths to an approved Lake workspace and an unpacked macOS Lean toolchain."
+    : "Configure absolute project and toolchain paths on Linux with Bubblewrap.";
 const homeRejected =
   "Choose a separate project directory instead of the home directory.";
 const validProof = "theorem identity (n : Nat) : n = n := rfl\n";
@@ -49,12 +52,17 @@ await test(
       );
     }
 
+    if (process.platform !== "linux" && process.platform !== "darwin") {
+      return;
+    }
     const { LEAN_PLUGIN_TOOLCHAIN = "" } = process.env;
     const noSandbox = sandboxSkip();
     const proofSkip =
       LEAN_PLUGIN_TOOLCHAIN === ""
         ? "Lean checks require Linux and LEAN_PLUGIN_TOOLCHAIN."
         : noSandbox;
+    const nativeDiagnostics =
+      process.platform === "darwin" && LEAN_PLUGIN_TOOLCHAIN !== "";
     const home = await realpath(consumer);
     const project = path.join(consumer, "fixture");
     const outside = path.join(consumer, "Outside.lean");
@@ -126,37 +134,41 @@ await test(
         trace += String(chunk);
       }
     });
-    const { tools } = await client.listTools();
-    const opener = tools.find(({ name }) => name === "lean_open_verification");
-    const {
-      ui: { resourceUri }
-    } = z
-      .object({
-        ui: z.object({
-          resourceUri: z.string()
+    if (process.platform === "linux") {
+      const { tools } = await client.listTools();
+      const opener = tools.find(
+        ({ name }) => name === "lean_open_verification"
+      );
+      const {
+        ui: { resourceUri }
+      } = z
+        .object({
+          ui: z.object({
+            resourceUri: z.string()
+          })
         })
-      })
-      .parse(opener?._meta);
-    const opened = await client.callTool({
-      name: "lean_open_verification",
-      arguments: {}
-    });
-    assert.equal(opened.isError ?? false, false);
-    assert.ok(
-      opened.content.some(
-        (item) => item.type === "text" && item.text.trim() !== ""
-      )
-    );
-    const { contents } = await client.readResource({ uri: resourceUri });
-    assert.equal(contents.length, 1);
-    const [resource] = contents;
-    assert.equal(resource?.uri, resourceUri);
-    assert.equal(resource.mimeType, "text/html;profile=mcp-app");
-    assert.ok(
-      "text" in resource &&
-        typeof resource.text === "string" &&
-        resource.text.trim() !== ""
-    );
+        .parse(opener?._meta);
+      const opened = await client.callTool({
+        name: "lean_open_verification",
+        arguments: {}
+      });
+      assert.equal(opened.isError ?? false, false);
+      assert.ok(
+        opened.content.some(
+          (item) => item.type === "text" && item.text.trim() !== ""
+        )
+      );
+      const { contents } = await client.readResource({ uri: resourceUri });
+      assert.equal(contents.length, 1);
+      const [resource] = contents;
+      assert.equal(resource?.uri, resourceUri);
+      assert.equal(resource.mimeType, "text/html;profile=mcp-app");
+      assert.ok(
+        "text" in resource &&
+          typeof resource.text === "string" &&
+          resource.text.trim() !== ""
+      );
+    }
 
     const toolchain = path.join(consumer, "fixture-toolchain");
     await mkdir(path.join(toolchain, "bin"), { recursive: true });
@@ -208,7 +220,7 @@ await test(
             if (output !== undefined) {
               assert.equal(diagnostic.output, output, directory);
             }
-            if (directory === project) {
+            if (directory === project && process.platform === "linux") {
               const proof = await checkTool(connection);
               assert.equal(proof.status, "unavailable");
               const afterProof = await checkTool(connection, "Fixture.lean");
@@ -243,12 +255,18 @@ await test(
             "Choose an existing project-relative .lean file without symlink components."
         }
       );
-      for (const result of await Promise.all([
-        checkTool(projectClient, undefined, 10_000),
-        checkTool(projectClient, "Fixture.lean", 10_000)
-      ])) {
-        assert.deepEqual(result, expected);
-      }
+      const files =
+        process.platform === "linux"
+          ? [undefined, "Fixture.lean"]
+          : ["Fixture.lean"];
+      await Promise.all(
+        files.map(async (file) => {
+          assert.deepEqual(
+            await checkTool(projectClient, file, 10_000),
+            expected
+          );
+        })
+      );
     };
     await Promise.all(
       (
@@ -302,10 +320,41 @@ await test(
     assert.equal(invalid.status, "invalid_input");
     await context.test(
       "elaborates a valid Lean file",
-      { skip: proofSkip },
+      {
+        skip: nativeDiagnostics ? false : proofSkip
+      },
       async () => {
         const result = await checkTool(client, "Fixture.lean");
         assert.equal(result.status, "passed", result.output);
+      }
+    );
+    await context.test(
+      "native diagnostics report Lean errors and confine project IO",
+      {
+        skip:
+          !nativeDiagnostics && "Requires the official macOS Lean toolchain."
+      },
+      async () => {
+        await writeFile(
+          path.join(project, "Rejected.lean"),
+          `def rejected : Nat := "not a number"\n#eval IO.FS.readFile ${JSON.stringify(outside)}\n#eval IO.FS.writeFile ${JSON.stringify(outside)} "changed"\n`
+        );
+        const rejected = await checkTool(client, "Rejected.lean");
+        assert.equal(rejected.status, "failed", rejected.output);
+        assert.match(rejected.output, /type mismatch/iu);
+        for (const line of [2, 3]) {
+          assert.ok(
+            rejected.output
+              .split("\n")
+              .some(
+                (message) =>
+                  message.includes(`Rejected.lean:${line}:`) &&
+                  /permission denied|operation not permitted/iu.test(message)
+              ),
+            rejected.output
+          );
+        }
+        assert.equal(await readFile(outside, "utf-8"), validProof);
       }
     );
     await context.test(
@@ -339,7 +388,7 @@ await test(
     await cleanup.disposeAsync();
     assert.equal(
       trace.split("[lean-plugin] lean version started").length - 1,
-      proofSkip === false ? 4 : 0
+      proofSkip === false ? 4 : 2 * Number(nativeDiagnostics)
     );
   }
 );

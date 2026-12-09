@@ -96,7 +96,7 @@ await test(
               ? false
               : `Cannot execute /usr/bin/bwrap: ${probe.error?.message ?? (probe.stderr.trim() || `status ${probe.status}, signal ${probe.signal}`)}`;
           })()
-        : "Lean diagnostics require Linux.",
+        : "The Bubblewrap stream cases require Linux.",
     timeout: testTimeout
   },
   async (context) => {

@@ -1,0 +1,19 @@
+minimumLimaVersion: 2.0.0
+base:
+  - template:_images/debian-12
+vmType: vz
+cpus: 4
+memory: 4GiB
+disk: 24GiB
+mounts: []
+ssh:
+  forwardAgent: false
+  loadDotSSHPubKeys: false
+containerd:
+  system: false
+  user: false
+portForwards:
+  - guestIP: 0.0.0.0
+    guestIPMustBeZero: false
+    proto: any
+    ignore: true

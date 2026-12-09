@@ -49,12 +49,18 @@ export const runPhase = async (
     phase,
     executable,
     args,
-    outputSuffix = ""
+    outputSuffix = "",
+    sandboxStatus,
+    cwd,
+    env = {}
   }: {
     phase: Phase;
     executable: string;
     args: readonly string[];
     outputSuffix?: string;
+    sandboxStatus?: "bubblewrap" | "macOS";
+    cwd?: string;
+    env?: NodeJS.ProcessEnv;
   },
   {
     signal,
@@ -69,8 +75,14 @@ export const runPhase = async (
   tracePhase(`${phase} started (limit ${phaseTimeout[phase]} ms)`);
   const child = spawn(executable, args, {
     detached: true,
-    env: {},
-    stdio: ["pipe", "pipe", "pipe", "pipe"]
+    env,
+    cwd,
+    stdio: [
+      "ignore",
+      "pipe",
+      "pipe",
+      sandboxStatus === undefined ? "ignore" : "pipe"
+    ]
   });
   const capture = createOutputCapture({
     collectDiagnostics: ["lake check", "lake diagnostics"].includes(phase),
@@ -83,11 +95,10 @@ export const runPhase = async (
   child.stdio[3]?.on("data", (chunk: Buffer) => {
     statusLength += chunk.copy(status, statusLength);
   });
-  const stop = () => {
-    const { pid, exitCode, signalCode } = child;
-    if (pid !== undefined && exitCode === null && signalCode === null) {
+  const stopGroup = () => {
+    if (child.pid !== undefined) {
       try {
-        process.kill(-pid, "SIGKILL");
+        process.kill(-child.pid, "SIGKILL");
       } catch (error) {
         if (
           !(error instanceof Error && "code" in error && error.code === "ESRCH")
@@ -95,6 +106,19 @@ export const runPhase = async (
           child.kill("SIGKILL");
         }
       }
+    }
+  };
+  // Unlike a PID namespace, a Darwin process group outlives its leader.
+  if (process.platform === "darwin") {
+    child.once("exit", stopGroup);
+  }
+  const stop = () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      stopGroup();
+    }
+    if (process.platform === "darwin") {
+      child.stdout?.destroy();
+      child.stderr?.destroy();
     }
   };
   let childFailed = false;
@@ -144,6 +168,7 @@ export const runPhase = async (
       : `${phase} exited ${resultCode} (${elapsed} ms)`
   );
   const sandboxStartupFailed = [
+    sandboxStatus !== undefined,
     resultCode !== null,
     resultCode !== 0,
     !status
@@ -163,7 +188,7 @@ export const runPhase = async (
       phase === "lean version",
       sandboxStartupFailed
     ].every(Boolean)
-      ? `Bubblewrap could not start the Linux sandbox.\n${stderr.split("\n", 1).join("")}`.trimEnd()
+      ? `${sandboxStatus === "macOS" ? "The macOS sandbox could not start Lean." : "Bubblewrap could not start the Linux sandbox."}\n${stderr.split("\n", 1).join("")}`.trimEnd()
       : null,
     timeoutNotice,
     output

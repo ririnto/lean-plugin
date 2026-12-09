@@ -89,6 +89,24 @@ const malformedCalls = async (request: Request) => {
       params: { name: "lean_diagnostics", arguments: { file: 42 } },
       outcome: "tool-error"
     },
+    {
+      params: { name: "lean_verify", arguments: { file: "NotATarget.lean" } },
+      outcome: process.platform === "linux" ? "unexpected-key" : "rpc-error"
+    },
+    {
+      params: {
+        name: "lean_diagnostics",
+        arguments: { file: "Fixture.lean", project: "other" }
+      },
+      outcome: "unexpected-key"
+    },
+    {
+      params: {
+        name: "lean_open_verification",
+        arguments: { file: "Fixture.lean" }
+      },
+      outcome: process.platform === "linux" ? "unexpected-key" : "rpc-error"
+    },
     { params: { name: "lean_verify", arguments: "" }, outcome: "rpc-error" },
     { params: { name: "lean_verify", arguments: 42 }, outcome: "rpc-error" },
     { params: { name: "unknown_tool", arguments: {} }, outcome: "rpc-error" }
@@ -97,15 +115,17 @@ const malformedCalls = async (request: Request) => {
     checked = (async () => {
       await previous;
       const reply = await request("tools/call", params);
-      if (outcome === "tool-error") {
+      if (outcome === "rpc-error") {
+        assert.equal(reply.error?.code, -32_602);
+        assert.equal(reply.result, undefined);
+      } else {
         assert.equal(reply.error, undefined);
         assert.match(
           toolError.parse(reply.result).content[0].text,
-          /Input validation error: .*lean_diagnostics: file:/u
+          outcome === "tool-error"
+            ? /Input validation error: .*lean_diagnostics: file:/u
+            : /Input validation error:/u
         );
-      } else {
-        assert.equal(reply.error?.code, -32_602);
-        assert.equal(reply.result, undefined);
       }
     })();
   }
@@ -114,14 +134,19 @@ const malformedCalls = async (request: Request) => {
 
 const verifyWithoutArguments = async (request: Request) => {
   const verification = await request("tools/call", { name: "lean_verify" });
-  assert.equal(verification.error, undefined);
-  assert.equal(
-    z
-      .object({ status: z.string() })
-      .parse(JSON.parse(toolError.parse(verification.result).content[0].text))
-      .status,
-    "unavailable"
-  );
+  if (process.platform === "linux") {
+    assert.equal(verification.error, undefined);
+    assert.equal(
+      z
+        .object({ status: z.string() })
+        .parse(JSON.parse(toolError.parse(verification.result).content[0].text))
+        .status,
+      "unavailable"
+    );
+  } else {
+    assert.equal(verification.error?.code, -32_602);
+    assert.equal(verification.result, undefined);
+  }
   const ping = await request("ping", {});
   assert.equal(ping.error, undefined);
   assert.deepEqual(ping.result, {});
@@ -129,7 +154,12 @@ const verifyWithoutArguments = async (request: Request) => {
 
 await test(
   "the installed stdio server rejects malformed tool calls",
-  { timeout: 60_000 },
+  {
+    timeout: 60_000,
+    skip:
+      !["darwin", "linux"].includes(process.platform) &&
+      "This server provides resources only."
+  },
   async (context) => {
     const consumer = await mkdtemp(
       path.join(tmpdir(), "lean-plugin-protocol-")

@@ -3,6 +3,7 @@ import path from "node:path";
 
 import type { Phase } from "./lean-process.ts";
 import { runPhase } from "./lean-process.ts";
+import { runMacPhase } from "./macos-sandbox.ts";
 import {
   approvedToolchain,
   canonicalSource,
@@ -40,6 +41,7 @@ const runSandboxPhase = async (
     {
       phase,
       executable: bubblewrap,
+      sandboxStatus: "bubblewrap",
       args: ["--json-status-fd", "3", ...args],
       outputSuffix
     },
@@ -170,17 +172,99 @@ const probeProofSandbox = async (
   return result;
 };
 
+const invalidSource: Result = {
+  status: "invalid_input",
+  output:
+    "Choose an existing project-relative .lean file without symlink components."
+};
+
 const checkPackage = async (
   project: string,
-  namespace: readonly string[],
   source: string | null,
-  signal: AbortSignal
+  signal: AbortSignal,
+  lake: (copy: string, outputSuffix: string) => ReturnType<typeof runPhase>
 ): Promise<Result> =>
-  await withStagedWorkspace(
+  (await withStagedWorkspace(
     { project, source },
     signal,
     async ({ copy, digest }) => {
-      const { code, output, sandboxStartupFailed } = await runSandboxPhase(
+      const { code, output, sandboxStartupFailed } = await lake(
+        copy,
+        digest === null
+          ? ""
+          : `Copied diagnostics file SHA-256: ${digest}\nThis digest identifies those copied file bytes alone.\nIts scope excludes imports, toolchain files, the current workspace, an atomic snapshot, and the full set of inputs Lean reads.`
+      );
+      let status: Result["status"] = "failed";
+      if (code === 0) {
+        status = "passed";
+      } else if (code === null || code === 2 || sandboxStartupFailed) {
+        status = "unavailable";
+      }
+      return { status, output };
+    }
+  )) ?? invalidSource;
+
+const checkApproved = async (
+  project: string,
+  toolchain: string,
+  source: string | null,
+  signal: AbortSignal
+): Promise<Result> => {
+  if (process.platform === "darwin" && source !== null) {
+    const probe = await runMacPhase(toolchain, signal, {
+      phase: "lean version"
+    });
+    if (
+      probe.code !== 0 ||
+      !probe.output.startsWith(`Lean (version ${leanVersion},`)
+    ) {
+      return unavailablePhase(
+        probe,
+        `The macOS sandbox must start official Lean ${leanVersion}.`
+      );
+    }
+    return await checkPackage(
+      project,
+      source,
+      signal,
+      async (copy, outputSuffix) =>
+        await runMacPhase(toolchain, signal, {
+          phase: "lake diagnostics",
+          copy,
+          source,
+          outputSuffix
+        })
+    );
+  }
+  const namespace = await namespaceArgs(toolchain);
+  const probe = await runSandboxPhase(
+    "lean version",
+    [...namespace, "--", "/toolchain/bin/lean", "--version"],
+    signal
+  );
+  if (
+    probe.code !== 0 ||
+    !probe.output.startsWith(`Lean (version ${leanVersion},`)
+  ) {
+    return unavailablePhase(
+      probe,
+      probe.missingExecutable
+        ? `Bubblewrap is missing at ${bubblewrap}.`
+        : `The Linux sandbox must start official Lean ${leanVersion}.`
+    );
+  }
+  if (source === null) {
+    const unavailable = await probeProofSandbox(namespace, signal);
+    if (unavailable !== null) {
+      return unavailable;
+    }
+  }
+  return await checkPackage(
+    project,
+    source,
+    signal,
+    async (copy, outputSuffix) =>
+      await runSandboxPhase(
         source === null ? "lake check" : "lake diagnostics",
         [
           ...namespace,
@@ -194,29 +278,17 @@ const checkPackage = async (
           ...(source === null ? ["check"] : ["lean", source])
         ],
         signal,
-        digest === null
-          ? ""
-          : `Copied diagnostics file SHA-256: ${digest}\nThis digest identifies those copied file bytes alone.\nIts scope excludes imports, toolchain files, the current workspace, an atomic snapshot, and the full set of inputs Lean reads.`
-      );
-      let status: Result["status"] = "failed";
-      if (code === 0) {
-        status = "passed";
-      } else if (code === null || code === 2 || sandboxStartupFailed) {
-        status = "unavailable";
-      }
-      return { status, output };
-    }
+        outputSuffix
+      )
   );
-
-const invalidSource: Result = {
-  status: "invalid_input",
-  output:
-    "Choose an existing project-relative .lean file without symlink components."
 };
+
 const missingEnvironment: Result = {
   status: "unavailable",
   output:
-    "Configure absolute project and toolchain paths on Linux with Bubblewrap."
+    process.platform === "darwin"
+      ? "Configure absolute paths to an approved Lake workspace and an unpacked macOS Lean toolchain."
+      : "Configure absolute project and toolchain paths on Linux with Bubblewrap."
 };
 
 export const runLean = async (
@@ -234,7 +306,9 @@ export const runLean = async (
     result = invalidSource;
   } else if (path.isAbsolute(projectInput)) {
     const environmentReady =
-      process.platform === "linux" && path.isAbsolute(toolchainInput);
+      (process.platform === "linux" ||
+        (process.platform === "darwin" && operation.kind === "diagnostics")) &&
+      path.isAbsolute(toolchainInput);
     try {
       const project = await realpath(projectInput);
       signal.throwIfAborted();
@@ -264,26 +338,7 @@ export const runLean = async (
           } else if (environmentReady) {
             const toolchain = await approvedToolchain(project, toolchainInput);
             signal.throwIfAborted();
-            const namespace = await namespaceArgs(toolchain);
-            const probe = await runSandboxPhase(
-              "lean version",
-              [...namespace, "--", "/toolchain/bin/lean", "--version"],
-              signal
-            );
-            result = [
-              probe.code === 0,
-              probe.output.startsWith(`Lean (version ${leanVersion},`)
-            ].every(Boolean)
-              ? ((operation.kind === "verify"
-                  ? await probeProofSandbox(namespace, signal)
-                  : null) ??
-                (await checkPackage(project, namespace, source, signal)))
-              : unavailablePhase(
-                  probe,
-                  probe.missingExecutable
-                    ? `Bubblewrap is missing at ${bubblewrap}.`
-                    : `The Linux sandbox must start official Lean ${leanVersion}.`
-                );
+            result = await checkApproved(project, toolchain, source, signal);
           }
         }
       }
@@ -293,7 +348,9 @@ export const runLean = async (
         result = {
           status: "unavailable",
           output:
-            "Check the Bubblewrap installation, unpacked Lean release, and prepared Lake workspace."
+            process.platform === "darwin"
+              ? "Check the macOS sandbox, unpacked Lean release, and prepared Lake workspace."
+              : "Check the Bubblewrap installation, unpacked Lean release, and prepared Lake workspace."
         };
       }
     }
