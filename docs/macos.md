@@ -1,10 +1,30 @@
-# Run verified checks from a Mac
+# Run Lean diagnostics and verification from a Mac
+
+## Native file diagnostics
+
+Run the installed `lean-plugin` executable directly on the Mac.
+Set `LEAN_PLUGIN_PROJECT` to a dedicated, approved Lake project on the Mac and
+`LEAN_PLUGIN_TOOLCHAIN` to the unpacked official macOS Lean 4.36.0 release.
+For Apple silicon, use `lean-4.36.0-darwin_aarch64.tar.zst`.
+Use absolute paths; an elan shim is not an unpacked toolchain.
+
+Call `lean_diagnostics` with a project-relative path such as
+`{"file":"Fixture.lean"}`. The server checks a disposable copy using native
+`lake lean` under `/usr/bin/sandbox-exec`, without network access or write
+access to the original workspace. It does not retry without the sandbox.
+Apple marks `sandbox-exec` as deprecated. If the system sandbox or Lean version
+probe is unavailable, diagnostics return `unavailable`; use Linux instead.
+Use native diagnostics on approved code. A macOS process group is not a Linux
+PID namespace. Use the VM for an additional isolation boundary.
+A successful file diagnostic is not package proof verification.
+
+## Package verification with Linux
 
 A macOS MCP client can run the installed server inside a local Lima Linux VM.
 The guest runs the same Bubblewrap probes, diagnostics, and kernel replay as a
 Linux installation.
 The macOS Lean toolchain alone cannot run sandboxed `lake check`.
-You do not need a VM just to read the packaged skill resources on a Mac.
+Reading the packaged skill resources does not require either toolchain.
 
 ## Prepare the guest
 

@@ -4,6 +4,7 @@ import {
   mkdir,
   mkdtemp,
   realpath,
+  readFile,
   rm,
   symlink,
   writeFile
@@ -20,7 +21,9 @@ import { checkTool, connectSpawnedClient } from "./support/mcp.ts";
 import { sandboxSkip } from "./support/sandbox.ts";
 
 const unconfigured =
-  "Configure absolute project and toolchain paths on Linux with Bubblewrap.";
+  process.platform === "darwin"
+    ? "Configure absolute paths to an approved Lake workspace and an unpacked macOS Lean toolchain."
+    : "Configure absolute project and toolchain paths on Linux with Bubblewrap.";
 const homeRejected =
   "Choose a separate project directory instead of the home directory.";
 const validProof = "theorem identity (n : Nat) : n = n := rfl\n";
@@ -49,12 +52,17 @@ await test(
       );
     }
 
+    if (process.platform !== "linux" && process.platform !== "darwin") {
+      return;
+    }
     const { LEAN_PLUGIN_TOOLCHAIN = "" } = process.env;
     const noSandbox = sandboxSkip();
     const proofSkip =
       LEAN_PLUGIN_TOOLCHAIN === ""
         ? "Lean checks require Linux and LEAN_PLUGIN_TOOLCHAIN."
         : noSandbox;
+    const nativeDiagnostics =
+      process.platform === "darwin" && LEAN_PLUGIN_TOOLCHAIN !== "";
     const home = await realpath(consumer);
     const project = path.join(consumer, "fixture");
     const outside = path.join(consumer, "Outside.lean");
@@ -312,10 +320,41 @@ await test(
     assert.equal(invalid.status, "invalid_input");
     await context.test(
       "elaborates a valid Lean file",
-      { skip: proofSkip },
+      {
+        skip: nativeDiagnostics ? false : proofSkip
+      },
       async () => {
         const result = await checkTool(client, "Fixture.lean");
         assert.equal(result.status, "passed", result.output);
+      }
+    );
+    await context.test(
+      "native diagnostics report Lean errors and confine project IO",
+      {
+        skip:
+          !nativeDiagnostics && "Requires the official macOS Lean toolchain."
+      },
+      async () => {
+        await writeFile(
+          path.join(project, "Rejected.lean"),
+          `def rejected : Nat := "not a number"\n#eval IO.FS.readFile ${JSON.stringify(outside)}\n#eval IO.FS.writeFile ${JSON.stringify(outside)} "changed"\n`
+        );
+        const rejected = await checkTool(client, "Rejected.lean");
+        assert.equal(rejected.status, "failed", rejected.output);
+        assert.match(rejected.output, /type mismatch/iu);
+        for (const line of [2, 3]) {
+          assert.ok(
+            rejected.output
+              .split("\n")
+              .some(
+                (message) =>
+                  message.includes(`Rejected.lean:${line}:`) &&
+                  /permission denied|operation not permitted/iu.test(message)
+              ),
+            rejected.output
+          );
+        }
+        assert.equal(await readFile(outside, "utf-8"), validProof);
       }
     );
     await context.test(
@@ -349,7 +388,7 @@ await test(
     await cleanup.disposeAsync();
     assert.equal(
       trace.split("[lean-plugin] lean version started").length - 1,
-      proofSkip === false ? 4 : 0
+      proofSkip === false ? 4 : 2 * Number(nativeDiagnostics)
     );
   }
 );

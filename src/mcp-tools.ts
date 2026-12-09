@@ -53,6 +53,9 @@ export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
     );
   }
 
+  if (process.platform !== "linux" && process.platform !== "darwin") {
+    return;
+  }
   server.registerTool(
     "lean_diagnostics",
     {

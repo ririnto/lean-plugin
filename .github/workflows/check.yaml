@@ -54,7 +54,18 @@ jobs:
       - uses: pnpm/action-setup@v6
         with:
           cache: true
-      - name: Check the installed MCP package without Lean
+      - name: Install the official macOS ARM64 toolchain for native diagnostics
+        run: |-
+          curl --fail --silent --show-error --location \
+            https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-darwin_aarch64.tar.zst \
+            --output "$RUNNER_TEMP/lean.tar.zst"
+          cd "$RUNNER_TEMP"
+          echo '49acada8749ad1343eff1224a3d2510ac61ed53363d37b5e738e8c587e7deabd  lean.tar.zst' | shasum -a 256 -c -
+          mkdir lean
+          zstd -dc lean.tar.zst | tar -xf - --directory lean --strip-components=1
+      - name: Check installed native diagnostics and skill resources
+        env:
+          LEAN_PLUGIN_TOOLCHAIN: ${{ runner.temp }}/lean
         run: |
           pnpm install --frozen-lockfile
-          node --test test/consumer.test.ts test/installed-command.test.ts
+          node --test test/consumer.test.ts test/installed-command.test.ts test/lean-process.test.ts

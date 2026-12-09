@@ -154,7 +154,12 @@ const verifyWithoutArguments = async (request: Request) => {
 
 await test(
   "the installed stdio server rejects malformed tool calls",
-  { timeout: 60_000 },
+  {
+    timeout: 60_000,
+    skip:
+      !["darwin", "linux"].includes(process.platform) &&
+      "This server provides resources only."
+  },
   async (context) => {
     const consumer = await mkdtemp(
       path.join(tmpdir(), "lean-plugin-protocol-")

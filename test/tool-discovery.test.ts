@@ -6,7 +6,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 
 import { registerLeanTools } from "../src/mcp-tools.ts";
 
-await test("listing tools does not start a Lean check", async (context) => {
+await test("discovering server capabilities does not start a Lean check", async (context) => {
   const client = new Client({
     name: "lean-plugin-discovery-test",
     version: "0.0.0"
@@ -27,6 +27,9 @@ await test("listing tools does not start a Lean check", async (context) => {
     InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   await client.connect(clientTransport);
-  await client.listTools();
+  if (client.getServerCapabilities()?.tools !== undefined) {
+    await client.listTools();
+  }
+  await client.listResources();
   assert.equal(check.mock.callCount(), 0);
 });

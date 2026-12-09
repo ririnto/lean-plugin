@@ -1,6 +1,15 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { cp, lstat, mkdtemp, open, realpath, rm, stat } from "node:fs/promises";
+import {
+  access,
+  cp,
+  lstat,
+  mkdtemp,
+  open,
+  realpath,
+  rm,
+  stat
+} from "node:fs/promises";
 import path from "node:path";
 
 const nestedPath = (root: string, descendant: string) => {
@@ -77,6 +86,9 @@ export const approvedToolchain = async (
     ["lean", "lake"].map(async (name) => {
       const filename = path.join(toolchain, "bin", name);
       const info = await stat(filename);
+      if (process.platform === "darwin") {
+        await access(filename, constants.X_OK);
+      }
       if ((await realpath(filename)) !== filename || !info.isFile()) {
         throw new Error(
           "Use an unpacked official Lean release, not executable symlinks or elan shims."
@@ -95,7 +107,7 @@ export const withStagedWorkspace = async <T>(
   signal.throwIfAborted();
   const staging = await mkdtemp("/tmp/lean-plugin-");
   try {
-    const copy = path.join(staging, "project");
+    const copy = path.join(await realpath(staging), "project");
     await cp(project, copy, {
       recursive: true,
       verbatimSymlinks: true,

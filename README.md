@@ -10,9 +10,11 @@ The package does not ship or download any of the following:
 
 ## Configure the server
 
-1. On Linux, install Bubblewrap at `/usr/bin/bwrap`.
+1. Install the official Lean 4.36.0 release for the server OS.
 
-   - Provision the [official Lean 4.36.0 Linux release][release].
+   - On Linux, install Bubblewrap at `/usr/bin/bwrap`.
+   - On macOS, use the [official macOS release][release].
+     File diagnostics run natively with `/usr/bin/sandbox-exec`.
    - Use the unpacked release directory, not an elan shim.
 
 2. Prepare one approved Lake workspace and its manifest.
@@ -39,7 +41,7 @@ The package does not ship or download any of the following:
        Use an absolute path such as `/srv/lean/proof-project`.
        The workspace contains `lake-manifest.json`.
        It also contains either `lakefile.toml` or `lakefile.lean`.
-     - Set `LEAN_PLUGIN_TOOLCHAIN` to the unpacked official Lean Linux release.
+     - Set `LEAN_PLUGIN_TOOLCHAIN` to the unpacked release for the server OS.
        Use an absolute path such as `/opt/lean/lean-4.36.0-linux`.
        The release directory contains `bin/lean` and `bin/lake`.
    - Use distinct real paths after resolving symbolic links.
@@ -113,7 +115,8 @@ For local editing, use elan and the [official Lean 4 extension for VS Code][edit
 The server needs Linux isolation and the exact toolchain for verification.
 For a macOS MCP client, see [run verified checks from a Mac](docs/macos.md).
 A non-Linux server omits `lean_verify` and its report from discovery.
-It still lists `lean_diagnostics`, but cannot run the sandboxed diagnostic check.
+macOS runs `lean_diagnostics` locally, without a Linux VM.
+Servers on other non-Linux platforms provide only the skill resources.
 The server OS, not the MCP client OS, determines which tools appear.
 The server runs checks only inside the required sandbox.
 

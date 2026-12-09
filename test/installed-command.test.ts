@@ -23,24 +23,31 @@ await test(
         transport: { command: await installPackage(consumer), cwd: consumer }
       },
       async (client) => {
-        const { tools } = await client.listTools();
-        const names = new Set(tools.map(({ name }) => name));
-        assert.ok(names.has("lean_diagnostics"));
-        assert.equal(names.has("lean_verify"), process.platform === "linux");
-        assert.equal(
-          names.has("lean_open_verification"),
-          process.platform === "linux"
-        );
-        const { isError, structuredContent } = await client.callTool(
-          process.platform === "linux"
-            ? { name: "lean_verify", arguments: {} }
-            : { name: "lean_diagnostics", arguments: { file: "Fixture.lean" } }
-        );
-        assert.equal(isError, true);
-        assert.equal(
-          z.object({ status: z.string() }).parse(structuredContent).status,
-          "unavailable"
-        );
+        if (process.platform === "linux" || process.platform === "darwin") {
+          const { tools } = await client.listTools();
+          const names = new Set(tools.map(({ name }) => name));
+          assert.ok(names.has("lean_diagnostics"));
+          assert.equal(names.has("lean_verify"), process.platform === "linux");
+          assert.equal(
+            names.has("lean_open_verification"),
+            process.platform === "linux"
+          );
+          const { isError, structuredContent } = await client.callTool(
+            process.platform === "linux"
+              ? { name: "lean_verify", arguments: {} }
+              : {
+                  name: "lean_diagnostics",
+                  arguments: { file: "Fixture.lean" }
+                }
+          );
+          assert.equal(isError, true);
+          assert.equal(
+            z.object({ status: z.string() }).parse(structuredContent).status,
+            "unavailable"
+          );
+        } else {
+          assert.equal(client.getServerCapabilities()?.tools, undefined);
+        }
         const { resources } = await client.listResources();
         assert.equal(
           resources.some(({ uri }) => uri === "ui://lean-plugin/verification"),
