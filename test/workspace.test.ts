@@ -28,7 +28,7 @@ await test("a staged workspace preserves project files and cleans up when its ca
     await withStagedWorkspace(
       { project, source: "/project/Link.lean" },
       new AbortController().signal,
-      async () => assert.fail("A linked staged input must not be elaborated.")
+      () => assert.fail("A linked staged input must not be elaborated.")
     ),
     null
   );

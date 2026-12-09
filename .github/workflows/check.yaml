@@ -40,6 +40,13 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec run-p 'check:!(test)'
           node scripts/check-linux-proof.mjs
+      - name: Pack the npm distribution
+        run: pnpm pack --out "$RUNNER_TEMP/lean-plugin.tgz"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lean-plugin
+          path: ${{ runner.temp }}/lean-plugin.tgz
+          if-no-files-found: error
 
   macos-consumer:
     runs-on: macos-15

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -16,7 +16,10 @@ import {
 
 await test(
   "MCP cancellation stops a running or preparing Lean check",
-  { skip: sandboxSkip(), timeout: 35_000 },
+  {
+    skip: process.platform === "darwin" ? false : sandboxSkip(),
+    timeout: 35_000
+  },
   async () => {
     await using cleanup = new AsyncDisposableStack();
     const sources = {
@@ -34,11 +37,11 @@ await test(
       `#!/bin/sh
 set -eu
 case "$1:$2" in
-  lean:/project/Cancel.lean)
+  lean:*/Cancel.lean)
     sh -c 'sleep 60 & wait' lean-cancellation-descendant &
-    touch active
+    echo "$!" > active
     wait ;;
-  lean:/project/Control.lean) cat "$2" ;;
+  lean:*/Control.lean) cat "$2" ;;
   *) exit 1 ;;
 esac
 `
@@ -93,12 +96,42 @@ esac
         ? processes.filter(({ command }) => command !== "")
         : null;
     };
-    const owned = await cancelCheck(
-      "Cancel.lean",
-      async () =>
-        await waitFor(running, "Lake and its descendants in the stage")
-    );
-    await waitForProcesses(owned);
+    if (process.platform === "darwin") {
+      const background = await cancelCheck(
+        "Cancel.lean",
+        async () =>
+          await waitFor(async () => {
+            const [stage] = await stagePaths(staging);
+            if (stage === undefined) {
+              return null;
+            }
+            const marker = path.join(stage, "project", "active");
+            if (!existsSync(marker)) {
+              return null;
+            }
+            const id = Number(await readFile(marker, "utf8"));
+            return Number.isSafeInteger(id) && id > 1 ? id : null;
+          }, "native diagnostics background process")
+      );
+      await waitFor(() => {
+        try {
+          process.kill(background, 0);
+          return null;
+        } catch (error) {
+          assert.ok(
+            error instanceof Error && "code" in error && error.code === "ESRCH"
+          );
+          return true;
+        }
+      }, "cancelled native diagnostics to exit");
+    } else {
+      const owned = await cancelCheck(
+        "Cancel.lean",
+        async () =>
+          await waitFor(running, "Lake and its descendants in the stage")
+      );
+      await waitForProcesses(owned);
+    }
     await fixture.assertSources();
     await fixture.assertStagesEmpty();
 
