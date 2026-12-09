@@ -126,37 +126,41 @@ await test(
         trace += String(chunk);
       }
     });
-    const { tools } = await client.listTools();
-    const opener = tools.find(({ name }) => name === "lean_open_verification");
-    const {
-      ui: { resourceUri }
-    } = z
-      .object({
-        ui: z.object({
-          resourceUri: z.string()
+    if (process.platform === "linux") {
+      const { tools } = await client.listTools();
+      const opener = tools.find(
+        ({ name }) => name === "lean_open_verification"
+      );
+      const {
+        ui: { resourceUri }
+      } = z
+        .object({
+          ui: z.object({
+            resourceUri: z.string()
+          })
         })
-      })
-      .parse(opener?._meta);
-    const opened = await client.callTool({
-      name: "lean_open_verification",
-      arguments: {}
-    });
-    assert.equal(opened.isError ?? false, false);
-    assert.ok(
-      opened.content.some(
-        (item) => item.type === "text" && item.text.trim() !== ""
-      )
-    );
-    const { contents } = await client.readResource({ uri: resourceUri });
-    assert.equal(contents.length, 1);
-    const [resource] = contents;
-    assert.equal(resource?.uri, resourceUri);
-    assert.equal(resource.mimeType, "text/html;profile=mcp-app");
-    assert.ok(
-      "text" in resource &&
-        typeof resource.text === "string" &&
-        resource.text.trim() !== ""
-    );
+        .parse(opener?._meta);
+      const opened = await client.callTool({
+        name: "lean_open_verification",
+        arguments: {}
+      });
+      assert.equal(opened.isError ?? false, false);
+      assert.ok(
+        opened.content.some(
+          (item) => item.type === "text" && item.text.trim() !== ""
+        )
+      );
+      const { contents } = await client.readResource({ uri: resourceUri });
+      assert.equal(contents.length, 1);
+      const [resource] = contents;
+      assert.equal(resource?.uri, resourceUri);
+      assert.equal(resource.mimeType, "text/html;profile=mcp-app");
+      assert.ok(
+        "text" in resource &&
+          typeof resource.text === "string" &&
+          resource.text.trim() !== ""
+      );
+    }
 
     const toolchain = path.join(consumer, "fixture-toolchain");
     await mkdir(path.join(toolchain, "bin"), { recursive: true });
@@ -208,7 +212,7 @@ await test(
             if (output !== undefined) {
               assert.equal(diagnostic.output, output, directory);
             }
-            if (directory === project) {
+            if (directory === project && process.platform === "linux") {
               const proof = await checkTool(connection);
               assert.equal(proof.status, "unavailable");
               const afterProof = await checkTool(connection, "Fixture.lean");
@@ -243,12 +247,18 @@ await test(
             "Choose an existing project-relative .lean file without symlink components."
         }
       );
-      for (const result of await Promise.all([
-        checkTool(projectClient, undefined, 10_000),
-        checkTool(projectClient, "Fixture.lean", 10_000)
-      ])) {
-        assert.deepEqual(result, expected);
-      }
+      const files =
+        process.platform === "linux"
+          ? [undefined, "Fixture.lean"]
+          : ["Fixture.lean"];
+      await Promise.all(
+        files.map(async (file) => {
+          assert.deepEqual(
+            await checkTool(projectClient, file, 10_000),
+            expected
+          );
+        })
+      );
     };
     await Promise.all(
       (

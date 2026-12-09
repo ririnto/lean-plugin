@@ -112,7 +112,9 @@ A server-side timeout returns `unavailable`.
 For local editing, use elan and the [official Lean 4 extension for VS Code][editor].
 The server needs Linux isolation and the exact toolchain for verification.
 For a macOS MCP client, see [run verified checks from a Mac](docs/macos.md).
-A server process running directly on macOS returns `unavailable` for checks.
+A non-Linux server omits `lean_verify` and its report from discovery.
+It still lists `lean_diagnostics`, but cannot run the sandboxed diagnostic check.
+The server OS, not the MCP client OS, determines which tools appear.
 The server runs checks only inside the required sandbox.
 
 ## Tools
@@ -163,6 +165,8 @@ console.log(guide.contents[0].text);
 ```
 
 The server returns Markdown without running Lean or contacting GitHub.
+It does not expose the bisector, minimizers, Mathlib build or cache commands,
+or toolchain and GitHub administration as MCP tools.
 Reading a guide does not install a skill in the client.
 It does not execute the guide’s commands or verify a proof.
 The tarball includes all nine `SKILL.md` files from [leanprover/skills][skills].
@@ -199,7 +203,7 @@ Its scope also excludes the current workspace and an atomic snapshot.
 
 ## Thread verification report
 
-To see the report, open **Lean verification** in a thread.
+On a Linux server, open **Lean verification** in a thread to see the report.
 The MCP Apps host must support thread entrypoints.
 Its initialization response must include the `serverTools` capability.
 Select **Verify** to run `lean_verify` and see its status and output in that tab.

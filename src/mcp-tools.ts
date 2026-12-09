@@ -34,12 +34,6 @@ export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
       ]
     }));
   };
-  registerDocument(
-    "lean-verification",
-    verificationResourceUri,
-    new URL("../assets/verification.html", import.meta.url),
-    { title: "Lean verification", mimeType: verificationMimeType }
-  );
   for (const [name, description] of Object.entries({
     "lean-bisect": "Bisect Lean toolchains to locate regressions.",
     "lean-mwe": "Reduce a Lean error to a minimal working example.",
@@ -59,6 +53,35 @@ export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
     );
   }
 
+  server.registerTool(
+    "lean_diagnostics",
+    {
+      description:
+        "Elaborate one project-relative Lean source file in the approved Lake workspace. A successful result is not proof verification. The Lake diagnostics phase has a fixed 120-second limit. Set the client timeout to also cover workspace copying and the Lean version probe.",
+      title: "Check Lean file diagnostics",
+      inputSchema: z.strictObject({
+        file: z
+          .string()
+          .min(1)
+          .describe(
+            "Path to a .lean file relative to the approved project root."
+          )
+      }),
+      outputSchema: resultSchema
+    },
+    async ({ file }, { mcpReq }) =>
+      toolResult(await check({ kind: "diagnostics", file }, mcpReq.signal))
+  );
+
+  if (process.platform !== "linux") {
+    return;
+  }
+  registerDocument(
+    "lean-verification",
+    verificationResourceUri,
+    new URL("../assets/verification.html", import.meta.url),
+    { title: "Lean verification", mimeType: verificationMimeType }
+  );
   server.registerTool(
     "lean_open_verification",
     {
@@ -84,26 +107,6 @@ export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
         }
       ]
     })
-  );
-
-  server.registerTool(
-    "lean_diagnostics",
-    {
-      description:
-        "Elaborate one project-relative Lean source file in the approved Lake workspace. A successful result is not proof verification. The Lake diagnostics phase has a fixed 120-second limit. Set the client timeout to also cover workspace copying and the Lean version probe.",
-      title: "Check Lean file diagnostics",
-      inputSchema: z.strictObject({
-        file: z
-          .string()
-          .min(1)
-          .describe(
-            "Path to a .lean file relative to the approved project root."
-          )
-      }),
-      outputSchema: resultSchema
-    },
-    async ({ file }, { mcpReq }) =>
-      toolResult(await check({ kind: "diagnostics", file }, mcpReq.signal))
   );
 
   server.registerTool(

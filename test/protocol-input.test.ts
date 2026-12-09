@@ -91,7 +91,7 @@ const malformedCalls = async (request: Request) => {
     },
     {
       params: { name: "lean_verify", arguments: { file: "NotATarget.lean" } },
-      outcome: "unexpected-key"
+      outcome: process.platform === "linux" ? "unexpected-key" : "rpc-error"
     },
     {
       params: {
@@ -105,7 +105,7 @@ const malformedCalls = async (request: Request) => {
         name: "lean_open_verification",
         arguments: { file: "Fixture.lean" }
       },
-      outcome: "unexpected-key"
+      outcome: process.platform === "linux" ? "unexpected-key" : "rpc-error"
     },
     { params: { name: "lean_verify", arguments: "" }, outcome: "rpc-error" },
     { params: { name: "lean_verify", arguments: 42 }, outcome: "rpc-error" },
@@ -134,14 +134,19 @@ const malformedCalls = async (request: Request) => {
 
 const verifyWithoutArguments = async (request: Request) => {
   const verification = await request("tools/call", { name: "lean_verify" });
-  assert.equal(verification.error, undefined);
-  assert.equal(
-    z
-      .object({ status: z.string() })
-      .parse(JSON.parse(toolError.parse(verification.result).content[0].text))
-      .status,
-    "unavailable"
-  );
+  if (process.platform === "linux") {
+    assert.equal(verification.error, undefined);
+    assert.equal(
+      z
+        .object({ status: z.string() })
+        .parse(JSON.parse(toolError.parse(verification.result).content[0].text))
+        .status,
+      "unavailable"
+    );
+  } else {
+    assert.equal(verification.error?.code, -32_602);
+    assert.equal(verification.result, undefined);
+  }
   const ping = await request("ping", {});
   assert.equal(ping.error, undefined);
   assert.deepEqual(ping.result, {});
