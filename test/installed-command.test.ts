@@ -32,6 +32,38 @@ await test(
           z.object({ status: z.string() }).parse(structuredContent).status,
           "unavailable"
         );
+        const { resources } = await client.listResources();
+        const skills = resources.filter(
+          ({ mimeType }) => mimeType === "text/markdown"
+        );
+        const names = [
+          "lean-bisect",
+          "lean-mwe",
+          "lean-pr",
+          "lean-proof",
+          "lean-setup",
+          "mathlib-build",
+          "mathlib-pr",
+          "mathlib-review",
+          "nightly-testing"
+        ];
+        assert.deepEqual(skills.map(({ name }) => name).toSorted(), names);
+        await Promise.all(
+          skills.map(async ({ uri, name }) => {
+            const { contents } = await client.readResource({ uri });
+            assert.equal(contents.length, 1);
+            const [document] = contents;
+            assert.equal(document.uri, uri);
+            assert.equal(document.mimeType, "text/markdown");
+            assert.ok("text" in document && typeof document.text === "string");
+            assert.ok(
+              document.text.startsWith(
+                `---\nname: ${name === "lean-setup" ? "lean4-setup" : name}\n`
+              )
+            );
+            assert.match(document.text, /\n# \S/u);
+          })
+        );
         assert.deepEqual(await client.ping(), {});
       }
     );

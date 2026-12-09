@@ -89,6 +89,24 @@ const malformedCalls = async (request: Request) => {
       params: { name: "lean_diagnostics", arguments: { file: 42 } },
       outcome: "tool-error"
     },
+    {
+      params: { name: "lean_verify", arguments: { file: "NotATarget.lean" } },
+      outcome: "unexpected-key"
+    },
+    {
+      params: {
+        name: "lean_diagnostics",
+        arguments: { file: "Fixture.lean", project: "other" }
+      },
+      outcome: "unexpected-key"
+    },
+    {
+      params: {
+        name: "lean_open_verification",
+        arguments: { file: "Fixture.lean" }
+      },
+      outcome: "unexpected-key"
+    },
     { params: { name: "lean_verify", arguments: "" }, outcome: "rpc-error" },
     { params: { name: "lean_verify", arguments: 42 }, outcome: "rpc-error" },
     { params: { name: "unknown_tool", arguments: {} }, outcome: "rpc-error" }
@@ -97,15 +115,17 @@ const malformedCalls = async (request: Request) => {
     checked = (async () => {
       await previous;
       const reply = await request("tools/call", params);
-      if (outcome === "tool-error") {
+      if (outcome === "rpc-error") {
+        assert.equal(reply.error?.code, -32_602);
+        assert.equal(reply.result, undefined);
+      } else {
         assert.equal(reply.error, undefined);
         assert.match(
           toolError.parse(reply.result).content[0].text,
-          /Input validation error: .*lean_diagnostics: file:/u
+          outcome === "tool-error"
+            ? /Input validation error: .*lean_diagnostics: file:/u
+            : /Input validation error:/u
         );
-      } else {
-        assert.equal(reply.error?.code, -32_602);
-        assert.equal(reply.result, undefined);
       }
     })();
   }
