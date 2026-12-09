@@ -9,6 +9,8 @@ const profile = `(version 1)
 (deny appleevent-send)
 (deny mach-lookup)
 (deny mach-register)
+;; /bin/sh reads the system shell selection on macOS 15.
+(allow file-read* (literal "/private/var/select/sh"))
 (allow file-read-metadata (path-ancestors (param "WORK")) (path-ancestors (param "TOOLCHAIN")))
 (allow file-read* file-map-executable (subpath "/System/Library") (subpath "/usr/lib") (subpath "/usr/bin") (subpath "/bin") (subpath (param "TOOLCHAIN")) (subpath (param "WORK")))
 ;; Lean uses fork/exec. Keep its children in the group owned by runPhase.
