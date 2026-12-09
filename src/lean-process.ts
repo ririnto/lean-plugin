@@ -50,7 +50,7 @@ export const runPhase = async (
     executable,
     args,
     outputSuffix = "",
-    bubblewrapStatus = false,
+    sandboxStatus,
     cwd,
     env = {}
   }: {
@@ -58,7 +58,7 @@ export const runPhase = async (
     executable: string;
     args: readonly string[];
     outputSuffix?: string;
-    bubblewrapStatus?: boolean;
+    sandboxStatus?: "bubblewrap" | "macOS";
     cwd?: string;
     env?: NodeJS.ProcessEnv;
   },
@@ -77,7 +77,12 @@ export const runPhase = async (
     detached: true,
     env,
     cwd,
-    stdio: ["ignore", "pipe", "pipe", bubblewrapStatus ? "pipe" : "ignore"]
+    stdio: [
+      "ignore",
+      "pipe",
+      "pipe",
+      sandboxStatus === undefined ? "ignore" : "pipe"
+    ]
   });
   const capture = createOutputCapture({
     collectDiagnostics: ["lake check", "lake diagnostics"].includes(phase),
@@ -163,7 +168,7 @@ export const runPhase = async (
       : `${phase} exited ${resultCode} (${elapsed} ms)`
   );
   const sandboxStartupFailed = [
-    bubblewrapStatus,
+    sandboxStatus !== undefined,
     resultCode !== null,
     resultCode !== 0,
     !status
@@ -183,7 +188,7 @@ export const runPhase = async (
       phase === "lean version",
       sandboxStartupFailed
     ].every(Boolean)
-      ? `Bubblewrap could not start the Linux sandbox.\n${stderr.split("\n", 1).join("")}`.trimEnd()
+      ? `${sandboxStatus === "macOS" ? "The macOS sandbox could not start Lean." : "Bubblewrap could not start the Linux sandbox."}\n${stderr.split("\n", 1).join("")}`.trimEnd()
       : null,
     timeoutNotice,
     output

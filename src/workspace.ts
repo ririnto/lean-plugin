@@ -103,7 +103,7 @@ export const withStagedWorkspace = async <T>(
   { project, source }: { project: string; source: string | null },
   signal: AbortSignal,
   use: (workspace: { copy: string; digest: string | null }) => Promise<T>
-): Promise<T> => {
+): Promise<T | null> => {
   signal.throwIfAborted();
   const staging = await mkdtemp("/tmp/lean-plugin-");
   try {
@@ -111,16 +111,40 @@ export const withStagedWorkspace = async <T>(
     await cp(project, copy, {
       recursive: true,
       verbatimSymlinks: true,
-      filter: (entry) => {
+      force: false,
+      errorOnExist: true,
+      filter: async (entry, destination) => {
         signal.throwIfAborted();
-        return !path.relative(project, entry).split(path.sep).includes(".git");
+        if (path.relative(project, entry).split(path.sep).includes(".git")) {
+          return false;
+        }
+        // cp merges directories by default, even with errorOnExist.
+        if (
+          process.platform === "darwin" &&
+          (await lstat(destination).catch((error: unknown) => {
+            if (
+              error instanceof Error &&
+              "code" in error &&
+              error.code === "ENOENT"
+            ) {
+              return null;
+            }
+            throw error;
+          }))
+        ) {
+          throw new Error("Workspace names collide on the staging filesystem.");
+        }
+        return true;
       }
     });
     let digest: string | null = null;
-    if (source !== null && process.env.LEAN_PLUGIN_DIAGNOSTICS_SHA256 === "1") {
+    if (source !== null) {
       const relative = path.relative("/project", source);
-      try {
-        if ((await canonicalSource(copy, relative)) === source) {
+      if ((await canonicalSource(copy, relative)) !== source) {
+        return null;
+      }
+      if (process.env.LEAN_PLUGIN_DIAGNOSTICS_SHA256 === "1") {
+        try {
           signal.throwIfAborted();
           await using file = await open(
             path.join(copy, relative),
@@ -149,10 +173,10 @@ export const withStagedWorkspace = async <T>(
               digest = hash.digest("hex");
             }
           }
+        } catch {
+          signal.throwIfAborted();
+          digest = null;
         }
-      } catch {
-        signal.throwIfAborted();
-        digest = null;
       }
     }
     return await use({ copy, digest });

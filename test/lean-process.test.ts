@@ -15,7 +15,7 @@ await test("a phase distinguishes an exit status from sandbox startup failure", 
         {
           phase: "lean version",
           executable: "/bin/sh",
-          bubblewrapStatus: true,
+          sandboxStatus: "bubblewrap",
           args: [
             "-c",
             `${reportsExit ? "printf '{\"exit-code\":7}\\n' >&3;" : ""} printf 'fixture failure\\n' >&2; exit 7`
@@ -39,7 +39,7 @@ await test(
       {
         phase: "lake diagnostics",
         executable: "/bin/sh",
-        args: ["-c", "sleep 6 >/dev/null 2>&1 & echo $!"]
+        args: ["-c", "sleep 60 >/dev/null 2>&1 & echo $!"]
       },
       { signal: context.signal, clock: globalThis }
     );

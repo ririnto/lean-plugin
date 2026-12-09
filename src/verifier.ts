@@ -41,7 +41,7 @@ const runSandboxPhase = async (
     {
       phase,
       executable: bubblewrap,
-      bubblewrapStatus: true,
+      sandboxStatus: "bubblewrap",
       args: ["--json-status-fd", "3", ...args],
       outputSuffix
     },
@@ -172,13 +172,19 @@ const probeProofSandbox = async (
   return result;
 };
 
+const invalidSource: Result = {
+  status: "invalid_input",
+  output:
+    "Choose an existing project-relative .lean file without symlink components."
+};
+
 const checkPackage = async (
   project: string,
   source: string | null,
   signal: AbortSignal,
   lake: (copy: string, outputSuffix: string) => ReturnType<typeof runPhase>
 ): Promise<Result> =>
-  await withStagedWorkspace(
+  (await withStagedWorkspace(
     { project, source },
     signal,
     async ({ copy, digest }) => {
@@ -196,7 +202,7 @@ const checkPackage = async (
       }
       return { status, output };
     }
-  );
+  )) ?? invalidSource;
 
 const checkApproved = async (
   project: string,
@@ -277,11 +283,6 @@ const checkApproved = async (
   );
 };
 
-const invalidSource: Result = {
-  status: "invalid_input",
-  output:
-    "Choose an existing project-relative .lean file without symlink components."
-};
 const missingEnvironment: Result = {
   status: "unavailable",
   output:

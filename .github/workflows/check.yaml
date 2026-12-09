@@ -68,4 +68,4 @@ jobs:
           LEAN_PLUGIN_TOOLCHAIN: ${{ runner.temp }}/lean
         run: |
           pnpm install --frozen-lockfile
-          node --test test/consumer.test.ts test/installed-command.test.ts test/lean-process.test.ts
+          pnpm run check
