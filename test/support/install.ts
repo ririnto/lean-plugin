@@ -15,6 +15,8 @@ const pack = async (directory: string, timeout: number) => {
       "LICENSE",
       "README.md",
       "assets",
+      "docs/macos.md",
+      "examples/lean-mcp.yaml",
       "package.json",
       "pnpm-workspace.yaml",
       "src",

@@ -111,7 +111,8 @@ A server-side timeout returns `unavailable`.
 
 For local editing, use elan and the [official Lean 4 extension for VS Code][editor].
 The server needs Linux isolation and the exact toolchain for verification.
-On a host other than Linux, verification returns `unavailable`.
+For a macOS MCP client, see [run verified checks from a Mac](docs/macos.md).
+A server process running directly on macOS returns `unavailable` for checks.
 The server runs checks only inside the required sandbox.
 
 ## Tools
