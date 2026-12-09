@@ -109,7 +109,7 @@ esac
             if (!existsSync(marker)) {
               return null;
             }
-            const id = Number(await readFile(marker, "utf8"));
+            const id = Number(await readFile(marker, "utf-8"));
             return Number.isSafeInteger(id) && id > 1 ? id : null;
           }, "native diagnostics background process")
       );
