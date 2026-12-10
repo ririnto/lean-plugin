@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { addAbortListener } from "node:events";
 import { createWriteStream } from "node:fs";
+import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import { createOutputCapture } from "./verification-output.ts";
@@ -46,6 +47,30 @@ const tracePhase = (message: string) => {
   if (process.env.LEAN_PLUGIN_TRACE === "1") {
     process.stderr.write(`[lean-plugin] ${message}\n`);
   }
+};
+
+const collectStdout = (
+  stdout: Readable | null,
+  exportFile: string | undefined,
+  collect: (chunk: Buffer) => void
+) => {
+  if (stdout === null || exportFile === undefined) {
+    stdout?.on("data", collect);
+    return () => Promise.resolve();
+  }
+  const copied = pipeline(
+    stdout,
+    createWriteStream(exportFile, { flags: "wx", mode: 0o600 })
+  ).then(
+    () => ({ kind: "written" }) as const,
+    (error: unknown) => ({ kind: "failed", error }) as const
+  );
+  return async (interrupted: boolean) => {
+    const result = await copied;
+    if (!interrupted && result.kind === "failed") {
+      throw result.error;
+    }
+  };
 };
 
 export const runPhase = async (
@@ -98,17 +123,7 @@ export const runPhase = async (
   });
   const status = Buffer.alloc(1024);
   let statusLength = 0;
-  let copying: Promise<void> | undefined;
-  if (exportFile === undefined) {
-    child.stdout?.on("data", capture.stdout);
-  } else if (child.stdout !== null) {
-    copying = pipeline(
-      child.stdout,
-      createWriteStream(exportFile, { flags: "wx", mode: 0o600 })
-    );
-    // Attach a handler before waiting for the process, but still propagate write failures.
-    void copying.catch(() => {});
-  }
+  const finishStdout = collectStdout(child.stdout, exportFile, capture.stdout);
   child.stderr?.on("data", capture.stderr);
   child.stdio[3]?.on("data", (chunk: Buffer) => {
     statusLength += chunk.copy(status, statusLength);
@@ -162,11 +177,7 @@ export const runPhase = async (
   let code: number | null = null;
   try {
     code = await closed.promise;
-    if (timedOut || signal.aborted) {
-      await copying?.catch(() => {});
-    } else {
-      await copying;
-    }
+    await finishStdout(timedOut || signal.aborted);
   } finally {
     clock.clearTimeout(timeout);
     child.off("error", onError);

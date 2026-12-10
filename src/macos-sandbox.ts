@@ -97,7 +97,7 @@ export const verifyMacPackage = async (
   const manifest = await lstat(path.join(copy, "lake-manifest.json")).catch(
     () => null
   );
-  if (!manifest?.isFile()) {
+  if (manifest?.isFile() !== true) {
     return {
       code: 2,
       output:
