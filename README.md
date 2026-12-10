@@ -10,7 +10,7 @@ The package does not ship or download any of the following:
 
 ## Configure the server
 
-1. Install the official Lean 4.36.0 release for the server OS.
+1. Install the [pinned official Lean nightly][release] for the server OS.
 
    - On Linux, install Bubblewrap at `/usr/bin/bwrap`.
    - On macOS, use the [official macOS release][release].
@@ -42,11 +42,12 @@ The package does not ship or download any of the following:
        The workspace contains `lake-manifest.json`.
        It also contains either `lakefile.toml` or `lakefile.lean`.
      - Set `LEAN_PLUGIN_TOOLCHAIN` to the unpacked release for the server OS.
-       Use an absolute path such as `/opt/lean/lean-4.36.0-linux`.
+       Use an absolute path such as `/opt/lean/nightly-2026-12-09`.
        The release directory contains `bin/lean` and `bin/lake`.
    - Use distinct real paths after resolving symbolic links.
    - Neither directory can contain the other.
-   - The project's `lean-toolchain` file names a Lean version for elan.
+   - For elan, set the project’s `lean-toolchain` file to
+     `leanprover/lean4:nightly-2026-12-09`.
 
 This example uses the MCP TypeScript SDK to connect over stdio.
 It runs verification with a 300-second client timeout.
@@ -218,5 +219,5 @@ The report discards any result that arrives after you stop waiting.
 Reopen the report to run verification again.
 
 [editor]: https://marketplace.visualstudio.com/items?itemName=leanprover.lean4
-[release]: https://github.com/leanprover/lean4/releases/tag/v4.36.0
+[release]: https://github.com/leanprover/lean4-nightly/releases/tag/nightly-2026-12-09
 [skills]: https://github.com/leanprover/skills/tree/7d3da0282e7b724b07620e45cf212f2e05e19334

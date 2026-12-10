@@ -123,7 +123,7 @@ await test(
     await installPackage(fixture, 15_000);
     await writeFile(
       path.join(bin, "lean"),
-      "#!/bin/sh\nprintf 'Lean (version 4.36.0, stub)\\n'\n",
+      "#!/bin/sh\nprintf 'Lean (version 4.38.0-nightly-2026-12-09, stub)\\n'\n",
       { mode: 0o700 }
     );
     await writeFile(
@@ -208,7 +208,7 @@ esac
       async () => {
         await writeFile(
           path.join(project, "lean-toolchain"),
-          "leanprover/lean4:v4.36.0\n"
+          "leanprover/lean4:nightly-2026-12-09\n"
         );
         await writeFile(
           path.join(project, "lakefile.toml"),

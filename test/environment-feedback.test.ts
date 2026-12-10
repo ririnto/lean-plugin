@@ -103,7 +103,8 @@ await test(
     };
     const noSandbox =
       (probe === null || startup !== null) && "Bubblewrap cannot start.";
-    const badLean = "The Linux sandbox must start official Lean 4.36.0.";
+    const badLean =
+      "The Linux sandbox must start official Lean 4.38.0-nightly-2026-12-09.";
     const rows = [
       [
         "missing Bubblewrap",
@@ -153,7 +154,7 @@ await test(
             });
           };
           await expectUnavailable(
-            "#!/bin/sh\nprintf 'Lean (version 4.35.0, stub)\\n'\n"
+            "#!/bin/sh\nprintf 'Lean (version 4.38.0-nightly-2026-12-08, stub)\\n'\n"
           );
           await expectUnavailable(
             "#!/bin/sh\nprintf 'Unexpected Lean probe result.\\n' >&2\nexit 1\n"

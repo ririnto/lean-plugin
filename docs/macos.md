@@ -4,8 +4,8 @@
 
 Run the installed `lean-plugin` executable directly on the Mac.
 Set `LEAN_PLUGIN_PROJECT` to a dedicated, approved Lake project on the Mac and
-`LEAN_PLUGIN_TOOLCHAIN` to the unpacked official macOS Lean 4.36.0 release.
-For Apple silicon, use `lean-4.36.0-darwin_aarch64.tar.zst`.
+`LEAN_PLUGIN_TOOLCHAIN` to the unpacked official macOS `nightly-2026-12-09`.
+For Apple silicon, use `lean-4.38.0-nightly-2026-12-09-darwin_aarch64.tar.zst`.
 Use absolute paths; an elan shim is not an unpacked toolchain.
 
 Call `lean_diagnostics` with a project-relative path such as
@@ -23,7 +23,8 @@ A successful file diagnostic is not package proof verification.
 A macOS MCP client can run the installed server inside a local Lima Linux VM.
 The guest runs the same Bubblewrap probes, diagnostics, and kernel replay as a
 Linux installation.
-The macOS Lean toolchain alone cannot run sandboxed `lake check`.
+This adapter currently exposes `lean_verify` only on Linux, even though the
+pinned nightly also supports `lake check` on macOS.
 Reading the packaged skill resources does not require either toolchain.
 
 ## Prepare the guest
@@ -39,9 +40,9 @@ Reading the packaged skill resources does not require either toolchain.
    It does not mount host folders or forward the SSH agent or application ports.
 
 2. In the guest, install Node.js 24 or later, Git, Bubblewrap, and the unpacked
-   official Lean 4.36.0 Linux release matching the **guest** architecture.
-   For Apple silicon, use `lean-4.36.0-linux_aarch64.tar.zst`.
-   The example below uses `/opt/lean-4.36.0` for the unpacked release.
+   official Linux `nightly-2026-12-09` matching the **guest** architecture.
+   For Apple silicon, use `lean-4.38.0-nightly-2026-12-09-linux_aarch64.tar.zst`.
+   The example below uses `/opt/lean/nightly-2026-12-09` for the unpacked release.
 
 3. Pack the adapter on the Mac and copy the tarball into the guest:
 
@@ -79,7 +80,7 @@ inherit your shell's `PATH`.
       "args": [
         "shell", "--workdir", "/", "--preserve-env=false", "lean-mcp", "--",
         "env", "LEAN_PLUGIN_PROJECT=/srv/lean/example",
-        "LEAN_PLUGIN_TOOLCHAIN=/opt/lean-4.36.0",
+        "LEAN_PLUGIN_TOOLCHAIN=/opt/lean/nightly-2026-12-09",
         "/opt/lean-mcp/node_modules/.bin/lean-plugin"
       ]
     }

@@ -12,7 +12,7 @@ import {
 } from "./workspace.ts";
 
 const bubblewrap = "/usr/bin/bwrap";
-const leanVersion = "4.36.0";
+const leanVersion = "4.38.0-nightly-2026-12-09";
 const roots = [
   "/bin",
   "/lib",

@@ -28,8 +28,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes bubblewrap zstd
           curl --fail --silent --show-error --location \
-            https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.tar.zst \
+            https://github.com/leanprover/lean4-nightly/releases/download/nightly-2026-12-09/lean-4.38.0-nightly-2026-12-09-linux.tar.zst \
             --output "$RUNNER_TEMP/lean.tar.zst"
+          echo "4d9fa9c075a45b5d0f7f91e95e67361755c1a59058cf94729b4c987cdc2e23e0  $RUNNER_TEMP/lean.tar.zst" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/lean"
           tar --extract --zstd --file "$RUNNER_TEMP/lean.tar.zst" \
             --directory "$RUNNER_TEMP/lean" --strip-components=1
@@ -64,10 +65,10 @@ jobs:
       - name: Install the official macOS ARM64 toolchain for native diagnostics
         run: |-
           curl --fail --silent --show-error --location \
-            https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-darwin_aarch64.tar.zst \
+            https://github.com/leanprover/lean4-nightly/releases/download/nightly-2026-12-09/lean-4.38.0-nightly-2026-12-09-darwin_aarch64.tar.zst \
             --output "$RUNNER_TEMP/lean.tar.zst"
           cd "$RUNNER_TEMP"
-          echo '49acada8749ad1343eff1224a3d2510ac61ed53363d37b5e738e8c587e7deabd  lean.tar.zst' | shasum -a 256 -c -
+          echo '2161e7d31c514814c2cf802fa39a7b34ed4f721f2ba683dc3860d5eb025fa48d  lean.tar.zst' | shasum -a 256 -c -
           mkdir lean
           zstd -dc lean.tar.zst | tar -xf - --directory lean --strip-components=1
       - name: Check installed native diagnostics and skill resources

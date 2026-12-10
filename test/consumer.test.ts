@@ -77,7 +77,8 @@ await test(
         [path.join(home, "Fixture.lean")]: validProof,
         [manifest]:
           '{"version":"1.2.0","packagesDir":".lake/packages","packages":[],"name":"Fixture","lakeDir":".lake"}\n',
-        [path.join(project, "lean-toolchain")]: "leanprover/lean4:v4.36.0\n",
+        [path.join(project, "lean-toolchain")]:
+          "leanprover/lean4:nightly-2026-12-09\n",
         [path.join(project, "lakefile.toml")]:
           'name = "Fixture"\ndefaultTargets = ["Fixture"]\n\n[[lean_lib]]\nname = "Fixture"\n'
       }).map(async ([file, contents]) => {
@@ -301,7 +302,7 @@ await test(
         await mkdir(path.join(stub, "bin"), { recursive: true });
         await Promise.all(
           Object.entries({
-            lean: "#!/bin/sh\nprintf 'Lean (version 4.36.0, stub)\\n'\n",
+            lean: "#!/bin/sh\nprintf 'Lean (version 4.38.0-nightly-2026-12-09, stub)\\n'\n",
             lake: "#!/bin/sh\ncase \"$*\" in\n  check|'lean /project/Fixture.lean') test -f /project/Fixture.lean && printf 'separate project checked\\n' ;;\n  *) exit 1 ;;\nesac\n"
           }).map(async ([name, script]) => {
             await writeFile(path.join(stub, "bin", name), script, {
