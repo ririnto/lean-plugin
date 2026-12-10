@@ -36,7 +36,7 @@ const passed = {
 
 await test(
   "the packaged verification report follows the MCP Apps host lifecycle",
-  { timeout: 60_000 },
+  { concurrency: false, timeout: 60_000 },
   async (context) => {
     const skip = reportSkip;
     await using cleanup = new AsyncDisposableStack();
@@ -140,41 +140,39 @@ await test(
         );
       }
     );
-    const checkLongVerification =
-      (color: "light" | "dark") => async (subtest: TestContext) => {
-        const { page, frame, host, trace, verify, waitForStatus } = await open(
-          subtest,
-          { colorScheme: color }
+    await Promise.all(
+      (["light", "dark"] as const).map(async (color) => {
+        await scenario(
+          `a long verification stays pending in ${color} mode`,
+          async (subtest) => {
+            const { page, frame, host, trace, verify, waitForStatus } =
+              await open(subtest, { colorScheme: color });
+            await page.clock.fastForward(31_000);
+            await waitForStatus(
+              "Verification is still running after 30 seconds."
+            );
+            await page.clock.fastForward(660_000);
+            assert.ok(await verify.isDisabled());
+            await verify.dispatchEvent("click");
+            await verify.dispatchEvent("click");
+            await host.send({ id: "ping", method: "ping" });
+            assert.equal(await trace.getAttribute("data-calls"), "1");
+            const screenshots = process.env.LEAN_PLUGIN_REPORT_SCREENSHOTS;
+            if (screenshots !== undefined) {
+              await page.locator("iframe").screenshot({
+                path: path.join(screenshots, `verification-notice-${color}.png`)
+              });
+            }
+            await host.send(passed);
+            await waitForStatus("Verification passed.");
+            assert.equal(
+              await frame.locator("pre").textContent(),
+              "Lake check passed."
+            );
+            assert.ok(await verify.isEnabled());
+          }
         );
-        await page.clock.fastForward(31_000);
-        await waitForStatus("Verification is still running after 30 seconds.");
-        await page.clock.fastForward(660_000);
-        assert.ok(await verify.isDisabled());
-        await verify.dispatchEvent("click");
-        await verify.dispatchEvent("click");
-        await host.send({ id: "ping", method: "ping" });
-        assert.equal(await trace.getAttribute("data-calls"), "1");
-        const screenshots = process.env.LEAN_PLUGIN_REPORT_SCREENSHOTS;
-        if (screenshots !== undefined) {
-          await page.locator("iframe").screenshot({
-            path: path.join(screenshots, `verification-notice-${color}.png`)
-          });
-        }
-        await host.send(passed);
-        await waitForStatus("Verification passed.");
-        assert.equal(
-          await frame.locator("pre").textContent(),
-          "Lake check passed."
-        );
-        assert.ok(await verify.isEnabled());
-      };
-    await scenario(
-      "a long verification stays pending in light mode",
-      checkLongVerification("light")
-    );
-    await scenario(
-      "a long verification stays pending in dark mode",
-      checkLongVerification("dark")
+      })
     );
     await scenario(
       "stopping a wait ignores its old result and requires reopening",
@@ -295,33 +293,33 @@ await test(
         assert.ok(await verify.isEnabled());
       }
     );
-    const checkClosedConnection =
-      (action: "teardown" | "pagehide") => async (subtest: TestContext) => {
-        const { page, frame, host, status, trace, verify, waitForStatus } =
-          await open(subtest);
-        await (action === "teardown"
-          ? host.send({ id: "teardown", method: "ui/resource-teardown" })
-          : frame
-              .locator("body")
-              .evaluate("window.dispatchEvent(new Event('pagehide'))"));
-        await waitForStatus("Connection to the MCP Apps host closed.");
-        await page.clock.fastForward(660_000);
-        await host.send(passed);
-        await verify.dispatchEvent("click");
-        assert.equal(
-          await status.textContent(),
-          "Connection to the MCP Apps host closed."
-        );
-        assert.ok(await verify.isDisabled());
-        assert.equal(await trace.getAttribute("data-calls"), "1");
-      };
-    await scenario(
-      "teardown closes a pending verification",
-      checkClosedConnection("teardown")
-    );
-    await scenario(
-      "pagehide closes a pending connection",
-      checkClosedConnection("pagehide")
+    await Promise.all(
+      (
+        [
+          ["teardown", "teardown closes a pending verification"],
+          ["pagehide", "pagehide closes a pending connection"]
+        ] as const
+      ).map(async ([action, name]) => {
+        await scenario(name, async (subtest) => {
+          const { page, frame, host, status, trace, verify, waitForStatus } =
+            await open(subtest);
+          await (action === "teardown"
+            ? host.send({ id: "teardown", method: "ui/resource-teardown" })
+            : frame
+                .locator("body")
+                .evaluate("window.dispatchEvent(new Event('pagehide'))"));
+          await waitForStatus("Connection to the MCP Apps host closed.");
+          await page.clock.fastForward(660_000);
+          await host.send(passed);
+          await verify.dispatchEvent("click");
+          assert.equal(
+            await status.textContent(),
+            "Connection to the MCP Apps host closed."
+          );
+          assert.ok(await verify.isDisabled());
+          assert.equal(await trace.getAttribute("data-calls"), "1");
+        });
+      })
     );
   }
 );
