@@ -59,8 +59,8 @@ await test(
     const noSandbox = sandboxSkip();
     const proofSkip =
       LEAN_PLUGIN_TOOLCHAIN === ""
-        ? "Lean checks require Linux and LEAN_PLUGIN_TOOLCHAIN."
-        : noSandbox;
+        ? "Lean checks require LEAN_PLUGIN_TOOLCHAIN."
+        : process.platform === "linux" && noSandbox;
     const nativeDiagnostics =
       process.platform === "darwin" && LEAN_PLUGIN_TOOLCHAIN !== "";
     const home = await realpath(consumer);
@@ -135,42 +135,37 @@ await test(
         trace += String(chunk);
       }
     });
-    if (process.platform === "linux") {
-      const { tools } = await client.listTools();
-      const opener = tools.find(
-        ({ name }) => name === "lean_open_verification"
-      );
-      const {
-        ui: { resourceUri }
-      } = z
-        .object({
-          ui: z.object({
-            resourceUri: z.string()
-          })
+    const { tools } = await client.listTools();
+    const opener = tools.find(({ name }) => name === "lean_open_verification");
+    const {
+      ui: { resourceUri }
+    } = z
+      .object({
+        ui: z.object({
+          resourceUri: z.string()
         })
-        .parse(opener?._meta);
-      const opened = await client.callTool({
-        name: "lean_open_verification",
-        arguments: {}
-      });
-      assert.equal(opened.isError ?? false, false);
-      assert.ok(
-        opened.content.some(
-          (item) => item.type === "text" && item.text.trim() !== ""
-        )
-      );
-      const { contents } = await client.readResource({ uri: resourceUri });
-      assert.equal(contents.length, 1);
-      const [resource] = contents;
-      assert.equal(resource?.uri, resourceUri);
-      assert.equal(resource.mimeType, "text/html;profile=mcp-app");
-      assert.ok(
-        "text" in resource &&
-          typeof resource.text === "string" &&
-          resource.text.trim() !== ""
-      );
-    }
-
+      })
+      .parse(opener?._meta);
+    const opened = await client.callTool({
+      name: "lean_open_verification",
+      arguments: {}
+    });
+    assert.equal(opened.isError ?? false, false);
+    assert.ok(
+      opened.content.some(
+        (item) => item.type === "text" && item.text.trim() !== ""
+      )
+    );
+    const { contents } = await client.readResource({ uri: resourceUri });
+    assert.equal(contents.length, 1);
+    const [resource] = contents;
+    assert.equal(resource?.uri, resourceUri);
+    assert.equal(resource.mimeType, "text/html;profile=mcp-app");
+    assert.ok(
+      "text" in resource &&
+        typeof resource.text === "string" &&
+        resource.text.trim() !== ""
+    );
     const toolchain = path.join(consumer, "fixture-toolchain");
     await mkdir(path.join(toolchain, "bin"), { recursive: true });
     await Promise.all(
@@ -221,7 +216,7 @@ await test(
             if (output !== undefined) {
               assert.equal(diagnostic.output, output, directory);
             }
-            if (directory === project && process.platform === "linux") {
+            if (directory === project) {
               const proof = await checkTool(connection);
               assert.equal(proof.status, "unavailable");
               const afterProof = await checkTool(connection, "Fixture.lean");
@@ -256,12 +251,8 @@ await test(
             "Choose an existing project-relative .lean file without symlink components."
         }
       );
-      const files =
-        process.platform === "linux"
-          ? [undefined, "Fixture.lean"]
-          : ["Fixture.lean"];
       await Promise.all(
-        files.map(async (file) => {
+        [undefined, "Fixture.lean"].map(async (file) => {
           assert.deepEqual(
             await checkTool(projectClient, file, 10_000),
             expected
@@ -389,7 +380,7 @@ await test(
     await cleanup.disposeAsync();
     assert.equal(
       trace.split("[lean-plugin] lean version started").length - 1,
-      proofSkip === false ? 4 : 2 * Number(nativeDiagnostics)
+      proofSkip === false ? 4 + Number(nativeDiagnostics) : 0
     );
   }
 );

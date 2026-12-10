@@ -210,7 +210,7 @@ const checkApproved = async (
   source: string | null,
   signal: AbortSignal
 ): Promise<Result> => {
-  if (process.platform === "darwin" && source !== null) {
+  if (process.platform === "darwin") {
     const probe = await runMacPhase(toolchain, signal, {
       phase: "lean version"
     });
@@ -228,12 +228,13 @@ const checkApproved = async (
       source,
       signal,
       async (copy, outputSuffix) =>
-        await runMacPhase(toolchain, signal, {
-          phase: "lake diagnostics",
-          copy,
-          source,
-          outputSuffix
-        })
+        await runMacPhase(
+          toolchain,
+          signal,
+          source === null
+            ? { phase: "lake check", copy }
+            : { phase: "lake diagnostics", copy, source, outputSuffix }
+        )
     );
   }
   const namespace = await namespaceArgs(toolchain);
@@ -306,8 +307,7 @@ export const runLean = async (
     result = invalidSource;
   } else if (path.isAbsolute(projectInput)) {
     const environmentReady =
-      (process.platform === "linux" ||
-        (process.platform === "darwin" && operation.kind === "diagnostics")) &&
+      (process.platform === "linux" || process.platform === "darwin") &&
       path.isAbsolute(toolchainInput);
     try {
       const project = await realpath(projectInput);

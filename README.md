@@ -115,9 +115,8 @@ A server-side timeout returns `unavailable`.
 For local editing, use elan and the [official Lean 4 extension for VS Code][editor].
 The server needs Linux isolation and the exact toolchain for verification.
 For a macOS MCP client, see [run verified checks from a Mac](docs/macos.md).
-A non-Linux server omits `lean_verify` and its report from discovery.
-macOS runs `lean_diagnostics` locally, without a Linux VM.
-Servers on other non-Linux platforms provide only the skill resources.
+Both Linux and macOS expose the verification report and run `lean_verify`.
+Other platforms provide only the skill resources.
 The server OS, not the MCP client OS, determines which tools appear.
 The server runs checks only inside the required sandbox.
 
@@ -207,7 +206,7 @@ Its scope also excludes the current workspace and an atomic snapshot.
 
 ## Thread verification report
 
-On a Linux server, open **Lean verification** in a thread to see the report.
+On Linux or macOS, open **Lean verification** in a thread to see the report.
 The MCP Apps host must support thread entrypoints.
 Its initialization response must include the `serverTools` capability.
 Select **Verify** to run `lean_verify` and see its status and output in that tab.

@@ -71,7 +71,7 @@ jobs:
           echo '2161e7d31c514814c2cf802fa39a7b34ed4f721f2ba683dc3860d5eb025fa48d  lean.tar.zst' | shasum -a 256 -c -
           mkdir lean
           zstd -dc lean.tar.zst | tar -xf - --directory lean --strip-components=1
-      - name: Check installed native diagnostics and skill resources
+      - name: Check installed native verification, diagnostics and skill resources
         env:
           LEAN_PLUGIN_TOOLCHAIN: ${{ runner.temp }}/lean
         run: |

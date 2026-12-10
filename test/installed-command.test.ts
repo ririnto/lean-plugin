@@ -27,19 +27,12 @@ await test(
           const { tools } = await client.listTools();
           const names = new Set(tools.map(({ name }) => name));
           assert.ok(names.has("lean_diagnostics"));
-          assert.equal(names.has("lean_verify"), process.platform === "linux");
-          assert.equal(
-            names.has("lean_open_verification"),
-            process.platform === "linux"
-          );
-          const { isError, structuredContent } = await client.callTool(
-            process.platform === "linux"
-              ? { name: "lean_verify", arguments: {} }
-              : {
-                  name: "lean_diagnostics",
-                  arguments: { file: "Fixture.lean" }
-                }
-          );
+          assert.ok(names.has("lean_verify"));
+          assert.ok(names.has("lean_open_verification"));
+          const { isError, structuredContent } = await client.callTool({
+            name: "lean_verify",
+            arguments: {}
+          });
           assert.equal(isError, true);
           assert.equal(
             z.object({ status: z.string() }).parse(structuredContent).status,
@@ -51,7 +44,7 @@ await test(
         const { resources } = await client.listResources();
         assert.equal(
           resources.some(({ uri }) => uri === "ui://lean-plugin/verification"),
-          process.platform === "linux"
+          process.platform === "linux" || process.platform === "darwin"
         );
         const skills = resources.filter(
           ({ mimeType }) => mimeType === "text/markdown"

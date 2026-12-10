@@ -1,6 +1,6 @@
 # Run Lean diagnostics and verification from a Mac
 
-## Native file diagnostics
+## Native file diagnostics and package verification
 
 Run the installed `lean-plugin` executable directly on the Mac.
 Set `LEAN_PLUGIN_PROJECT` to a dedicated, approved Lake project on the Mac and
@@ -18,13 +18,14 @@ Use native diagnostics on approved code. A macOS process group is not a Linux
 PID namespace. Use the VM for an additional isolation boundary.
 A successful file diagnostic is not package proof verification.
 
-## Package verification with Linux
+For a package check, call `lean_verify` with `{}` or select **Verify** in the
+report. Prepare the manifest and dependencies first; the check runs offline.
+
+## Optional Linux VM
 
 A macOS MCP client can run the installed server inside a local Lima Linux VM.
 The guest runs the same Bubblewrap probes, diagnostics, and kernel replay as a
 Linux installation.
-This adapter currently exposes `lean_verify` only on Linux, even though the
-pinned nightly also supports `lake check` on macOS.
 Reading the packaged skill resources does not require either toolchain.
 
 ## Prepare the guest
@@ -42,7 +43,7 @@ Reading the packaged skill resources does not require either toolchain.
 2. In the guest, install Node.js 24 or later, Git, Bubblewrap, and the unpacked
    official Linux `nightly-2026-12-09` matching the **guest** architecture.
    For Apple silicon, use `lean-4.38.0-nightly-2026-12-09-linux_aarch64.tar.zst`.
-   The example below uses `/opt/lean/nightly-2026-12-09` for the unpacked release.
+   Unpack the release to `/opt/lean/nightly-2026-12-09` for this example.
 
 3. Pack the adapter on the Mac and copy the tarball into the guest:
 

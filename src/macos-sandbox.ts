@@ -25,6 +25,7 @@ export const runMacPhase = async (
   signal: AbortSignal,
   task:
     | { phase: "lean version" }
+    | { phase: "lake check"; copy: string }
     | {
         phase: "lake diagnostics";
         copy: string;
@@ -33,7 +34,7 @@ export const runMacPhase = async (
       }
 ) => {
   const diagnostics = task.phase === "lake diagnostics";
-  const cwd = diagnostics ? task.copy : "/";
+  const cwd = task.phase === "lean version" ? "/" : task.copy;
   return await runPhase(
     {
       phase: task.phase,
@@ -50,7 +51,7 @@ export const runMacPhase = async (
         "-D",
         `TOOLCHAIN=${toolchain}`,
         "-D",
-        `WORK=${diagnostics ? cwd : "/dev/null"}`,
+        `WORK=${task.phase === "lean version" ? "/dev/null" : cwd}`,
         "-p",
         profile,
         "/bin/sh",
@@ -58,13 +59,15 @@ export const runMacPhase = async (
         // Only the launcher can write the status FD. 126/127 mean exec failed.
         `"$@" 3>&-; code=$?; case "$code" in 126|127) ;; *) printf '{"exit-code":%d}\\n' "$code" >&3;; esac; exit "$code"`,
         "lean-plugin",
-        ...(diagnostics
-          ? [
-              path.join(toolchain, "bin/lake"),
-              "lean",
-              path.join(cwd, path.relative("/project", task.source))
-            ]
-          : [path.join(toolchain, "bin/lean"), "--version"])
+        ...(task.phase === "lake check"
+          ? [path.join(toolchain, "bin/lake"), "check"]
+          : diagnostics
+            ? [
+                path.join(toolchain, "bin/lake"),
+                "lean",
+                path.join(cwd, path.relative("/project", task.source))
+              ]
+            : [path.join(toolchain, "bin/lean"), "--version"])
       ],
       outputSuffix: diagnostics ? task.outputSuffix : ""
     },
