@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { once } from "node:events";
 import {
   mkdir,
   mkdtemp,
@@ -10,7 +9,6 @@ import {
   symlink,
   writeFile
 } from "node:fs/promises";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -355,27 +353,6 @@ await test(
       "accepts a valid proof",
       { skip: proofSkip },
       async () => {
-        await using server =
-          process.platform === "darwin"
-            ? createServer((_request, response) => {
-                response.end("test endpoint");
-              })
-            : undefined;
-        if (server !== undefined) {
-          server.listen(0, "127.0.0.1");
-          await once(server, "listening");
-          const address = server.address();
-          assert.ok(address !== null && typeof address !== "string");
-          await writeFile(
-            fixture,
-            `${validProof}
-#eval do
-  let result ← IO.Process.output { cmd := "/usr/bin/curl", args := #["--silent", "--max-time", "2", "http://127.0.0.1:${address.port}"] }
-  unless result.exitCode == 7 do
-    throw (IO.userError s!"Expected network denial, got curl exit {result.exitCode}")
-`
-          );
-        }
         const result = await checkTool(client);
         assert.equal(result.status, "passed", result.output);
         assert.match(result.output, /Lean default kernel accepts/u);
@@ -392,6 +369,24 @@ await test(
       }
     );
     await context.test(
+      "declines a linked macOS Lake build directory",
+      {
+        skip:
+          !nativeDiagnostics && "Requires the official macOS Lean toolchain."
+      },
+      async () => {
+        const linked = path.join(project, ".lake");
+        await symlink(home, linked, "dir");
+        try {
+          const result = await checkTool(client);
+          assert.equal(result.status, "unavailable", result.output);
+          assert.match(result.output, /ordinary \.lake directory/u);
+        } finally {
+          await rm(linked);
+        }
+      }
+    );
+    await context.test(
       "reports a missing Lake manifest after the Lean probe",
       { skip: proofSkip },
       async () => {
@@ -404,7 +399,7 @@ await test(
     await cleanup.disposeAsync();
     assert.equal(
       trace.split("[lean-plugin] lean version started").length - 1,
-      proofSkip === false ? 4 + Number(nativeDiagnostics) : 0
+      proofSkip === false ? 4 + 2 * Number(nativeDiagnostics) : 0
     );
   }
 );

@@ -97,7 +97,9 @@ npm run verify-lean
 
 Lean core and Std are the verified default.
 Mathlib support through the offline MCP is unverified.
-The server runs Lake without network access.
+Linux checks and macOS file diagnostics run without network access.
+On macOS, `lean_verify` uses Lake’s own Seatbelt sandbox without an outer
+adapter sandbox. Lake can access the network while resolving dependencies.
 See [what the check copies](#what-a-verification-result-covers).
 A populated `.lake/packages` alone does not verify dependency resolution.
 A build cache alone does not verify dependency resolution either.
@@ -119,7 +121,7 @@ See [macOS setup](docs/macos.md) for a native configuration and a VM option.
 Both Linux and macOS expose the verification report and run `lean_verify`.
 Other platforms provide only the skill resources.
 The server OS, not the MCP client OS, determines which tools appear.
-The server runs checks only inside the required sandbox.
+The server does not disable the sandbox for proof verification.
 
 ## Tools
 

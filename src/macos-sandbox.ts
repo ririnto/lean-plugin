@@ -1,7 +1,7 @@
-import { lstat, mkdtempDisposable, realpath } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import path from "node:path";
 
-import { lakeCheckTimeout, runPhase } from "./lean-process.ts";
+import { runPhase } from "./lean-process.ts";
 
 const profile = `(version 1)
 (deny default)
@@ -27,12 +27,6 @@ export const runMacPhase = async (
   task:
     | { phase: "lean version" }
     | {
-        phase: "lake check";
-        copy: string;
-        exportFile: string;
-        deadline: number;
-      }
-    | {
         phase: "lake diagnostics";
         copy: string;
         source: string;
@@ -42,9 +36,7 @@ export const runMacPhase = async (
   const diagnostics = task.phase === "lake diagnostics";
   const cwd = task.phase === "lean version" ? "/" : task.copy;
   let command = [path.join(toolchain, "bin/lean"), "--version"];
-  if (task.phase === "lake check") {
-    command = [path.join(toolchain, "bin/lake"), "check"];
-  } else if (diagnostics) {
+  if (diagnostics) {
     command = [
       path.join(toolchain, "bin/lake"),
       "lean",
@@ -61,8 +53,7 @@ export const runMacPhase = async (
         PATH: `${toolchain}/bin:/usr/bin:/bin`,
         HOME: cwd,
         TMPDIR: cwd,
-        LAKE_NO_CACHE: "1",
-        ...(task.phase === "lake check" ? { LAKE_CHECK_EXPORT: "1" } : {})
+        LAKE_NO_CACHE: "1"
       },
       args: [
         "-D",
@@ -78,67 +69,57 @@ export const runMacPhase = async (
         "lean-plugin",
         ...command
       ],
-      outputSuffix: diagnostics ? task.outputSuffix : "",
-      ...(task.phase === "lake check"
-        ? { exportFile: task.exportFile, deadline: task.deadline }
-        : {})
+      outputSuffix: diagnostics ? task.outputSuffix : ""
     },
     { signal, clock: globalThis }
   );
 };
 
-// Seatbelt cannot apply a second profile to the same process. Export in the
-// adapter's offline sandbox, then let Lake sandbox its own kernel checker.
 export const verifyMacPackage = async (
   toolchain: string,
   copy: string,
   signal: AbortSignal
 ) => {
-  const manifest = await lstat(path.join(copy, "lake-manifest.json")).catch(
-    () => null
+  // Lake grants write access to the canonical .lake directory. Keep that grant
+  // inside the disposable copy, even when the approved project uses links.
+  const lakeDir = await lstat(path.join(copy, ".lake")).catch(
+    (error: unknown) => {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "ENOENT"
+      ) {
+        return null;
+      }
+      throw error;
+    }
   );
-  if (manifest?.isFile() !== true) {
+  if (lakeDir !== null && !lakeDir.isDirectory()) {
     return {
       code: 2,
-      output:
-        "Prepare a regular lake-manifest.json in the approved project before verification.",
+      output: "Use an ordinary .lake directory in the approved macOS project.",
       sandboxStartupFailed: false
     };
   }
-  const deadline = performance.now() + lakeCheckTimeout;
-  await using staging = await mkdtempDisposable("/tmp/lean-proof-");
-  const work = await realpath(staging.path);
-  const exportFile = path.join(work, "package.ndjson");
-  const exported = await runMacPhase(toolchain, signal, {
-    phase: "lake check",
-    copy,
-    exportFile,
-    deadline
-  });
-  if (exported.code !== 0) {
-    return exported;
-  }
-  if (performance.now() >= deadline) {
-    return {
-      code: null,
-      output: `lake check timed out after ${lakeCheckTimeout / 1000} seconds.`,
-      sandboxStartupFailed: false
-    };
-  }
-  const replay = await runPhase(
+  const scratch = path.dirname(copy);
+  const result = await runPhase(
     {
       phase: "lake check",
       executable: path.join(toolchain, "bin/lake"),
-      args: ["check", "--from-export", exportFile],
-      cwd: work,
-      env: { PATH: `${toolchain}/bin:/usr/bin:/bin`, HOME: work, TMPDIR: work },
-      deadline
+      args: ["check"],
+      cwd: copy,
+      env: {
+        PATH: `${toolchain}/bin:/usr/bin:/bin`,
+        HOME: scratch,
+        TMPDIR: scratch,
+        LAKE_NO_CACHE: "1"
+      }
     },
     { signal, clock: globalThis }
   );
   return {
-    ...replay,
+    ...result,
     sandboxStartupFailed:
-      replay.code !== 0 && /^sandbox-exec: sandbox_apply:/mu.test(replay.output)
+      result.code !== 0 && /^sandbox-exec: sandbox_apply:/mu.test(result.output)
   };
 };

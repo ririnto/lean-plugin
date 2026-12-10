@@ -1,8 +1,5 @@
 import { spawn } from "node:child_process";
 import { addAbortListener } from "node:events";
-import { createWriteStream } from "node:fs";
-import type { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 
 import { createOutputCapture } from "./verification-output.ts";
 
@@ -31,14 +28,12 @@ if (
   );
 }
 
-export const lakeCheckTimeout = lakeCheckSeconds * 1000;
-
 const phaseTimeout = {
   "lean version": 5000,
   "bubblewrap lookup": 5000,
   "nested bubblewrap": 15_000,
   "lake diagnostics": 120_000,
-  "lake check": lakeCheckTimeout
+  "lake check": lakeCheckSeconds * 1000
 } as const;
 
 export type Phase = keyof typeof phaseTimeout;
@@ -49,30 +44,6 @@ const tracePhase = (message: string) => {
   }
 };
 
-const collectStdout = (
-  stdout: Readable | null,
-  exportFile: string | undefined,
-  collect: (chunk: Buffer) => void
-) => {
-  if (stdout === null || exportFile === undefined) {
-    stdout?.on("data", collect);
-    return () => Promise.resolve();
-  }
-  const copied = pipeline(
-    stdout,
-    createWriteStream(exportFile, { flags: "wx", mode: 0o600 })
-  ).then(
-    () => ({ kind: "written" }) as const,
-    (error: unknown) => ({ kind: "failed", error }) as const
-  );
-  return async (interrupted: boolean) => {
-    const result = await copied;
-    if (!interrupted && result.kind === "failed") {
-      throw result.error;
-    }
-  };
-};
-
 export const runPhase = async (
   {
     phase,
@@ -81,9 +52,7 @@ export const runPhase = async (
     outputSuffix = "",
     sandboxStatus,
     cwd,
-    env = {},
-    exportFile,
-    deadline
+    env = {}
   }: {
     phase: Phase;
     executable: string;
@@ -92,8 +61,6 @@ export const runPhase = async (
     sandboxStatus?: "bubblewrap" | "macOS";
     cwd?: string;
     env?: NodeJS.ProcessEnv;
-    exportFile?: string;
-    deadline?: number;
   },
   {
     signal,
@@ -123,7 +90,7 @@ export const runPhase = async (
   });
   const status = Buffer.alloc(1024);
   let statusLength = 0;
-  const finishStdout = collectStdout(child.stdout, exportFile, capture.stdout);
+  child.stdout?.on("data", capture.stdout);
   child.stderr?.on("data", capture.stderr);
   child.stdio[3]?.on("data", (chunk: Buffer) => {
     statusLength += chunk.copy(status, statusLength);
@@ -165,19 +132,13 @@ export const runPhase = async (
   child.once("close", closed.resolve);
   using cancellation = addAbortListener(signal, stop);
   let timedOut = false;
-  const timeout = clock.setTimeout(
-    () => {
-      timedOut = true;
-      stop();
-    },
-    deadline === undefined
-      ? phaseTimeout[phase]
-      : Math.max(0, deadline - performance.now())
-  );
+  const timeout = clock.setTimeout(() => {
+    timedOut = true;
+    stop();
+  }, phaseTimeout[phase]);
   let code: number | null = null;
   try {
     code = await closed.promise;
-    await finishStdout(timedOut || signal.aborted);
   } finally {
     clock.clearTimeout(timeout);
     child.off("error", onError);
