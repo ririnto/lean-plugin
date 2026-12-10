@@ -13,8 +13,8 @@ const profile = `(version 1)
 (allow file-read* (literal "/private/var/select/sh"))
 (allow file-read-metadata (path-ancestors (param "WORK")) (path-ancestors (param "TOOLCHAIN")))
 (allow file-read* file-map-executable (subpath "/System/Library") (subpath "/usr/lib") (subpath "/usr/bin") (subpath "/bin") (subpath (param "TOOLCHAIN")) (subpath (param "WORK")))
-;; Lean uses fork/exec. Keep its children in the group owned by runPhase.
-(deny syscall-unix (syscall-number SYS_setpgid SYS_setsid SYS_posix_spawn))
+;; The pinned Lean uses libuv, which needs posix_spawn on macOS.
+(deny syscall-unix (syscall-number SYS_setpgid SYS_setsid))
 (allow process-fork)
 (allow process-exec (subpath (param "TOOLCHAIN")) (subpath "/bin") (subpath "/usr/bin") (subpath (param "WORK")))
 (unless (equal? (param "WORK") "/dev/null")
@@ -35,6 +35,16 @@ export const runMacPhase = async (
 ) => {
   const diagnostics = task.phase === "lake diagnostics";
   const cwd = task.phase === "lean version" ? "/" : task.copy;
+  let command = [path.join(toolchain, "bin/lean"), "--version"];
+  if (task.phase === "lake check") {
+    command = [path.join(toolchain, "bin/lake"), "check"];
+  } else if (diagnostics) {
+    command = [
+      path.join(toolchain, "bin/lake"),
+      "lean",
+      path.join(cwd, path.relative("/project", task.source))
+    ];
+  }
   return await runPhase(
     {
       phase: task.phase,
@@ -59,15 +69,7 @@ export const runMacPhase = async (
         // Only the launcher can write the status FD. 126/127 mean exec failed.
         `"$@" 3>&-; code=$?; case "$code" in 126|127) ;; *) printf '{"exit-code":%d}\\n' "$code" >&3;; esac; exit "$code"`,
         "lean-plugin",
-        ...(task.phase === "lake check"
-          ? [path.join(toolchain, "bin/lake"), "check"]
-          : diagnostics
-            ? [
-                path.join(toolchain, "bin/lake"),
-                "lean",
-                path.join(cwd, path.relative("/project", task.source))
-              ]
-            : [path.join(toolchain, "bin/lean"), "--version"])
+        ...command
       ],
       outputSuffix: diagnostics ? task.outputSuffix : ""
     },

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
   mkdir,
   mkdtemp,
@@ -9,6 +10,7 @@ import {
   symlink,
   writeFile
 } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -353,8 +355,40 @@ await test(
       "accepts a valid proof",
       { skip: proofSkip },
       async () => {
-        const result = await checkTool(client);
-        assert.equal(result.status, "passed", result.output);
+        const server = createServer((_request, response) => {
+          response.end("test endpoint");
+        });
+        server.listen(0, "127.0.0.1");
+        try {
+          await once(server, "listening");
+          const address = server.address();
+          assert.ok(address !== null && typeof address !== "string");
+          // Use the system curl on macOS; Linux mounts a smaller tool set.
+          if (process.platform === "darwin") {
+            await writeFile(
+              fixture,
+              `${validProof}
+#eval do
+  let result ← IO.Process.output { cmd := "/usr/bin/curl", args := #["--silent", "--max-time", "2", "http://127.0.0.1:${address.port}"] }
+  unless result.exitCode == 7 do
+    throw (IO.userError s!"Expected network denial, got curl exit {result.exitCode}")
+`
+            );
+          }
+          const result = await checkTool(client);
+          assert.equal(result.status, "passed", result.output);
+          assert.match(result.output, /Lean default kernel accepts/u);
+        } finally {
+          await new Promise<void>((resolve, reject) => {
+            server.close((error) => {
+              if (error === undefined) {
+                resolve();
+              } else {
+                reject(error);
+              }
+            });
+          });
+        }
       }
     );
     await context.test(

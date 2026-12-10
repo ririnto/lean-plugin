@@ -14,12 +14,14 @@ Call `lean_diagnostics` with a project-relative path such as
 access to the original workspace. It does not retry without the sandbox.
 Apple marks `sandbox-exec` as deprecated. If the system sandbox or Lean version
 probe is unavailable, diagnostics return `unavailable`; use Linux instead.
-Use native diagnostics on approved code. A macOS process group is not a Linux
+Run native checks only on approved code. A macOS process group is not a Linux
 PID namespace. Use the VM for an additional isolation boundary.
 A successful file diagnostic is not package proof verification.
 
 For a package check, call `lean_verify` with `{}` or select **Verify** in the
 report. Prepare the manifest and dependencies first; the check runs offline.
+Lake adds its own Seatbelt profiles for build, export, and kernel replay.
+If the sandbox cannot start, the adapter does not run an unconfined check.
 
 ## Optional Linux VM
 

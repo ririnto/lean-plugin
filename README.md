@@ -74,7 +74,7 @@ try {
       command: "lean-plugin",
       env: {
         LEAN_PLUGIN_PROJECT: "<approved Lake workspace root>",
-        LEAN_PLUGIN_TOOLCHAIN: "<unpacked Lean Linux release root>"
+        LEAN_PLUGIN_TOOLCHAIN: "<unpacked Lean nightly root>"
       }
     })
   );
@@ -113,8 +113,9 @@ Allow extra time for copying the workspace.
 A server-side timeout returns `unavailable`.
 
 For local editing, use elan and the [official Lean 4 extension for VS Code][editor].
-The server needs Linux isolation and the exact toolchain for verification.
-For a macOS MCP client, see [run verified checks from a Mac](docs/macos.md).
+Verification requires the pinned nightly and OS-level isolation.
+Linux uses Bubblewrap and macOS uses Seatbelt.
+See [macOS setup](docs/macos.md) for a native configuration and a VM option.
 Both Linux and macOS expose the verification report and run `lean_verify`.
 Other platforms provide only the skill resources.
 The server OS, not the MCP client OS, determines which tools appear.
