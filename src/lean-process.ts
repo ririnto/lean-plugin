@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
 import { addAbortListener } from "node:events";
+import { createWriteStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 
 import { createOutputCapture } from "./verification-output.ts";
 
@@ -28,12 +30,14 @@ if (
   );
 }
 
+export const lakeCheckTimeout = lakeCheckSeconds * 1000;
+
 const phaseTimeout = {
   "lean version": 5000,
   "bubblewrap lookup": 5000,
   "nested bubblewrap": 15_000,
   "lake diagnostics": 120_000,
-  "lake check": lakeCheckSeconds * 1000
+  "lake check": lakeCheckTimeout
 } as const;
 
 export type Phase = keyof typeof phaseTimeout;
@@ -52,7 +56,9 @@ export const runPhase = async (
     outputSuffix = "",
     sandboxStatus,
     cwd,
-    env = {}
+    env = {},
+    exportFile,
+    deadline
   }: {
     phase: Phase;
     executable: string;
@@ -61,6 +67,8 @@ export const runPhase = async (
     sandboxStatus?: "bubblewrap" | "macOS";
     cwd?: string;
     env?: NodeJS.ProcessEnv;
+    exportFile?: string;
+    deadline?: number;
   },
   {
     signal,
@@ -90,7 +98,17 @@ export const runPhase = async (
   });
   const status = Buffer.alloc(1024);
   let statusLength = 0;
-  child.stdout?.on("data", capture.stdout);
+  let copying: Promise<void> | undefined;
+  if (exportFile === undefined) {
+    child.stdout?.on("data", capture.stdout);
+  } else if (child.stdout !== null) {
+    copying = pipeline(
+      child.stdout,
+      createWriteStream(exportFile, { flags: "wx", mode: 0o600 })
+    );
+    // Attach a handler before waiting for the process, but still propagate write failures.
+    void copying.catch(() => {});
+  }
   child.stderr?.on("data", capture.stderr);
   child.stdio[3]?.on("data", (chunk: Buffer) => {
     statusLength += chunk.copy(status, statusLength);
@@ -132,13 +150,23 @@ export const runPhase = async (
   child.once("close", closed.resolve);
   using cancellation = addAbortListener(signal, stop);
   let timedOut = false;
-  const timeout = clock.setTimeout(() => {
-    timedOut = true;
-    stop();
-  }, phaseTimeout[phase]);
+  const timeout = clock.setTimeout(
+    () => {
+      timedOut = true;
+      stop();
+    },
+    deadline === undefined
+      ? phaseTimeout[phase]
+      : Math.max(0, deadline - performance.now())
+  );
   let code: number | null = null;
   try {
     code = await closed.promise;
+    if (timedOut || signal.aborted) {
+      await copying?.catch(() => {});
+    } else {
+      await copying;
+    }
   } finally {
     clock.clearTimeout(timeout);
     child.off("error", onError);

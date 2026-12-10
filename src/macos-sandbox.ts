@@ -1,6 +1,7 @@
+import { lstat, mkdtempDisposable, realpath } from "node:fs/promises";
 import path from "node:path";
 
-import { runPhase } from "./lean-process.ts";
+import { lakeCheckTimeout, runPhase } from "./lean-process.ts";
 
 const profile = `(version 1)
 (deny default)
@@ -25,7 +26,12 @@ export const runMacPhase = async (
   signal: AbortSignal,
   task:
     | { phase: "lean version" }
-    | { phase: "lake check"; copy: string }
+    | {
+        phase: "lake check";
+        copy: string;
+        exportFile: string;
+        deadline: number;
+      }
     | {
         phase: "lake diagnostics";
         copy: string;
@@ -55,7 +61,8 @@ export const runMacPhase = async (
         PATH: `${toolchain}/bin:/usr/bin:/bin`,
         HOME: cwd,
         TMPDIR: cwd,
-        LAKE_NO_CACHE: "1"
+        LAKE_NO_CACHE: "1",
+        ...(task.phase === "lake check" ? { LAKE_CHECK_EXPORT: "1" } : {})
       },
       args: [
         "-D",
@@ -71,8 +78,67 @@ export const runMacPhase = async (
         "lean-plugin",
         ...command
       ],
-      outputSuffix: diagnostics ? task.outputSuffix : ""
+      outputSuffix: diagnostics ? task.outputSuffix : "",
+      ...(task.phase === "lake check"
+        ? { exportFile: task.exportFile, deadline: task.deadline }
+        : {})
     },
     { signal, clock: globalThis }
   );
+};
+
+// Seatbelt cannot apply a second profile to the same process. Export in the
+// adapter's offline sandbox, then let Lake sandbox its own kernel checker.
+export const verifyMacPackage = async (
+  toolchain: string,
+  copy: string,
+  signal: AbortSignal
+) => {
+  const manifest = await lstat(path.join(copy, "lake-manifest.json")).catch(
+    () => null
+  );
+  if (!manifest?.isFile()) {
+    return {
+      code: 2,
+      output:
+        "Prepare a regular lake-manifest.json in the approved project before verification.",
+      sandboxStartupFailed: false
+    };
+  }
+  const deadline = performance.now() + lakeCheckTimeout;
+  await using staging = await mkdtempDisposable("/tmp/lean-proof-");
+  const work = await realpath(staging.path);
+  const exportFile = path.join(work, "package.ndjson");
+  const exported = await runMacPhase(toolchain, signal, {
+    phase: "lake check",
+    copy,
+    exportFile,
+    deadline
+  });
+  if (exported.code !== 0) {
+    return exported;
+  }
+  if (performance.now() >= deadline) {
+    return {
+      code: null,
+      output: `lake check timed out after ${lakeCheckTimeout / 1000} seconds.`,
+      sandboxStartupFailed: false
+    };
+  }
+  const replay = await runPhase(
+    {
+      phase: "lake check",
+      executable: path.join(toolchain, "bin/lake"),
+      args: ["check", "--from-export", exportFile],
+      cwd: work,
+      env: { PATH: `${toolchain}/bin:/usr/bin:/bin`, HOME: work, TMPDIR: work },
+      deadline
+    },
+    { signal, clock: globalThis }
+  );
+  return {
+    ...replay,
+    sandboxStartupFailed:
+      replay.code !== 0 && /^sandbox-exec: sandbox_apply:/mu.test(replay.output)
+  };
 };

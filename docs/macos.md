@@ -20,7 +20,9 @@ A successful file diagnostic is not package proof verification.
 
 For a package check, call `lean_verify` with `{}` or select **Verify** in the
 report. Prepare the manifest and dependencies first; the check runs offline.
-Lake adds its own Seatbelt profiles for build, export, and kernel replay.
+The adapter builds and exports with its offline Seatbelt profile.
+It then gives the resulting export to `lake check --from-export`, which checks
+standard axioms and applies Lake’s own Seatbelt profile for kernel replay.
 If the sandbox cannot start, the adapter does not run an unconfined check.
 
 ## Optional Linux VM

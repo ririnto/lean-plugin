@@ -3,7 +3,7 @@ import path from "node:path";
 
 import type { Phase } from "./lean-process.ts";
 import { runPhase } from "./lean-process.ts";
-import { runMacPhase } from "./macos-sandbox.ts";
+import { runMacPhase, verifyMacPackage } from "./macos-sandbox.ts";
 import {
   approvedToolchain,
   canonicalSource,
@@ -182,7 +182,15 @@ const checkPackage = async (
   project: string,
   source: string | null,
   signal: AbortSignal,
-  lake: (copy: string, outputSuffix: string) => ReturnType<typeof runPhase>
+  lake: (
+    copy: string,
+    outputSuffix: string
+  ) => Promise<
+    Pick<
+      Awaited<ReturnType<typeof runPhase>>,
+      "code" | "output" | "sandboxStartupFailed"
+    >
+  >
 ): Promise<Result> =>
   (await withStagedWorkspace(
     { project, source },
@@ -228,13 +236,14 @@ const checkApproved = async (
       source,
       signal,
       async (copy, outputSuffix) =>
-        await runMacPhase(
-          toolchain,
-          signal,
-          source === null
-            ? { phase: "lake check", copy }
-            : { phase: "lake diagnostics", copy, source, outputSuffix }
-        )
+        source === null
+          ? await verifyMacPackage(toolchain, copy, signal)
+          : await runMacPhase(toolchain, signal, {
+              phase: "lake diagnostics",
+              copy,
+              source,
+              outputSuffix
+            })
     );
   }
   const namespace = await namespaceArgs(toolchain);
