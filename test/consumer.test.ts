@@ -59,8 +59,8 @@ await test(
     const noSandbox = sandboxSkip();
     const proofSkip =
       LEAN_PLUGIN_TOOLCHAIN === ""
-        ? "Lean checks require Linux and LEAN_PLUGIN_TOOLCHAIN."
-        : noSandbox;
+        ? "Lean checks require LEAN_PLUGIN_TOOLCHAIN."
+        : process.platform === "linux" && noSandbox;
     const nativeDiagnostics =
       process.platform === "darwin" && LEAN_PLUGIN_TOOLCHAIN !== "";
     const home = await realpath(consumer);
@@ -77,7 +77,8 @@ await test(
         [path.join(home, "Fixture.lean")]: validProof,
         [manifest]:
           '{"version":"1.2.0","packagesDir":".lake/packages","packages":[],"name":"Fixture","lakeDir":".lake"}\n',
-        [path.join(project, "lean-toolchain")]: "leanprover/lean4:v4.36.0\n",
+        [path.join(project, "lean-toolchain")]:
+          "leanprover/lean4:nightly-2026-12-09\n",
         [path.join(project, "lakefile.toml")]:
           'name = "Fixture"\ndefaultTargets = ["Fixture"]\n\n[[lean_lib]]\nname = "Fixture"\n'
       }).map(async ([file, contents]) => {
@@ -134,42 +135,37 @@ await test(
         trace += String(chunk);
       }
     });
-    if (process.platform === "linux") {
-      const { tools } = await client.listTools();
-      const opener = tools.find(
-        ({ name }) => name === "lean_open_verification"
-      );
-      const {
-        ui: { resourceUri }
-      } = z
-        .object({
-          ui: z.object({
-            resourceUri: z.string()
-          })
+    const { tools } = await client.listTools();
+    const opener = tools.find(({ name }) => name === "lean_open_verification");
+    const {
+      ui: { resourceUri }
+    } = z
+      .object({
+        ui: z.object({
+          resourceUri: z.string()
         })
-        .parse(opener?._meta);
-      const opened = await client.callTool({
-        name: "lean_open_verification",
-        arguments: {}
-      });
-      assert.equal(opened.isError ?? false, false);
-      assert.ok(
-        opened.content.some(
-          (item) => item.type === "text" && item.text.trim() !== ""
-        )
-      );
-      const { contents } = await client.readResource({ uri: resourceUri });
-      assert.equal(contents.length, 1);
-      const [resource] = contents;
-      assert.equal(resource?.uri, resourceUri);
-      assert.equal(resource.mimeType, "text/html;profile=mcp-app");
-      assert.ok(
-        "text" in resource &&
-          typeof resource.text === "string" &&
-          resource.text.trim() !== ""
-      );
-    }
-
+      })
+      .parse(opener?._meta);
+    const opened = await client.callTool({
+      name: "lean_open_verification",
+      arguments: {}
+    });
+    assert.equal(opened.isError ?? false, false);
+    assert.ok(
+      opened.content.some(
+        (item) => item.type === "text" && item.text.trim() !== ""
+      )
+    );
+    const { contents } = await client.readResource({ uri: resourceUri });
+    assert.equal(contents.length, 1);
+    const [resource] = contents;
+    assert.equal(resource?.uri, resourceUri);
+    assert.equal(resource.mimeType, "text/html;profile=mcp-app");
+    assert.ok(
+      "text" in resource &&
+        typeof resource.text === "string" &&
+        resource.text.trim() !== ""
+    );
     const toolchain = path.join(consumer, "fixture-toolchain");
     await mkdir(path.join(toolchain, "bin"), { recursive: true });
     await Promise.all(
@@ -220,7 +216,7 @@ await test(
             if (output !== undefined) {
               assert.equal(diagnostic.output, output, directory);
             }
-            if (directory === project && process.platform === "linux") {
+            if (directory === project) {
               const proof = await checkTool(connection);
               assert.equal(proof.status, "unavailable");
               const afterProof = await checkTool(connection, "Fixture.lean");
@@ -255,12 +251,8 @@ await test(
             "Choose an existing project-relative .lean file without symlink components."
         }
       );
-      const files =
-        process.platform === "linux"
-          ? [undefined, "Fixture.lean"]
-          : ["Fixture.lean"];
       await Promise.all(
-        files.map(async (file) => {
+        [undefined, "Fixture.lean"].map(async (file) => {
           assert.deepEqual(
             await checkTool(projectClient, file, 10_000),
             expected
@@ -301,7 +293,7 @@ await test(
         await mkdir(path.join(stub, "bin"), { recursive: true });
         await Promise.all(
           Object.entries({
-            lean: "#!/bin/sh\nprintf 'Lean (version 4.36.0, stub)\\n'\n",
+            lean: "#!/bin/sh\nprintf 'Lean (version 4.38.0-nightly-2026-12-09, stub)\\n'\n",
             lake: "#!/bin/sh\ncase \"$*\" in\n  check|'lean /project/Fixture.lean') test -f /project/Fixture.lean && printf 'separate project checked\\n' ;;\n  *) exit 1 ;;\nesac\n"
           }).map(async ([name, script]) => {
             await writeFile(path.join(stub, "bin", name), script, {
@@ -363,6 +355,7 @@ await test(
       async () => {
         const result = await checkTool(client);
         assert.equal(result.status, "passed", result.output);
+        assert.match(result.output, /Lean default kernel accepts/u);
       }
     );
     await context.test(
@@ -373,6 +366,24 @@ await test(
         const result = await checkTool(client);
         assert.equal(result.status, "failed", result.output);
         assert.match(result.output, /sorryAx|sorry/u);
+      }
+    );
+    await context.test(
+      "declines a linked macOS Lake build directory",
+      {
+        skip:
+          !nativeDiagnostics && "Requires the official macOS Lean toolchain."
+      },
+      async () => {
+        const linked = path.join(project, ".lake");
+        await symlink(home, linked, "dir");
+        try {
+          const result = await checkTool(client);
+          assert.equal(result.status, "unavailable", result.output);
+          assert.match(result.output, /ordinary \.lake directory/u);
+        } finally {
+          await rm(linked);
+        }
       }
     );
     await context.test(
@@ -388,7 +399,7 @@ await test(
     await cleanup.disposeAsync();
     assert.equal(
       trace.split("[lean-plugin] lean version started").length - 1,
-      proofSkip === false ? 4 : 2 * Number(nativeDiagnostics)
+      proofSkip === false ? 4 + 2 * Number(nativeDiagnostics) : 0
     );
   }
 );

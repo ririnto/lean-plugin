@@ -1,3 +1,4 @@
+import { lstat } from "node:fs/promises";
 import path from "node:path";
 
 import { runPhase } from "./lean-process.ts";
@@ -13,8 +14,8 @@ const profile = `(version 1)
 (allow file-read* (literal "/private/var/select/sh"))
 (allow file-read-metadata (path-ancestors (param "WORK")) (path-ancestors (param "TOOLCHAIN")))
 (allow file-read* file-map-executable (subpath "/System/Library") (subpath "/usr/lib") (subpath "/usr/bin") (subpath "/bin") (subpath (param "TOOLCHAIN")) (subpath (param "WORK")))
-;; Lean uses fork/exec. Keep its children in the group owned by runPhase.
-(deny syscall-unix (syscall-number SYS_setpgid SYS_setsid SYS_posix_spawn))
+;; The pinned Lean uses libuv, which needs posix_spawn on macOS.
+(deny syscall-unix (syscall-number SYS_setpgid SYS_setsid))
 (allow process-fork)
 (allow process-exec (subpath (param "TOOLCHAIN")) (subpath "/bin") (subpath "/usr/bin") (subpath (param "WORK")))
 (unless (equal? (param "WORK") "/dev/null")
@@ -33,7 +34,15 @@ export const runMacPhase = async (
       }
 ) => {
   const diagnostics = task.phase === "lake diagnostics";
-  const cwd = diagnostics ? task.copy : "/";
+  const cwd = task.phase === "lean version" ? "/" : task.copy;
+  let command = [path.join(toolchain, "bin/lean"), "--version"];
+  if (diagnostics) {
+    command = [
+      path.join(toolchain, "bin/lake"),
+      "lean",
+      path.join(cwd, path.relative("/project", task.source))
+    ];
+  }
   return await runPhase(
     {
       phase: task.phase,
@@ -50,7 +59,7 @@ export const runMacPhase = async (
         "-D",
         `TOOLCHAIN=${toolchain}`,
         "-D",
-        `WORK=${diagnostics ? cwd : "/dev/null"}`,
+        `WORK=${task.phase === "lean version" ? "/dev/null" : cwd}`,
         "-p",
         profile,
         "/bin/sh",
@@ -58,16 +67,59 @@ export const runMacPhase = async (
         // Only the launcher can write the status FD. 126/127 mean exec failed.
         `"$@" 3>&-; code=$?; case "$code" in 126|127) ;; *) printf '{"exit-code":%d}\\n' "$code" >&3;; esac; exit "$code"`,
         "lean-plugin",
-        ...(diagnostics
-          ? [
-              path.join(toolchain, "bin/lake"),
-              "lean",
-              path.join(cwd, path.relative("/project", task.source))
-            ]
-          : [path.join(toolchain, "bin/lean"), "--version"])
+        ...command
       ],
       outputSuffix: diagnostics ? task.outputSuffix : ""
     },
     { signal, clock: globalThis }
   );
+};
+
+export const verifyMacPackage = async (
+  toolchain: string,
+  copy: string,
+  signal: AbortSignal
+) => {
+  // Lake grants write access to the canonical .lake directory. Keep that grant
+  // inside the disposable copy, even when the approved project uses links.
+  const lakeDir = await lstat(path.join(copy, ".lake")).catch(
+    (error: unknown) => {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "ENOENT"
+      ) {
+        return null;
+      }
+      throw error;
+    }
+  );
+  if (lakeDir !== null && !lakeDir.isDirectory()) {
+    return {
+      code: 2,
+      output: "Use an ordinary .lake directory in the approved macOS project.",
+      sandboxStartupFailed: false
+    };
+  }
+  const scratch = path.dirname(copy);
+  const result = await runPhase(
+    {
+      phase: "lake check",
+      executable: path.join(toolchain, "bin/lake"),
+      args: ["check"],
+      cwd: copy,
+      env: {
+        PATH: `${toolchain}/bin:/usr/bin:/bin`,
+        HOME: scratch,
+        TMPDIR: scratch,
+        LAKE_NO_CACHE: "1"
+      }
+    },
+    { signal, clock: globalThis }
+  );
+  return {
+    ...result,
+    sandboxStartupFailed:
+      result.code !== 0 && /^sandbox-exec: sandbox_apply:/mu.test(result.output)
+  };
 };

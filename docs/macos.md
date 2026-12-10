@@ -1,11 +1,11 @@
 # Run Lean diagnostics and verification from a Mac
 
-## Native file diagnostics
+## Native file diagnostics and package verification
 
 Run the installed `lean-plugin` executable directly on the Mac.
 Set `LEAN_PLUGIN_PROJECT` to a dedicated, approved Lake project on the Mac and
-`LEAN_PLUGIN_TOOLCHAIN` to the unpacked official macOS Lean 4.36.0 release.
-For Apple silicon, use `lean-4.36.0-darwin_aarch64.tar.zst`.
+`LEAN_PLUGIN_TOOLCHAIN` to the unpacked official macOS `nightly-2026-12-09`.
+For Apple silicon, use `lean-4.38.0-nightly-2026-12-09-darwin_aarch64.tar.zst`.
 Use absolute paths; an elan shim is not an unpacked toolchain.
 
 Call `lean_diagnostics` with a project-relative path such as
@@ -14,16 +14,24 @@ Call `lean_diagnostics` with a project-relative path such as
 access to the original workspace. It does not retry without the sandbox.
 Apple marks `sandbox-exec` as deprecated. If the system sandbox or Lean version
 probe is unavailable, diagnostics return `unavailable`; use Linux instead.
-Use native diagnostics on approved code. A macOS process group is not a Linux
+Run native checks only on approved code. A macOS process group is not a Linux
 PID namespace. Use the VM for an additional isolation boundary.
 A successful file diagnostic is not package proof verification.
 
-## Package verification with Linux
+For a package check, call `lean_verify` with `{}` or select **Verify** in the
+report. The adapter runs official `lake check` on a disposable copy, using
+Lake’s own Seatbelt profiles rather than the adapter’s diagnostic sandbox.
+Prepare `lake-manifest.json` in advance and use a real `.lake` directory, not a
+symbolic link. Lake may contact dependency sources during resolution.
+The build and kernel checks run under Lake’s own sandbox rules.
+Lake adds its own Seatbelt profiles for build, export, and kernel replay.
+If the sandbox cannot start, the adapter does not run an unconfined check.
+
+## Optional Linux VM
 
 A macOS MCP client can run the installed server inside a local Lima Linux VM.
 The guest runs the same Bubblewrap probes, diagnostics, and kernel replay as a
 Linux installation.
-The macOS Lean toolchain alone cannot run sandboxed `lake check`.
 Reading the packaged skill resources does not require either toolchain.
 
 ## Prepare the guest
@@ -39,9 +47,9 @@ Reading the packaged skill resources does not require either toolchain.
    It does not mount host folders or forward the SSH agent or application ports.
 
 2. In the guest, install Node.js 24 or later, Git, Bubblewrap, and the unpacked
-   official Lean 4.36.0 Linux release matching the **guest** architecture.
-   For Apple silicon, use `lean-4.36.0-linux_aarch64.tar.zst`.
-   The example below uses `/opt/lean-4.36.0` for the unpacked release.
+   official Linux `nightly-2026-12-09` matching the **guest** architecture.
+   For Apple silicon, use `lean-4.38.0-nightly-2026-12-09-linux_aarch64.tar.zst`.
+   Unpack the release to `/opt/lean/nightly-2026-12-09` for this example.
 
 3. Pack the adapter on the Mac and copy the tarball into the guest:
 
@@ -79,7 +87,7 @@ inherit your shell's `PATH`.
       "args": [
         "shell", "--workdir", "/", "--preserve-env=false", "lean-mcp", "--",
         "env", "LEAN_PLUGIN_PROJECT=/srv/lean/example",
-        "LEAN_PLUGIN_TOOLCHAIN=/opt/lean-4.36.0",
+        "LEAN_PLUGIN_TOOLCHAIN=/opt/lean/nightly-2026-12-09",
         "/opt/lean-mcp/node_modules/.bin/lean-plugin"
       ]
     }

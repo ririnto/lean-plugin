@@ -3,7 +3,7 @@ import path from "node:path";
 
 import type { Phase } from "./lean-process.ts";
 import { runPhase } from "./lean-process.ts";
-import { runMacPhase } from "./macos-sandbox.ts";
+import { runMacPhase, verifyMacPackage } from "./macos-sandbox.ts";
 import {
   approvedToolchain,
   canonicalSource,
@@ -12,7 +12,7 @@ import {
 } from "./workspace.ts";
 
 const bubblewrap = "/usr/bin/bwrap";
-const leanVersion = "4.36.0";
+const leanVersion = "4.38.0-nightly-2026-12-09";
 const roots = [
   "/bin",
   "/lib",
@@ -182,7 +182,15 @@ const checkPackage = async (
   project: string,
   source: string | null,
   signal: AbortSignal,
-  lake: (copy: string, outputSuffix: string) => ReturnType<typeof runPhase>
+  lake: (
+    copy: string,
+    outputSuffix: string
+  ) => Promise<
+    Pick<
+      Awaited<ReturnType<typeof runPhase>>,
+      "code" | "output" | "sandboxStartupFailed"
+    >
+  >
 ): Promise<Result> =>
   (await withStagedWorkspace(
     { project, source },
@@ -210,7 +218,7 @@ const checkApproved = async (
   source: string | null,
   signal: AbortSignal
 ): Promise<Result> => {
-  if (process.platform === "darwin" && source !== null) {
+  if (process.platform === "darwin") {
     const probe = await runMacPhase(toolchain, signal, {
       phase: "lean version"
     });
@@ -228,12 +236,14 @@ const checkApproved = async (
       source,
       signal,
       async (copy, outputSuffix) =>
-        await runMacPhase(toolchain, signal, {
-          phase: "lake diagnostics",
-          copy,
-          source,
-          outputSuffix
-        })
+        source === null
+          ? await verifyMacPackage(toolchain, copy, signal)
+          : await runMacPhase(toolchain, signal, {
+              phase: "lake diagnostics",
+              copy,
+              source,
+              outputSuffix
+            })
     );
   }
   const namespace = await namespaceArgs(toolchain);
@@ -306,8 +316,7 @@ export const runLean = async (
     result = invalidSource;
   } else if (path.isAbsolute(projectInput)) {
     const environmentReady =
-      (process.platform === "linux" ||
-        (process.platform === "darwin" && operation.kind === "diagnostics")) &&
+      (process.platform === "linux" || process.platform === "darwin") &&
       path.isAbsolute(toolchainInput);
     try {
       const project = await realpath(projectInput);

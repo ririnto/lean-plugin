@@ -91,7 +91,7 @@ const malformedCalls = async (request: Request) => {
     },
     {
       params: { name: "lean_verify", arguments: { file: "NotATarget.lean" } },
-      outcome: process.platform === "linux" ? "unexpected-key" : "rpc-error"
+      outcome: "unexpected-key"
     },
     {
       params: {
@@ -105,7 +105,7 @@ const malformedCalls = async (request: Request) => {
         name: "lean_open_verification",
         arguments: { file: "Fixture.lean" }
       },
-      outcome: process.platform === "linux" ? "unexpected-key" : "rpc-error"
+      outcome: "unexpected-key"
     },
     { params: { name: "lean_verify", arguments: "" }, outcome: "rpc-error" },
     { params: { name: "lean_verify", arguments: 42 }, outcome: "rpc-error" },
@@ -134,19 +134,14 @@ const malformedCalls = async (request: Request) => {
 
 const verifyWithoutArguments = async (request: Request) => {
   const verification = await request("tools/call", { name: "lean_verify" });
-  if (process.platform === "linux") {
-    assert.equal(verification.error, undefined);
-    assert.equal(
-      z
-        .object({ status: z.string() })
-        .parse(JSON.parse(toolError.parse(verification.result).content[0].text))
-        .status,
-      "unavailable"
-    );
-  } else {
-    assert.equal(verification.error?.code, -32_602);
-    assert.equal(verification.result, undefined);
-  }
+  assert.equal(verification.error, undefined);
+  assert.equal(
+    z
+      .object({ status: z.string() })
+      .parse(JSON.parse(toolError.parse(verification.result).content[0].text))
+      .status,
+    "unavailable"
+  );
   const ping = await request("ping", {});
   assert.equal(ping.error, undefined);
   assert.deepEqual(ping.result, {});
@@ -197,23 +192,19 @@ await test(
       context.signal,
       verifyWithoutArguments
     );
-    if (process.platform === "linux") {
-      assert.deepEqual(
-        [...trace.matchAll(/^\[lean-plugin\] (?<phase>.+) started /gmu)].map(
-          (match) => match.groups?.phase
-        ),
-        ["lean version"]
-      );
-    } else {
-      assert.equal(trace, "");
-    }
+    assert.deepEqual(
+      [...trace.matchAll(/^\[lean-plugin\] (?<phase>.+) started /gmu)].map(
+        (match) => match.groups?.phase
+      ),
+      ["lean version"]
+    );
     await context.test(
       "reports the Lean version probe exit code",
       {
         skip:
           (process.env.LEAN_PLUGIN_TOOLCHAIN ?? "") === ""
-            ? "Lean checks require Linux and LEAN_PLUGIN_TOOLCHAIN."
-            : sandboxSkip()
+            ? "Lean checks require LEAN_PLUGIN_TOOLCHAIN."
+            : process.platform === "linux" && sandboxSkip()
       },
       () => {
         assert.match(trace, /^\[lean-plugin\] lean version exited 65\b/mu);

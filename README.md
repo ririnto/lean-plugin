@@ -10,7 +10,7 @@ The package does not ship or download any of the following:
 
 ## Configure the server
 
-1. Install the official Lean 4.36.0 release for the server OS.
+1. Install the [pinned official Lean nightly][release] for the server OS.
 
    - On Linux, install Bubblewrap at `/usr/bin/bwrap`.
    - On macOS, use the [official macOS release][release].
@@ -42,11 +42,12 @@ The package does not ship or download any of the following:
        The workspace contains `lake-manifest.json`.
        It also contains either `lakefile.toml` or `lakefile.lean`.
      - Set `LEAN_PLUGIN_TOOLCHAIN` to the unpacked release for the server OS.
-       Use an absolute path such as `/opt/lean/lean-4.36.0-linux`.
+       Use an absolute path such as `/opt/lean/nightly-2026-12-09`.
        The release directory contains `bin/lean` and `bin/lake`.
    - Use distinct real paths after resolving symbolic links.
    - Neither directory can contain the other.
-   - The project's `lean-toolchain` file names a Lean version for elan.
+   - For elan, set the project’s `lean-toolchain` file to
+     `leanprover/lean4:nightly-2026-12-09`.
 
 This example uses the MCP TypeScript SDK to connect over stdio.
 It runs verification with a 300-second client timeout.
@@ -73,7 +74,7 @@ try {
       command: "lean-plugin",
       env: {
         LEAN_PLUGIN_PROJECT: "<approved Lake workspace root>",
-        LEAN_PLUGIN_TOOLCHAIN: "<unpacked Lean Linux release root>"
+        LEAN_PLUGIN_TOOLCHAIN: "<unpacked Lean nightly root>"
       }
     })
   );
@@ -96,7 +97,9 @@ npm run verify-lean
 
 Lean core and Std are the verified default.
 Mathlib support through the offline MCP is unverified.
-The server runs Lake without network access.
+Linux checks and macOS file diagnostics run without network access.
+On macOS, `lean_verify` uses Lake’s own Seatbelt sandbox without an outer
+adapter sandbox. Lake can access the network while resolving dependencies.
 See [what the check copies](#what-a-verification-result-covers).
 A populated `.lake/packages` alone does not verify dependency resolution.
 A build cache alone does not verify dependency resolution either.
@@ -112,13 +115,13 @@ Allow extra time for copying the workspace.
 A server-side timeout returns `unavailable`.
 
 For local editing, use elan and the [official Lean 4 extension for VS Code][editor].
-The server needs Linux isolation and the exact toolchain for verification.
-For a macOS MCP client, see [run verified checks from a Mac](docs/macos.md).
-A non-Linux server omits `lean_verify` and its report from discovery.
-macOS runs `lean_diagnostics` locally, without a Linux VM.
-Servers on other non-Linux platforms provide only the skill resources.
+Verification requires the pinned nightly and OS-level isolation.
+Linux uses Bubblewrap and macOS uses Seatbelt.
+See [macOS setup](docs/macos.md) for a native configuration and a VM option.
+Both Linux and macOS expose the verification report and run `lean_verify`.
+Other platforms provide only the skill resources.
 The server OS, not the MCP client OS, determines which tools appear.
-The server runs checks only inside the required sandbox.
+The server does not disable the sandbox for proof verification.
 
 ## Tools
 
@@ -206,7 +209,7 @@ Its scope also excludes the current workspace and an atomic snapshot.
 
 ## Thread verification report
 
-On a Linux server, open **Lean verification** in a thread to see the report.
+On Linux or macOS, open **Lean verification** in a thread to see the report.
 The MCP Apps host must support thread entrypoints.
 Its initialization response must include the `serverTools` capability.
 Select **Verify** to run `lean_verify` and see its status and output in that tab.
@@ -218,5 +221,5 @@ The report discards any result that arrives after you stop waiting.
 Reopen the report to run verification again.
 
 [editor]: https://marketplace.visualstudio.com/items?itemName=leanprover.lean4
-[release]: https://github.com/leanprover/lean4/releases/tag/v4.36.0
+[release]: https://github.com/leanprover/lean4-nightly/releases/tag/nightly-2026-12-09
 [skills]: https://github.com/leanprover/skills/tree/7d3da0282e7b724b07620e45cf212f2e05e19334

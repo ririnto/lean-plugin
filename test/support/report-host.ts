@@ -121,7 +121,7 @@ export const openReport = async (
         : `<!doctype html>
   <meta charset="utf-8">
   <meta name="color-scheme" content="light dark">
-  <iframe title="Lean verification" src="/report" sandbox="allow-scripts"
+  <iframe title="Lean verification" sandbox="allow-scripts"
     width="680" height="235" style="display:block;border:0"></iframe>
   <output id="trace" data-calls="0" data-initializations="0" hidden></output>
   <script>
@@ -159,6 +159,7 @@ export const openReport = async (
         document.getElementById("trace").setAttribute("data-" + data.id, JSON.stringify(data.result));
       }
     });
+    frame.src = "/report";
 </script>`,
       contentType: "text/html"
     });

@@ -76,9 +76,6 @@ export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
       toolResult(await check({ kind: "diagnostics", file }, mcpReq.signal))
   );
 
-  if (process.platform !== "linux") {
-    return;
-  }
   registerDocument(
     "lean-verification",
     verificationResourceUri,
