@@ -10,44 +10,17 @@ The package does not ship or download any of the following:
 
 ## Configure the server
 
-1. Install the [pinned official Lean nightly][release] for the server OS.
-
-   - On Linux, install Bubblewrap at `/usr/bin/bwrap`.
-   - On macOS, use the [official macOS release][release].
-     File diagnostics run natively with `/usr/bin/sandbox-exec`.
-   - Use the unpacked release directory, not an elan shim.
-
-2. Prepare one approved Lake workspace and its manifest.
-
-   - Do this before allowing the adapter to run.
-   - Checks cannot run when `LEAN_PLUGIN_PROJECT` resolves to the home directory.
-     This includes symbolic links that resolve to the home directory.
-     The server returns `unavailable` for these paths.
-     Choose a separate approved Lake workspace.
-     Set `LEAN_PLUGIN_PROJECT` to the workspace's absolute path.
-   - Keep these items out of the workspace:
-
-     - Tokens
-     - Environment files
-     - Sockets
-     - Unrelated source
-
-3. Install the package with Node.js 24 or later.
-
-   - Configure your MCP client to start the installed `lean-plugin` executable.
-   - Set these environment variables:
-
-     - Set `LEAN_PLUGIN_PROJECT` to the approved Lake workspace root.
-       Use an absolute path such as `/srv/lean/proof-project`.
-       The workspace contains `lake-manifest.json`.
-       It also contains either `lakefile.toml` or `lakefile.lean`.
-     - Set `LEAN_PLUGIN_TOOLCHAIN` to the unpacked release for the server OS.
-       Use an absolute path such as `/opt/lean/nightly-2026-12-09`.
-       The release directory contains `bin/lean` and `bin/lake`.
-   - Use distinct real paths after resolving symbolic links.
-   - Neither directory can contain the other.
-   - For elan, set the project’s `lean-toolchain` file to
-     `leanprover/lean4:nightly-2026-12-09`.
+1. Install the [pinned official Lean nightly][release] for the server OS. Use
+   the unpacked release directory, not an elan shim. On Linux, install
+   Bubblewrap at `/usr/bin/bwrap`. See [macOS setup](docs/macos.md) for native
+   sandbox requirements and a Linux VM option.
+2. Prepare a dedicated, approved Lake workspace with `lake-manifest.json` and
+   `lakefile.toml` or `lakefile.lean`. Keep tokens, environment files, sockets,
+   and unrelated source out of this workspace. Do not use your home directory.
+3. With Node.js 24 or later, configure your MCP client to launch the installed
+   `lean-plugin` executable. Set `LEAN_PLUGIN_PROJECT` to the absolute workspace
+   path and `LEAN_PLUGIN_TOOLCHAIN` to the absolute release path. The two
+   directories must be separate, with neither inside the other.
 
 This example uses the MCP TypeScript SDK to connect over stdio.
 It runs verification with a 300-second client timeout.
@@ -115,48 +88,22 @@ Allow extra time for copying the workspace.
 A server-side timeout returns `unavailable`.
 
 For local editing, use elan and the [official Lean 4 extension for VS Code][editor].
-Verification requires the pinned nightly and OS-level isolation.
-Linux uses Bubblewrap and macOS uses Seatbelt.
-See [macOS setup](docs/macos.md) for a native configuration and a VM option.
-Both Linux and macOS expose the verification report and run `lean_verify`.
-Other platforms provide only the skill resources.
-The server OS, not the MCP client OS, determines which tools appear.
-The server does not disable the sandbox for proof verification.
+The server OS determines which tools appear. Other than Linux and macOS,
+platforms serve only the skill resources.
 
 ## Tools
 
-- While editing a file, use `lean_diagnostics` with a project-relative `.lean`
-  path in `file`.
-- Before relying on a proof, use `lean_verify` with `{}`.
-  It checks package targets, not a file selected by the caller.
-  The tools reject unrecognized argument names rather than ignoring them.
+Use `lean_diagnostics` with a project-relative `.lean` file while editing.
+A successful diagnostic check is not proof verification. Before relying on a
+proof, use `lean_verify` with `{}` to replay the package's default targets in
+the kernel and check their axioms.
 
-Diagnostics return Lake's elaboration messages for that file.
-A successful diagnostic check proves no theorem.
-Verification uses Lake to replay the default targets' proofs against the kernel.
-It also checks standard axioms on those targets.
-
-For schema-valid calls, both tools return `status` and `output`
-in `structuredContent`.
-Malformed arguments produce a validation error before a check starts.
-They advertise the result schema in `tools/list`.
-The single MCP text item in `content[0].text` carries the same result as JSON.
-The outer MCP result sets `isError` to `true` for every status except `passed`.
-Read `status` to distinguish a rejected check from an unavailable verifier.
-
-The MCP client receives `output` text, which can include local paths.
-A path printed by Lean or Lake can be a copied symbolic link's target.
-
-| Status | Reading and action |
-| --- | --- |
-| `passed` | Use the successful result within the requested check's scope. |
-| `failed` | Read `output` to fix what Lean or Lake rejected before retrying. |
-| `unavailable` | Restore the required environment before rerunning the check. |
-| `invalid_input` | Retry with an eligible project-relative `.lean` file. |
-
-`lean_diagnostics` rejects any requested path with a symbolic link component.
-Diagnostics reject ineligible paths before checking the verifier's availability.
-If the approved project is accessible, diagnostics also check the file there.
+See `tools/list` for schemas. Read `structuredContent.status` to distinguish a
+Lean rejection (`failed`) from a verifier that could not check (`unavailable`).
+MCP clients without structured output can read the same result as JSON text.
+Use `output` to investigate the result; it may contain local paths. For
+`invalid_input`, retry with an existing project-relative file without symlink
+components.
 
 ## Read the official Lean skills
 
@@ -170,42 +117,22 @@ const guide = await client.readResource({
 console.log(guide.contents[0].text);
 ```
 
-The server returns Markdown without running Lean or contacting GitHub.
-It does not expose the bisector, minimizers, Mathlib build or cache commands,
-or toolchain and GitHub administration as MCP tools.
-Reading a guide does not install a skill in the client.
-It does not execute the guide’s commands or verify a proof.
-The tarball includes all nine `SKILL.md` files from [leanprover/skills][skills].
-Find them under `dist/lean-skills/skills/`.
-The upstream Apache-2.0 license is at `dist/lean-skills/LICENSE`.
-The package does not include upstream plugin manifests or evaluation fixtures.
+Reading a guide does not install it, execute its commands, or check a proof.
+The guides come from [leanprover/skills][skills], with their Apache-2.0 license
+at `dist/lean-skills/LICENSE` in the installed package.
 
 ## What a verification result covers
 
-The server makes a separate copy of the workspace for each check.
-The recursive copy skips entries named `.git` and anything under them.
-The copy includes existing `.lake` contents under the same rules.
-Symbolic links stay links in the copy.
-The sandbox determines which targets those links can reach.
-
-Each check writes its workspace output files to its own copy.
-The server removes the copy and those files when the check ends.
-
-Each result covers the workspace copy made when the check starts.
-Edits during copying can leave files from different points in time in the copy.
-The result identifies no Git commit.
-It provides no proof about files in the original workspace.
-Run verification again to check later edits.
+A check covers a disposable workspace copy, not the original workspace or a
+Git commit. Edits during copying can mix files from different points in time.
+Symbolic links remain links, and the sandbox determines which targets can be
+reached. Run verification again after editing.
 
 ### Identify the copied diagnostics file
 
 Set `LEAN_PLUGIN_DIAGNOSTICS_SHA256=1` at server startup.
-This setting adds a SHA-256 digest to `lean_diagnostics` output.
-The server hashes the requested file in the staged copy before it starts diagnostics.
-The digest appears when the server can verify and read the staged regular file.
-The digest identifies those copied file bytes alone.
-Its scope excludes imports, toolchain files, and other Lean inputs.
-Its scope also excludes the current workspace and an atomic snapshot.
+When available, the digest covers only the requested file's copied bytes, not
+its imports, toolchain, current workspace, or the other inputs Lean reads.
 
 ## Thread verification report
 

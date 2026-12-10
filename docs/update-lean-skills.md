@@ -10,8 +10,3 @@ git -C "$UPSTREAM_CLONE" archive --format=tar.gz --prefix=lean-skills/ \
 ```
 
 Check for new license notices or supporting files required by the guides.
-Update the pinned source link in the README and the MCP resource list in
-`src/mcp-tools.ts` if the snapshot changes.
-Use a clean build directory when removing a previously bundled skill.
-Run `pnpm pack` and inspect the archive before distributing it.
-The installed-command test reads each advertised guide over MCP stdio.

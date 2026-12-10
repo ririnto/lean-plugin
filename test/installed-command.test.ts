@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { gunzipSync } from "node:zlib";
 
 import { z } from "zod/v4";
 
@@ -17,10 +19,35 @@ await test(
     context.after(async () => {
       await rm(consumer, { recursive: true, force: true });
     });
+    const command = await installPackage(consumer);
+    const installed = path.join(
+      consumer,
+      "node_modules",
+      "@ririnto",
+      "lean-plugin"
+    );
+    const bundled = path.join(installed, "dist", "lean-skills");
+    const archive = await readFile(
+      new URL("../assets/lean-skills.tar.gz", import.meta.url)
+    );
+    const commit = execFileSync("git", ["get-tar-commit-id"], {
+      input: gunzipSync(archive),
+      encoding: "utf-8"
+    }).trim();
+    assert.match(commit, /^[0-9a-f]{40}$/u);
+    const readme = await readFile(path.join(installed, "README.md"), "utf-8");
+    assert.ok(
+      readme.includes(`https://github.com/leanprover/skills/tree/${commit}`),
+      "The packaged README must cite the commit recorded in the skill archive."
+    );
+    assert.match(
+      await readFile(path.join(bundled, "LICENSE"), "utf-8"),
+      /Apache License/u
+    );
     await withInstalledClient(
       {
         name: "lean-plugin-installed-command",
-        transport: { command: await installPackage(consumer), cwd: consumer }
+        transport: { command, cwd: consumer }
       },
       async (client) => {
         if (process.platform === "linux" || process.platform === "darwin") {
@@ -61,6 +88,8 @@ await test(
           "nightly-testing"
         ];
         assert.deepEqual(skills.map(({ name }) => name).toSorted(), skillNames);
+        const bundledSkills = await readdir(path.join(bundled, "skills"));
+        assert.deepEqual(bundledSkills.toSorted(), skillNames);
         await Promise.all(
           skills.map(async ({ uri, name }) => {
             const { contents } = await client.readResource({ uri });
@@ -75,6 +104,13 @@ await test(
               )
             );
             assert.match(document.text, /\n# \S/u);
+            assert.equal(
+              document.text,
+              await readFile(
+                path.join(bundled, "skills", name, "SKILL.md"),
+                "utf-8"
+              )
+            );
           })
         );
         assert.deepEqual(await client.ping(), {});

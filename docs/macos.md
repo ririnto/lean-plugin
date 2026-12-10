@@ -8,24 +8,16 @@ Set `LEAN_PLUGIN_PROJECT` to a dedicated, approved Lake project on the Mac and
 For Apple silicon, use `lean-4.38.0-nightly-2026-12-09-darwin_aarch64.tar.zst`.
 Use absolute paths; an elan shim is not an unpacked toolchain.
 
-Call `lean_diagnostics` with a project-relative path such as
-`{"file":"Fixture.lean"}`. The server checks a disposable copy using native
-`lake lean` under `/usr/bin/sandbox-exec`, without network access or write
-access to the original workspace. It does not retry without the sandbox.
-Apple marks `sandbox-exec` as deprecated. If the system sandbox or Lean version
-probe is unavailable, diagnostics return `unavailable`; use Linux instead.
-Run native checks only on approved code. A macOS process group is not a Linux
-PID namespace. Use the VM for an additional isolation boundary.
-A successful file diagnostic is not package proof verification.
+The [diagnostics tool](../README.md#tools) uses native `lake lean` under
+`/usr/bin/sandbox-exec` without network access. Apple deprecates `sandbox-exec`;
+if it is unavailable, use Linux. Run native checks only on approved code. A
+macOS process group is not a Linux PID namespace. Use the VM if you need an
+additional isolation boundary.
 
-For a package check, call `lean_verify` with `{}` or select **Verify** in the
-report. The adapter runs official `lake check` on a disposable copy, using
-Lake’s own Seatbelt profiles rather than the adapter’s diagnostic sandbox.
-Prepare `lake-manifest.json` in advance and use a real `.lake` directory, not a
-symbolic link. Lake may contact dependency sources during resolution.
-The build and kernel checks run under Lake’s own sandbox rules.
-Lake adds its own Seatbelt profiles for build, export, and kernel replay.
-If the sandbox cannot start, the adapter does not run an unconfined check.
+For package verification, `lake check` uses Lake's own Seatbelt profiles, not
+an outer adapter sandbox. Prepare `lake-manifest.json` in advance. If `.lake`
+exists, it must be a real directory. Lake may contact sources during
+dependency resolution.
 
 ## Optional Linux VM
 
