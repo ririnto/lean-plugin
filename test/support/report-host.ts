@@ -132,7 +132,7 @@ export const openReport = async (
       frame.contentWindow.postMessage({ jsonrpc: "2.0", ...message }, "*");
     window.reportHostSend = (message, ack) => {
       send(message.method === undefined ? { id: call, ...message } : message);
-      if (ack) send({ id: ack, method: "ping" });
+      if (ack !== undefined) send({ id: ack, method: "ping" });
     };
     window.addEventListener("message", ({ data, source }) => {
       if (source !== frame.contentWindow || data.jsonrpc !== "2.0") return;
@@ -155,7 +155,7 @@ export const openReport = async (
         call = data.id;
       } else if (data.method === "notifications/cancelled") {
         trace.cancelled = "true";
-      } else if (["teardown", "ping", "theme-light", "theme-unsupported", "context-other"].includes(data.id)) {
+      } else if (typeof data.id === "number" || data.id === "teardown" || data.id === "ping") {
         document.getElementById("trace").setAttribute("data-" + data.id, JSON.stringify(data.result));
       }
     });
@@ -182,10 +182,13 @@ export const openReport = async (
       .and(page.locator('[data-calls="1"]'))
       .waitFor({ state: "attached" });
   }
-  const send = async (
-    event: HostEvent,
-    ack?: "context-other" | "theme-light" | "theme-unsupported"
-  ) => {
+  let notificationId = 0;
+  const send = async (event: HostEvent) => {
+    let ack: number | undefined;
+    if ("params" in event) {
+      notificationId += 1;
+      ack = notificationId;
+    }
     await page.evaluate(
       `window.reportHostSend(${JSON.stringify(event)}, ${JSON.stringify(ack)})`
     );

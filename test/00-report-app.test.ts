@@ -85,22 +85,21 @@ await test(
         const report = await open(subtest, { hostTheme: "dark" });
         assert.deepEqual(await reportColors(report), dark);
         assert.ok(dark.every((color, index) => color !== light[index]));
-        await report.host.send(
-          {
-            method: "ui/notifications/host-context-changed",
-            params: { displayMode: "inline" }
-          },
-          "context-other"
-        );
+        await report.host.send({
+          method: "ui/notifications/host-context-changed",
+          params: { displayMode: "inline" }
+        });
         assert.deepEqual(await reportColors(report), dark);
-        await report.host.send(
-          {
-            method: "ui/notifications/host-context-changed",
-            params: { theme: "light" }
-          },
-          "theme-light"
-        );
+        await report.host.send({
+          method: "ui/notifications/host-context-changed",
+          params: { theme: "light" }
+        });
         assert.deepEqual(await reportColors(report), light);
+        await report.host.send({
+          method: "ui/notifications/host-context-changed",
+          params: { theme: "dark" }
+        });
+        assert.deepEqual(await reportColors(report), dark);
         assert.equal(
           await report.trace.getAttribute("data-initializations"),
           "1"
@@ -123,13 +122,10 @@ await test(
           await reportColors(browserTheme)
         );
         await browserTheme.page.emulateMedia({ colorScheme: "dark" });
-        await report.host.send(
-          {
-            method: "ui/notifications/host-context-changed",
-            params: { theme: "sepia" }
-          },
-          "theme-unsupported"
-        );
+        await report.host.send({
+          method: "ui/notifications/host-context-changed",
+          params: { theme: "sepia" }
+        });
         assert.deepEqual(
           await reportColors(report),
           await reportColors(browserTheme)
