@@ -44,3 +44,25 @@ await test("checks em-dash locations", () => {
     assert.equal(applyFixes(markdown, errors), markdown);
   }
 });
+
+await test("exempts generated documents, licenses and front matter", () => {
+  const errors = lint({
+    config: { default: false, "docs/no-em-dash": true },
+    customRules: [noEmDash],
+    strings: {
+      "docs/LICENSE.md": "License \u2014 text.\n",
+      "docs/generated.md": "<!-- generated -->\n\nGenerated \u2014 prose.\n",
+      "docs/ordinary.md":
+        "---\ntitle: A \u2014 B\n---\n\nAuthored \u2014 prose.\n"
+    }
+  });
+  assert.deepEqual(errors["docs/LICENSE.md"], []);
+  assert.deepEqual(errors["docs/generated.md"], []);
+  assert.deepEqual(
+    errors["docs/ordinary.md"]?.map(({ errorRange, lineNumber }) => [
+      lineNumber,
+      errorRange
+    ]),
+    [[5, [10, 1]]]
+  );
+});
