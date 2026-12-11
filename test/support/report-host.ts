@@ -44,6 +44,7 @@ export const startReportHost = async (cleanup: AsyncDisposableStack) => {
     { encoding: "utf-8", timeout: 15_000, killSignal: "SIGKILL" }
   );
   const server = await chromium.launchServer({
+    artifactsDir: directory,
     executablePath: browserPath,
     timeout: 15_000
   });
@@ -59,6 +60,11 @@ export const startReportHost = async (cleanup: AsyncDisposableStack) => {
       assert.ok(
         child.pid === undefined || exited,
         `No exit event was observed for child ${child.pid}.`
+      );
+      assert.equal(
+        child.signalCode,
+        null,
+        "The report browser was terminated by a signal."
       );
     }
   });
