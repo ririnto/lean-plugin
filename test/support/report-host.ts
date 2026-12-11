@@ -46,7 +46,7 @@ export const startReportHost = async (cleanup: AsyncDisposableStack) => {
   const server = await chromium.launchServer({
     artifactsDir: directory,
     executablePath: browserPath,
-    timeout: 15_000
+    timeout: 30_000
   });
   const child = server.process();
   let exited = false;
