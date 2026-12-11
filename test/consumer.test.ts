@@ -55,14 +55,14 @@ await test(
     if (process.platform !== "linux" && process.platform !== "darwin") {
       return;
     }
-    const { LEAN_PLUGIN_TOOLCHAIN = "" } = process.env;
+    const { LEAN_SYSROOT = "" } = process.env;
     const noSandbox = sandboxSkip();
     const proofSkip =
-      LEAN_PLUGIN_TOOLCHAIN === ""
-        ? "Lean checks require LEAN_PLUGIN_TOOLCHAIN."
+      LEAN_SYSROOT === ""
+        ? "Lean checks require LEAN_SYSROOT."
         : process.platform === "linux" && noSandbox;
     const nativeDiagnostics =
-      process.platform === "darwin" && LEAN_PLUGIN_TOOLCHAIN !== "";
+      process.platform === "darwin" && LEAN_SYSROOT !== "";
     const home = await realpath(consumer);
     const project = path.join(consumer, "fixture");
     const outside = path.join(consumer, "Outside.lean");
@@ -112,7 +112,7 @@ await test(
             ...getDefaultEnvironment(),
             ...(homeDirectory === undefined ? {} : { HOME: homeDirectory }),
             LEAN_PLUGIN_PROJECT: directory,
-            LEAN_PLUGIN_TOOLCHAIN: toolchain,
+            LEAN_SYSROOT: toolchain,
             LEAN_PLUGIN_TRACE: onStderr === undefined ? "0" : "1"
           },
           stdio: ["pipe", "pipe", "pipe"]
@@ -130,7 +130,7 @@ await test(
     let trace = "";
     const client = await connect(cleanup, {
       directory: project,
-      toolchain: LEAN_PLUGIN_TOOLCHAIN,
+      toolchain: LEAN_SYSROOT,
       onStderr(chunk) {
         trace += String(chunk);
       }

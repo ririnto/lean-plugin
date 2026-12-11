@@ -309,7 +309,7 @@ export const runLean = async (
   const {
     HOME: homeInput = "",
     LEAN_PLUGIN_PROJECT: projectInput = "",
-    LEAN_PLUGIN_TOOLCHAIN: toolchainInput = ""
+    LEAN_SYSROOT: toolchainInput = ""
   } = process.env;
   let result = missingEnvironment;
   if (operation.kind === "diagnostics" && !eligibleRequest(operation.file)) {

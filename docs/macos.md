@@ -4,9 +4,11 @@
 
 Run the installed `lean-plugin` executable directly on the Mac.
 Set `LEAN_PLUGIN_PROJECT` to a dedicated, approved Lake project on the Mac and
-`LEAN_PLUGIN_TOOLCHAIN` to the unpacked official macOS `nightly-2026-12-09`.
+`LEAN_SYSROOT` to the unpacked official macOS `nightly-2026-12-09`.
 For Apple silicon, use `lean-4.38.0-nightly-2026-12-09-darwin_aarch64.tar.zst`.
-Use absolute paths; an elan shim is not an unpacked toolchain.
+Use absolute paths; an elan shim is not an unpacked toolchain. If upgrading,
+use `LEAN_SYSROOT` in place of the previous plugin-specific toolchain setting
+in both native and VM configurations.
 
 The [diagnostics tool](../README.md#tools) uses native `lake lean` under
 `/usr/bin/sandbox-exec` without network access. Apple deprecates `sandbox-exec`;
@@ -79,7 +81,7 @@ inherit your shell's `PATH`.
       "args": [
         "shell", "--workdir", "/", "--preserve-env=false", "lean-mcp", "--",
         "env", "LEAN_PLUGIN_PROJECT=/srv/lean/example",
-        "LEAN_PLUGIN_TOOLCHAIN=/opt/lean/nightly-2026-12-09",
+        "LEAN_SYSROOT=/opt/lean/nightly-2026-12-09",
         "/opt/lean-mcp/node_modules/.bin/lean-plugin"
       ]
     }

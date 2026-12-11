@@ -189,7 +189,7 @@ export const spawnVerifier = (
     env: {
       ...getDefaultEnvironment(),
       LEAN_PLUGIN_PROJECT: project,
-      LEAN_PLUGIN_TOOLCHAIN: toolchain,
+      LEAN_SYSROOT: toolchain,
       ...env
     }
   });
