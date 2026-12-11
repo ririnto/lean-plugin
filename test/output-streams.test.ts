@@ -152,7 +152,7 @@ esac
           env: {
             ...getDefaultEnvironment(),
             LEAN_PLUGIN_PROJECT: project,
-            LEAN_PLUGIN_TOOLCHAIN: approvedToolchain
+            LEAN_SYSROOT: approvedToolchain
           }
         }
       );
@@ -196,7 +196,7 @@ esac
         });
       }
     );
-    const officialToolchain = process.env.LEAN_PLUGIN_TOOLCHAIN ?? "";
+    const officialToolchain = process.env.LEAN_SYSROOT ?? "";
     await context.test(
       "real Lean output beginning with bwrap remains a failed check",
       {

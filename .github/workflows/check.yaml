@@ -36,7 +36,7 @@ jobs:
             --directory "$RUNNER_TEMP/lean" --strip-components=1
       - name: Check the installed MCP package and Lean proofs
         env:
-          LEAN_PLUGIN_TOOLCHAIN: ${{ runner.temp }}/lean
+          LEAN_SYSROOT: ${{ runner.temp }}/lean
         run: |-
           pnpm install --frozen-lockfile
           pnpm exec run-p 'check:!(test)'
@@ -73,7 +73,7 @@ jobs:
           zstd -dc lean.tar.zst | tar -xf - --directory lean --strip-components=1
       - name: Check installed native verification, diagnostics and skill resources
         env:
-          LEAN_PLUGIN_TOOLCHAIN: ${{ runner.temp }}/lean
+          LEAN_SYSROOT: ${{ runner.temp }}/lean
         run: |
           pnpm install --frozen-lockfile
           pnpm run check

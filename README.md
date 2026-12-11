@@ -19,8 +19,10 @@ The package does not ship or download any of the following:
    and unrelated source out of this workspace. Do not use your home directory.
 3. With Node.js 24 or later, configure your MCP client to launch the installed
    `lean-plugin` executable. Set `LEAN_PLUGIN_PROJECT` to the absolute workspace
-   path and `LEAN_PLUGIN_TOOLCHAIN` to the absolute release path. The two
-   directories must be separate, with neither inside the other.
+   path and `LEAN_SYSROOT` to the absolute release path. The two directories
+   must be separate, with neither inside the other. If upgrading, replace the
+   previous plugin-specific toolchain setting with `LEAN_SYSROOT` without
+   changing its path.
 
 This example uses the MCP TypeScript SDK to connect over stdio.
 It runs verification with a 300-second client timeout.
@@ -47,7 +49,7 @@ try {
       command: "lean-plugin",
       env: {
         LEAN_PLUGIN_PROJECT: "<approved Lake workspace root>",
-        LEAN_PLUGIN_TOOLCHAIN: "<unpacked Lean nightly root>"
+        LEAN_SYSROOT: "<unpacked Lean nightly root>"
       }
     })
   );

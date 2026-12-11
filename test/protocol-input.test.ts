@@ -180,7 +180,7 @@ await test(
     );
     const environment = {
       LEAN_PLUGIN_PROJECT: project,
-      LEAN_PLUGIN_TOOLCHAIN: toolchain
+      LEAN_SYSROOT: toolchain
     };
     assert.equal(
       await withServer(executable, environment, context.signal, malformedCalls),
@@ -202,8 +202,8 @@ await test(
       "reports the Lean version probe exit code",
       {
         skip:
-          (process.env.LEAN_PLUGIN_TOOLCHAIN ?? "") === ""
-            ? "Lean checks require LEAN_PLUGIN_TOOLCHAIN."
+          (process.env.LEAN_SYSROOT ?? "") === ""
+            ? "Lean checks require LEAN_SYSROOT."
             : process.platform === "linux" && sandboxSkip()
       },
       () => {
