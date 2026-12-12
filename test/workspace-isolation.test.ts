@@ -10,13 +10,10 @@ import {
 import path from "node:path";
 import { test } from "node:test";
 
+import { finishAll } from "./support/install.ts";
 import { checkTool } from "./support/mcp.ts";
 import { sandboxSkip } from "./support/sandbox.ts";
-import {
-  finishSetup,
-  prepareInstalledProject,
-  writeToolchain
-} from "./support/staging.ts";
+import { prepareInstalledProject, writeToolchain } from "./support/staging.ts";
 
 await test(
   "the installed verifier checks a disposable workspace without exposing the host fixture",
@@ -42,7 +39,7 @@ await test(
       ["link", path.join(project, "inside-link.txt"), inside],
       ["link", path.join(project, "outside-link.txt"), outside]
     ] as const;
-    await finishSetup(
+    await finishAll(
       rows.map(async ([kind, file, value]) => {
         await (kind === "link" ? symlink(value, file) : writeFile(file, value));
       })
@@ -82,7 +79,7 @@ printf 'mounted file read\\noutside file unavailable\\noutside link unavailable\
       .filter(([, file]) => file !== outside)
       .map(([, file]) => path.basename(file));
     assert.deepEqual(entries.toSorted(), expected.toSorted());
-    await finishSetup(
+    await finishAll(
       rows.map(async ([kind, file, value]) => {
         const observed =
           kind === "link"

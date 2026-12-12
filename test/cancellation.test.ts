@@ -3,10 +3,14 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 
-import { observeStage, waitForProcesses } from "./shutdown.test.ts";
-import { waitFor } from "./support/process.ts";
+import { finishAll } from "./support/install.ts";
+import {
+  observeStage,
+  waitFor,
+  waitForProcessExit,
+  waitForProcesses
+} from "./support/process.ts";
 import { sandboxSkip } from "./support/sandbox.ts";
 import {
   prepareInstalledProject,
@@ -20,7 +24,7 @@ await test(
     skip: process.platform === "darwin" ? false : sandboxSkip(),
     timeout: 35_000
   },
-  async () => {
+  async (context) => {
     await using cleanup = new AsyncDisposableStack();
     const sources = {
       "Cancel.lean": "def cancelled := 1\n",
@@ -47,11 +51,14 @@ esac
 `
     );
     const trace: string[] = [];
-    const { child, diagnostics } = await fixture.start(
-      cleanup,
+    await using server = new AsyncDisposableStack();
+    const { child, client, diagnostics } = await fixture.start(
+      server,
       toolchain,
       {
         name: "lean-cancellation-test",
+        cleanExit: true,
+        waitFor: "exit-and-close",
         onStderr: (chunk) => {
           trace.push(chunk.toString("utf-8"));
         }
@@ -70,10 +77,14 @@ esac
         const prepared = await ready();
         controller.abort(reason);
         await rejected;
-        await waitFor(async () => {
-          const entries = await readdir(staging);
-          return entries.length === 0 ? true : null;
-        }, "stage cleanup");
+        await waitFor(
+          context,
+          async () => {
+            const entries = await readdir(staging);
+            return entries.length === 0 ? true : null;
+          },
+          "stage cleanup"
+        );
         await fixture.assertSources();
         return prepared;
       } finally {
@@ -100,37 +111,35 @@ esac
       const background = await cancelCheck(
         "Cancel.lean",
         async () =>
-          await waitFor(async () => {
-            const [stage] = await stagePaths(staging);
-            if (stage === undefined) {
-              return null;
-            }
-            const marker = path.join(stage, "project", "active");
-            if (!existsSync(marker)) {
-              return null;
-            }
-            const id = Number(await readFile(marker, "utf-8"));
-            return Number.isSafeInteger(id) && id > 1 ? id : null;
-          }, "native diagnostics background process")
+          await waitFor(
+            context,
+            async () => {
+              const [stage] = await stagePaths(staging);
+              if (stage === undefined) {
+                return null;
+              }
+              const marker = path.join(stage, "project", "active");
+              if (!existsSync(marker)) {
+                return null;
+              }
+              const id = Number(await readFile(marker, "utf-8"));
+              return Number.isSafeInteger(id) && id > 1 ? id : null;
+            },
+            "native diagnostics background process"
+          )
       );
-      await waitFor(() => {
-        try {
-          process.kill(background, 0);
-          return null;
-        } catch (error) {
-          assert.ok(
-            error instanceof Error && "code" in error && error.code === "ESRCH"
-          );
-          return true;
-        }
-      }, "cancelled native diagnostics to exit");
+      await waitForProcessExit(context, background);
     } else {
       const owned = await cancelCheck(
         "Cancel.lean",
         async () =>
-          await waitFor(running, "Lake and its descendants in the stage")
+          await waitFor(
+            context,
+            running,
+            "Lake and its descendants in the stage"
+          )
       );
-      await waitForProcesses(owned);
+      await waitForProcesses(context, owned);
     }
     await fixture.assertSources();
     await fixture.assertStagesEmpty();
@@ -144,7 +153,7 @@ esac
     const bulk = path.join(project, "bulk");
     await mkdir(bulk);
     const entries = 1500;
-    await Promise.all(
+    await finishAll(
       Array.from({ length: entries }, async (_, index) => {
         await writeFile(path.join(bulk, `${index}.txt`), "");
       })
@@ -153,17 +162,24 @@ esac
     const cancelledStage = await cancelCheck(
       "Control.lean",
       async () =>
-        await waitFor(async () => {
-          const [stage] = await stagePaths(staging);
-          if (stage === undefined) {
-            return null;
-          }
-          const copy = path.join(stage, "project", "bulk");
-          const { length: count } = existsSync(copy) ? await readdir(copy) : [];
-          return count > 0 && count < entries ? stage : null;
-        }, "a partial workspace copy")
+        await waitFor(
+          context,
+          async () => {
+            const [stage] = await stagePaths(staging);
+            if (stage === undefined) {
+              return null;
+            }
+            const copy = path.join(stage, "project", "bulk");
+            const { length: count } = existsSync(copy)
+              ? await readdir(copy)
+              : [];
+            return count > 0 && count < entries ? stage : null;
+          },
+          "a partial workspace copy"
+        )
     );
-    await delay(50);
+    assert.deepEqual(await client.ping(), {});
+    await server.disposeAsync();
     assert.ok(!existsSync(cancelledStage));
     await fixture.assertStagesEmpty();
     assert.doesNotMatch(trace.join(""), /lake diagnostics started/u);

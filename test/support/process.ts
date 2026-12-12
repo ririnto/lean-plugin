@@ -1,7 +1,10 @@
+import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { setTimeout as delay } from "node:timers/promises";
+import type { TestContext } from "node:test";
 
-export const readProcessFile = async (filename: string) => {
+import { stagePaths } from "./staging.ts";
+
+const readProcessFile = async (filename: string) => {
   try {
     return await readFile(filename, "utf-8");
   } catch (error) {
@@ -16,7 +19,7 @@ export const readProcessFile = async (filename: string) => {
   }
 };
 
-export const readOwnedChildren = async (pid: number) => {
+const readOwnedChildren = async (pid: number) => {
   const contents = await readProcessFile(`/proc/${pid}/task/${pid}/children`);
   return contents.trim().split(/\s+/u).filter(Boolean).map(Number);
 };
@@ -28,16 +31,121 @@ export const ownedDescendantIds = async (pid: number): Promise<number[]> => {
 };
 
 export const waitFor = async <T>(
+  context: TestContext,
   probe: () => T | null | Promise<T | null>,
   description: string,
   until = performance.now() + 5000
 ): Promise<T> => {
-  const result = await probe();
-  if (result === null && performance.now() >= until) {
-    throw new Error(`Timed out waiting for ${description}.`);
+  const pending = new Error(`Timed out waiting for ${description}.`);
+  let expired = false;
+  const result = await context
+    .waitFor(
+      async () => {
+        try {
+          const value = await probe();
+          if (value !== null) {
+            return { value };
+          }
+        } catch (error) {
+          return { error };
+        }
+        if (expired) {
+          return { error: pending };
+        }
+        throw pending;
+      },
+      { interval: 10, timeout: Math.max(0, until - performance.now()) }
+    )
+    .catch((error: unknown) => {
+      expired = true;
+      throw error instanceof Error && error.cause === pending ? pending : error;
+    });
+  if ("error" in result) {
+    throw result.error;
   }
-  if (result === null) {
-    await delay(10);
-  }
-  return result ?? (await waitFor(probe, description, until));
+  return result.value;
+};
+
+export const waitForProcessExit = async (context: TestContext, pid: number) => {
+  await assert.rejects(
+    waitFor(
+      context,
+      () => {
+        process.kill(pid, 0);
+        return null;
+      },
+      `process ${pid} to exit`
+    ),
+    { code: "ESRCH" }
+  );
+};
+
+const processState = async (id: number) => {
+  const stat = await readProcessFile(`/proc/${id}/stat`);
+  const [state, parent, ...fields] = stat
+    .slice(stat.lastIndexOf(")") + 2)
+    .split(" ");
+  return { parent: Number(parent), started: fields[17], exited: state === "Z" };
+};
+
+export interface OwnedProcess {
+  id: number;
+  started: string;
+  command: string;
+}
+
+export const processCommand = async (id: number) =>
+  await readProcessFile(`/proc/${id}/cmdline`);
+
+const ownedDescendants = async (pid: number): Promise<OwnedProcess[]> => {
+  const children = await readOwnedChildren(pid);
+  const branches = await Promise.all(
+    children.map(async (id) => {
+      const { parent, started, exited } = await processState(id);
+      if (parent !== pid || started === undefined || exited) {
+        return [];
+      }
+      const command = await processCommand(id);
+      const current = await processState(id);
+      return current.started === started && current.parent === pid
+        ? [{ id, started, command }, ...(await ownedDescendants(id))]
+        : [];
+    })
+  );
+  return branches.flat();
+};
+
+export const processEnded = async ({ id, started }: OwnedProcess) => {
+  const state = await processState(id);
+  return state.started !== started || state.exited;
+};
+
+export const processesEnded = async (processes: OwnedProcess[]) => {
+  const ended = await Promise.all(
+    processes.map(
+      async (process) =>
+        (await processEnded(process)) &&
+        (process.command === "" ||
+          (await processCommand(process.id)) !== process.command)
+    )
+  );
+  return ended.every(Boolean);
+};
+
+export const waitForProcesses = async (
+  context: TestContext,
+  processes: OwnedProcess[]
+) =>
+  await waitFor(
+    context,
+    async () => ((await processesEnded(processes)) ? true : null),
+    "owned toolchain processes to exit"
+  );
+
+export const observeStage = async (staging: string, pid: number) => {
+  const [stages, processes] = await Promise.all([
+    stagePaths(staging),
+    ownedDescendants(pid)
+  ]);
+  return { stages, processes };
 };

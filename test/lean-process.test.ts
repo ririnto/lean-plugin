@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { runPhase } from "../src/lean-process.ts";
-import { waitFor } from "./support/process.ts";
+import { waitForProcessExit } from "./support/process.ts";
 
 await test("a phase distinguishes an exit status from sandbox startup failure", async () => {
   const { signal } = new AbortController();
@@ -45,17 +45,7 @@ await test(
     );
     assert.equal(result.code, 0);
     assert.match(result.output, /^\d+$/u);
-    await waitFor(() => {
-      try {
-        process.kill(Number(result.output), 0);
-        return null;
-      } catch (error) {
-        assert.ok(
-          error instanceof Error && "code" in error && error.code === "ESRCH"
-        );
-        return true;
-      }
-    }, "background phase process to exit");
+    await waitForProcessExit(context, Number(result.output));
   }
 );
 

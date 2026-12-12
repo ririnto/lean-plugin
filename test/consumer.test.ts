@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
+  cp,
   mkdir,
-  mkdtemp,
+  mkdtempDisposable,
   realpath,
   readFile,
   rm,
@@ -16,9 +17,10 @@ import { test } from "node:test";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import { z } from "zod/v4";
 
-import { installPackage } from "./support/install.ts";
+import { finishAll, installPackage, runCommand } from "./support/install.ts";
 import { checkTool, connectSpawnedClient } from "./support/mcp.ts";
 import { sandboxSkip } from "./support/sandbox.ts";
+import { writeToolchain } from "./support/staging.ts";
 
 const unconfigured =
   process.platform === "darwin"
@@ -27,30 +29,34 @@ const unconfigured =
 const homeRejected =
   "Choose a separate project directory instead of the home directory.";
 const validProof = "theorem identity (n : Nat) : n = n := rfl\n";
+const countVersionProbes = (trace: string) =>
+  trace.split("[lean-plugin] lean version started").length - 1;
 
 await test(
   "the installed executable serves MCP and verifies an approved package when provisioned",
-  { timeout: 750_000 },
+  { concurrency: 2, timeout: 750_000 },
   async (context) => {
-    const consumer = await mkdtemp(
+    await using installation = await mkdtempDisposable(
       path.join(tmpdir(), "lean-plugin-consumer-")
     );
-    context.after(async () => {
-      await rm(consumer, { recursive: true, force: true });
-    });
+    const consumer = installation.path;
     const executable = await installPackage(consumer);
-    for (const value of ["240.5", "239", "601"]) {
-      const invalid = spawnSync(process.execPath, [executable], {
-        encoding: "utf-8",
-        env: { LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS: value },
-        timeout: 5000
-      });
-      assert.equal(invalid.status, 1, `Setting ${value} must fail at startup`);
-      assert.match(
-        invalid.stderr,
-        /LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS must be a whole number of seconds from 240 to 600/u
-      );
-    }
+    await finishAll(
+      ["240.5", "239", "601"].map(async (value) => {
+        await assert.rejects(
+          runCommand(process.execPath, [executable], {
+            env: { LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS: value },
+            timeout: 5000
+          }),
+          {
+            code: 1,
+            stderr:
+              /LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS must be a whole number of seconds from 240 to 600/u
+          },
+          `Setting ${value} must fail at startup`
+        );
+      })
+    );
 
     if (process.platform !== "linux" && process.platform !== "darwin") {
       return;
@@ -70,7 +76,7 @@ await test(
     const fixture = path.join(project, "Fixture.lean");
     const manifest = path.join(project, "lake-manifest.json");
     await mkdir(project);
-    await Promise.all(
+    await finishAll(
       Object.entries({
         [fixture]: validProof,
         [outside]: validProof,
@@ -86,7 +92,7 @@ await test(
       })
     );
     const escaped = path.join(project, "Escaped.lean");
-    await Promise.all([
+    await finishAll([
       symlink(home, homeAlias, "dir"),
       symlink(outside, escaped)
     ]);
@@ -168,12 +174,12 @@ await test(
     );
     const toolchain = path.join(consumer, "fixture-toolchain");
     await mkdir(path.join(toolchain, "bin"), { recursive: true });
-    await Promise.all(
+    await finishAll(
       ["lean", "lake"].map(async (name) => {
         await writeFile(path.join(toolchain, "bin", name), "");
       })
     );
-    await Promise.all(
+    await finishAll(
       [
         {
           directory: path.relative(process.cwd(), project),
@@ -205,7 +211,7 @@ await test(
                 projectTrace += String(chunk);
               }
             });
-            await Promise.all(
+            await finishAll(
               invalidFiles.map(async (file) => {
                 const result = await checkTool(connection, file);
                 assert.equal(result.status, "invalid_input", file);
@@ -251,7 +257,7 @@ await test(
             "Choose an existing project-relative .lean file without symlink components."
         }
       );
-      await Promise.all(
+      await finishAll(
         [undefined, "Fixture.lean"].map(async (file) => {
           assert.deepEqual(
             await checkTool(projectClient, file, 10_000),
@@ -260,7 +266,7 @@ await test(
         })
       );
     };
-    await Promise.all(
+    await finishAll(
       (
         [
           ["canonical HOME", home],
@@ -289,17 +295,9 @@ await test(
       "checks a separate approved project with a stub toolchain",
       { skip: noSandbox },
       async () => {
-        const stub = path.join(consumer, "stub-toolchain");
-        await mkdir(path.join(stub, "bin"), { recursive: true });
-        await Promise.all(
-          Object.entries({
-            lean: "#!/bin/sh\nprintf 'Lean (version 4.38.0-nightly-2026-12-09, stub)\\n'\n",
-            lake: "#!/bin/sh\ncase \"$*\" in\n  check|'lean /project/Fixture.lean') test -f /project/Fixture.lean && printf 'separate project checked\\n' ;;\n  *) exit 1 ;;\nesac\n"
-          }).map(async ([name, script]) => {
-            await writeFile(path.join(stub, "bin", name), script, {
-              mode: 0o700
-            });
-          })
+        const stub = await writeToolchain(
+          path.join(consumer, "stub-toolchain"),
+          "#!/bin/sh\ncase \"$*\" in\n  check|'lean /project/Fixture.lean') test -f /project/Fixture.lean && printf 'separate project checked\\n' ;;\n  *) exit 1 ;;\nesac\n"
         );
         await checkProject(
           { directory: project, homeDirectory: homeAlias, toolchain: stub },
@@ -308,6 +306,14 @@ await test(
       }
     );
 
+    const sorryProject = path.join(consumer, "rejected-proof");
+    if (proofSkip === false) {
+      await cp(project, sorryProject, { recursive: true });
+      await writeFile(
+        path.join(sorryProject, "Fixture.lean"),
+        "theorem falseClaim : False := sorry\n"
+      );
+    }
     const invalid = await checkTool(client, "../outside.lean");
     assert.equal(invalid.status, "invalid_input");
     await context.test(
@@ -349,25 +355,34 @@ await test(
         assert.equal(await readFile(outside, "utf-8"), validProof);
       }
     );
-    await context.test(
-      "accepts a valid proof",
-      { skip: proofSkip },
-      async () => {
+    await finishAll([
+      context.test("accepts a valid proof", { skip: proofSkip }, async () => {
         const result = await checkTool(client);
         assert.equal(result.status, "passed", result.output);
         assert.match(result.output, /Lean default kernel accepts/u);
-      }
-    );
-    await context.test(
-      "rejects a proof with sorry",
-      { skip: proofSkip },
-      async () => {
-        await writeFile(fixture, "theorem falseClaim : False := sorry\n");
-        const result = await checkTool(client);
-        assert.equal(result.status, "failed", result.output);
-        assert.match(result.output, /sorryAx|sorry/u);
-      }
-    );
+      }),
+      context.test(
+        "rejects a proof with sorry",
+        { skip: proofSkip },
+        async () => {
+          let sorryTrace = "";
+          {
+            await using isolated = new AsyncDisposableStack();
+            const sorryClient = await connect(isolated, {
+              directory: sorryProject,
+              toolchain: LEAN_SYSROOT,
+              onStderr(chunk) {
+                sorryTrace += String(chunk);
+              }
+            });
+            const result = await checkTool(sorryClient);
+            assert.equal(result.status, "failed", result.output);
+            assert.match(result.output, /sorryAx|sorry/u);
+          }
+          assert.equal(countVersionProbes(sorryTrace), 1);
+        }
+      )
+    ]);
     await context.test(
       "declines a linked macOS Lake build directory",
       {
@@ -398,8 +413,8 @@ await test(
     );
     await cleanup.disposeAsync();
     assert.equal(
-      trace.split("[lean-plugin] lean version started").length - 1,
-      proofSkip === false ? 4 + 2 * Number(nativeDiagnostics) : 0
+      countVersionProbes(trace),
+      proofSkip === false ? 3 + 2 * Number(nativeDiagnostics) : 0
     );
   }
 );

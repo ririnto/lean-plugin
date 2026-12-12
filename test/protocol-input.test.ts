@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtempDisposable } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -9,8 +9,9 @@ import { test } from "node:test";
 
 import { z } from "zod/v4";
 
-import { installPackage } from "./support/install.ts";
+import { finishAll, installPackage } from "./support/install.ts";
 import { sandboxSkip } from "./support/sandbox.ts";
+import { writeToolchain } from "./support/staging.ts";
 
 const response = z.object({
   jsonrpc: z.literal("2.0"),
@@ -78,8 +79,7 @@ const withServer = async (
 };
 
 const malformedCalls = async (request: Request) => {
-  let checked = Promise.resolve();
-  for (const { params, outcome } of [
+  const calls = [
     { params: { name: "lean_diagnostics" }, outcome: "tool-error" },
     {
       params: { name: "lean_diagnostics", arguments: { file: "" } },
@@ -110,26 +110,22 @@ const malformedCalls = async (request: Request) => {
     { params: { name: "lean_verify", arguments: "" }, outcome: "rpc-error" },
     { params: { name: "lean_verify", arguments: 42 }, outcome: "rpc-error" },
     { params: { name: "unknown_tool", arguments: {} }, outcome: "rpc-error" }
-  ] as const) {
-    const previous = checked;
-    checked = (async () => {
-      await previous;
-      const reply = await request("tools/call", params);
-      if (outcome === "rpc-error") {
-        assert.equal(reply.error?.code, -32_602);
-        assert.equal(reply.result, undefined);
-      } else {
-        assert.equal(reply.error, undefined);
-        assert.match(
-          toolError.parse(reply.result).content[0].text,
-          outcome === "tool-error"
-            ? /Input validation error: .*lean_diagnostics: file:/u
-            : /Input validation error:/u
-        );
-      }
-    })();
-  }
-  await checked;
+  ] as const;
+  await Array.fromAsync(calls, async ({ params, outcome }) => {
+    const reply = await request("tools/call", params);
+    if (outcome === "rpc-error") {
+      assert.equal(reply.error?.code, -32_602);
+      assert.equal(reply.result, undefined);
+    } else {
+      assert.equal(reply.error, undefined);
+      assert.match(
+        toolError.parse(reply.result).content[0].text,
+        outcome === "tool-error"
+          ? /Input validation error: .*lean_diagnostics: file:/u
+          : /Input validation error:/u
+      );
+    }
+  });
 };
 
 const verifyWithoutArguments = async (request: Request) => {
@@ -156,28 +152,17 @@ await test(
       "This server provides resources only."
   },
   async (context) => {
-    const consumer = await mkdtemp(
+    await using directory = await mkdtempDisposable(
       path.join(tmpdir(), "lean-plugin-protocol-")
     );
-    context.after(async () => {
-      await rm(consumer, { recursive: true, force: true });
-    });
+    const consumer = directory.path;
     const executable = await installPackage(consumer);
     const project = path.join(consumer, "project");
     const toolchain = path.join(consumer, "toolchain");
-    await Promise.all([
+    await finishAll([
       mkdir(project),
-      mkdir(path.join(toolchain, "bin"), { recursive: true })
+      writeToolchain(toolchain, "#!/bin/sh\nexit 66\n", "#!/bin/sh\nexit 65\n")
     ]);
-    await Promise.all(
-      Object.entries({ lean: 65, lake: 66 }).map(async ([command, code]) => {
-        await writeFile(
-          path.join(toolchain, "bin", command),
-          `#!/bin/sh\nexit ${code}\n`,
-          { mode: 0o700 }
-        );
-      })
-    );
     const environment = {
       LEAN_PLUGIN_PROJECT: project,
       LEAN_SYSROOT: toolchain
