@@ -126,6 +126,8 @@ esac
       const result = await diagnostics("Control.lean", 12_000);
       assert.deepEqual(result.structuredContent, {
         status: "passed",
+        diagnostics: [],
+        diagnosticsTruncated: false,
         output: "control completed"
       });
       assert.notEqual(result.isError, true);
@@ -217,13 +219,20 @@ const runTimeout = async (
     }
   }
   const response = await result;
-  assert.deepEqual(response.structuredContent, {
-    status: seconds === 0 ? "passed" : "unavailable",
-    output:
-      seconds === 0
-        ? "diagnostics completed"
-        : `${phase} timed out after ${seconds} seconds.`
-  });
+  assert.deepEqual(
+    response.structuredContent,
+    seconds === 0
+      ? {
+          status: "passed",
+          diagnostics: [],
+          diagnosticsTruncated: false,
+          output: "diagnostics completed"
+        }
+      : {
+          status: "unavailable",
+          output: `${phase} timed out after ${seconds} seconds.`
+        }
+  );
   assert.equal(response.isError === true, seconds !== 0);
   assert.ok(performance.now() - started >= seconds * 1000);
   await fixture.assertStagesEmpty();

@@ -28,7 +28,22 @@ await test("discovering server capabilities does not start a Lean check", async 
   await server.connect(serverTransport);
   await client.connect(clientTransport);
   if (client.getServerCapabilities()?.tools !== undefined) {
-    await client.listTools();
+    const { tools } = await client.listTools();
+    const diagnostics = tools.find(({ name }) => name === "lean_diagnostics");
+    const verification = tools.find(({ name }) => name === "lean_verify");
+    assert.partialDeepStrictEqual(diagnostics?.outputSchema, {
+      properties: {
+        diagnostics: { type: "array" },
+        diagnosticsTruncated: { type: "boolean" }
+      }
+    });
+    assert.equal(
+      Object.hasOwn(
+        verification?.outputSchema?.properties ?? {},
+        "diagnostics"
+      ),
+      false
+    );
   }
   await client.listResources();
   assert.equal(check.mock.callCount(), 0);

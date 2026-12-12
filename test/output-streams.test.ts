@@ -168,7 +168,17 @@ esac
             cases.map(async ({ name, file, status, output }) => {
               await mock.test(name, async () => {
                 const result = await diagnostics(client, file);
-                assert.deepEqual(result.structuredContent, { status, output });
+                assert.deepEqual(
+                  result.structuredContent,
+                  status === "unavailable"
+                    ? { status, output }
+                    : {
+                        status,
+                        output,
+                        diagnostics: [],
+                        diagnosticsTruncated: false
+                      }
+                );
                 assert.equal(result.isError === true, status !== "passed");
               });
             })
@@ -209,6 +219,13 @@ esac
           assert.equal(diagnostic.status, "failed");
           assert.match(diagnostic.output, /^bwrap: user output\n/u);
           assert.match(diagnostic.output, /error:/u);
+          assert.partialDeepStrictEqual(result.structuredContent, {
+            diagnostics: [
+              { file: "RealFailure.lean", line: 1, severity: "information" },
+              { file: "RealFailure.lean", line: 2, severity: "error" }
+            ],
+            diagnosticsTruncated: false
+          });
         });
       }
     );

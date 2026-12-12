@@ -29,6 +29,15 @@ const unconfigured =
 const homeRejected =
   "Choose a separate project directory instead of the home directory.";
 const validProof = "theorem identity (n : Nat) : n = n := rfl\n";
+const diagnostics = z.array(
+  z.strictObject({
+    file: z.string(),
+    line: z.int().positive(),
+    column: z.int().nonnegative(),
+    severity: z.enum(["error", "warning", "information"]),
+    message: z.string().min(1)
+  })
+);
 const countVersionProbes = (trace: string) =>
   trace.split("[lean-plugin] lean version started").length - 1;
 
@@ -261,7 +270,9 @@ await test(
         [undefined, "Fixture.lean"].map(async (file) => {
           assert.deepEqual(
             await checkTool(projectClient, file, 10_000),
-            expected
+            file !== undefined && expected.status === "passed"
+              ? { ...expected, diagnostics: [], diagnosticsTruncated: false }
+              : expected
           );
         })
       );
@@ -297,7 +308,7 @@ await test(
       async () => {
         const stub = await writeToolchain(
           path.join(consumer, "stub-toolchain"),
-          "#!/bin/sh\ncase \"$*\" in\n  check|'lean /project/Fixture.lean') test -f /project/Fixture.lean && printf 'separate project checked\\n' ;;\n  *) exit 1 ;;\nesac\n"
+          "#!/bin/sh\ncase \"$*\" in\n  check|'lean /project/Fixture.lean -- --json') test -f /project/Fixture.lean && printf 'separate project checked\\n' ;;\n  *) exit 1 ;;\nesac\n"
         );
         await checkProject(
           { directory: project, homeDirectory: homeAlias, toolchain: stub },
@@ -309,6 +320,7 @@ await test(
     const sorryProject = path.join(consumer, "rejected-proof");
     if (proofSkip === false) {
       await cp(project, sorryProject, { recursive: true });
+      await mkdir(path.join(project, "Examples"));
       await writeFile(
         path.join(sorryProject, "Fixture.lean"),
         "theorem falseClaim : False := sorry\n"
@@ -318,12 +330,61 @@ await test(
     assert.equal(invalid.status, "invalid_input");
     await context.test(
       "elaborates a valid Lean file",
-      {
-        skip: nativeDiagnostics ? false : proofSkip
-      },
+      { skip: proofSkip },
       async () => {
         const result = await checkTool(client, "Fixture.lean");
         assert.equal(result.status, "passed", result.output);
+        assert.deepEqual(result.diagnostics, []);
+        assert.equal(result.diagnosticsTruncated, false);
+      }
+    );
+    await context.test(
+      "locates Lean messages by Unicode scalar column in a nested file",
+      { skip: proofSkip },
+      async () => {
+        const file = "Examples/例.lean";
+        await writeFile(
+          path.join(project, file),
+          'example : True := by sorry\n#check Nat\ndef broken : Nat := ("😀", missingName).2\ndef another : Nat := "abc"\n'
+        );
+        const result = await checkTool(client, file);
+        assert.equal(result.status, "failed", result.output);
+        assert.equal(result.diagnosticsTruncated, false);
+        const entries = diagnostics.parse(result.diagnostics);
+        assert.deepEqual(
+          entries.map(({ file: source, line, column, severity }) => [
+            source,
+            line,
+            column,
+            severity
+          ]),
+          [
+            [file, 1, 0, "warning"],
+            [file, 2, 0, "information"],
+            [file, 3, 26, "error"],
+            [file, 4, 21, "error"]
+          ]
+        );
+        assert.match(entries[0].message, /sorry/u);
+        assert.match(entries[1].message, /Nat/u);
+        assert.match(entries[2].message, /missingName/u);
+        assert.match(entries[3].message, /type mismatch/iu);
+      }
+    );
+    await context.test(
+      "reports when successful elaboration exceeds the diagnostic limit",
+      { skip: proofSkip },
+      async () => {
+        const file = "Examples/Many.lean";
+        await writeFile(path.join(project, file), "#check Nat\n".repeat(65));
+        const result = await checkTool(client, file);
+        assert.equal(result.status, "passed", result.output);
+        assert.equal(result.diagnosticsTruncated, true);
+        const entries = diagnostics.parse(result.diagnostics);
+        assert.deepEqual(
+          entries.map(({ line }) => line),
+          Array.from({ length: 64 }, (_, index) => index + 1)
+        );
       }
     );
     await context.test(
@@ -334,10 +395,10 @@ await test(
       },
       async () => {
         await writeFile(
-          path.join(project, "Rejected.lean"),
+          path.join(project, "Examples/Rejected.lean"),
           `def rejected : Nat := "not a number"\n#eval IO.FS.readFile ${JSON.stringify(outside)}\n#eval IO.FS.writeFile ${JSON.stringify(outside)} "changed"\n`
         );
-        const rejected = await checkTool(client, "Rejected.lean");
+        const rejected = await checkTool(client, "Examples/Rejected.lean");
         assert.equal(rejected.status, "failed", rejected.output);
         assert.match(rejected.output, /type mismatch/iu);
         for (const line of [2, 3]) {
@@ -355,11 +416,16 @@ await test(
         assert.equal(await readFile(outside, "utf-8"), validProof);
       }
     );
+    if (proofSkip === false) {
+      await rm(path.join(project, "Examples"), { recursive: true });
+    }
     await finishAll([
       context.test("accepts a valid proof", { skip: proofSkip }, async () => {
         const result = await checkTool(client);
         assert.equal(result.status, "passed", result.output);
         assert.match(result.output, /Lean default kernel accepts/u);
+        assert.equal("diagnostics" in result, false);
+        assert.equal("diagnosticsTruncated" in result, false);
       }),
       context.test(
         "rejects a proof with sorry",
@@ -378,6 +444,8 @@ await test(
             const result = await checkTool(sorryClient);
             assert.equal(result.status, "failed", result.output);
             assert.match(result.output, /sorryAx|sorry/u);
+            assert.equal("diagnostics" in result, false);
+            assert.equal("diagnosticsTruncated" in result, false);
           }
           assert.equal(countVersionProbes(sorryTrace), 1);
         }
@@ -414,7 +482,7 @@ await test(
     await cleanup.disposeAsync();
     assert.equal(
       countVersionProbes(trace),
-      proofSkip === false ? 3 + 2 * Number(nativeDiagnostics) : 0
+      proofSkip === false ? 5 + 2 * Number(nativeDiagnostics) : 0
     );
   }
 );

@@ -40,12 +40,15 @@ export const runMacPhase = async (
     command = [
       path.join(toolchain, "bin/lake"),
       "lean",
-      path.join(cwd, path.relative("/project", task.source))
+      path.join(cwd, path.relative("/project", task.source)),
+      "--",
+      "--json"
     ];
   }
   return await runPhase(
     {
       phase: task.phase,
+      source: diagnostics ? task.source : undefined,
       executable: "/usr/bin/sandbox-exec",
       sandboxStatus: "macOS",
       cwd,

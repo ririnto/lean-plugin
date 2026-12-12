@@ -22,6 +22,74 @@ const captureOutput = (stdout: string, stderr = "", code = 0) => {
 };
 
 await test("bounded output preserves Lean check results", async (context) => {
+  await context.test(
+    "file diagnostics survive split UTF-8 and oversized output",
+    () => {
+      const capture = createOutputCapture({
+        collectDiagnostics: true,
+        source: "/project/Sub/Example.lean"
+      });
+      const message = {
+        fileName: "/project/Sub/Example.lean",
+        pos: { line: 2, column: 3 },
+        severity: "error",
+        data: "오류🙂"
+      };
+      const record = JSON.stringify(message);
+      const bytes = Buffer.from(record);
+      const split = bytes.indexOf("🙂") + 1;
+      capture.stdout(
+        Buffer.from(
+          `{bad json}\n${JSON.stringify({ ...message, fileName: "/other/Example.lean" })}\n`
+        )
+      );
+      capture.stdout(Buffer.from(`{"data":"${longLog}`));
+      capture.stdout(Buffer.from('"}\n'));
+      capture.stdout(bytes.subarray(0, split));
+      capture.stdout(bytes.subarray(split));
+      const { output, messages } = capture.finish({ kind: "exited", code: 1 });
+      assert.ok(output.includes(truncationNotice));
+      assert.ok(output.endsWith("Sub/Example.lean:2:3: error: 오류🙂"));
+      assert.deepEqual(messages, {
+        diagnostics: [
+          {
+            file: "Sub/Example.lean",
+            line: 2,
+            column: 3,
+            severity: "error",
+            message: "오류🙂"
+          }
+        ],
+        diagnosticsTruncated: true
+      });
+    }
+  );
+
+  await context.test(
+    "clipping a message keeps complete Unicode characters",
+    () => {
+      const capture = createOutputCapture({
+        collectDiagnostics: true,
+        source: "/project/Test.lean"
+      });
+      const text = "x".repeat(4095);
+      capture.stdout(
+        Buffer.from(
+          JSON.stringify({
+            fileName: "Test.lean",
+            pos: { line: 1, column: 0 },
+            severity: "warning",
+            data: `${text}🙂`
+          })
+        )
+      );
+      const { output, messages } = capture.finish({ kind: "exited", code: 0 });
+      assert.equal(messages?.diagnosticsTruncated, true);
+      assert.equal(messages?.diagnostics[0].message, text);
+      assert.ok(output.endsWith("🙂"));
+    }
+  );
+
   await context.test("success with a long log", () => {
     const output = captureOutput(`check started\n${longLog}\ncheck complete\n`);
     assert.ok(output.startsWith("check started\n"));

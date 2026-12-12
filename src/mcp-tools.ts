@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 
+import { diagnosticFields } from "./diagnostics.ts";
 import type { runLean } from "./verifier.ts";
 
 const verificationResourceUri = "ui://lean-plugin/verification";
@@ -60,7 +61,7 @@ export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
     "lean_diagnostics",
     {
       description:
-        "Elaborate one project-relative Lean source file in the approved Lake workspace. A successful result is not proof verification. The Lake diagnostics phase has a fixed 120-second limit. Set the client timeout to also cover workspace copying and the Lean version probe.",
+        "Elaborate one project-relative Lean source file in the approved Lake workspace. Diagnostics use project-relative files, one-based lines and zero-based Unicode code point columns. Check diagnosticsTruncated before treating the list as complete. A successful result is not proof verification. The Lake diagnostics phase has a fixed 120-second limit. Set the client timeout to also cover workspace copying and the Lean version probe.",
       title: "Check Lean file diagnostics",
       inputSchema: z.strictObject({
         file: z
@@ -70,7 +71,7 @@ export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
             "Path to a .lean file relative to the approved project root."
           )
       }),
-      outputSchema: resultSchema
+      outputSchema: resultSchema.extend(diagnosticFields.partial().shape)
     },
     async ({ file }, { mcpReq }) =>
       toolResult(await check({ kind: "diagnostics", file }, mcpReq.signal))

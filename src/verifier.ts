@@ -1,6 +1,7 @@
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
+import type { Diagnostics } from "./diagnostics.ts";
 import type { Phase } from "./lean-process.ts";
 import { runPhase } from "./lean-process.ts";
 import { runMacPhase, verifyMacPackage } from "./macos-sandbox.ts";
@@ -26,7 +27,7 @@ type Operation =
   | { readonly kind: "verify" }
   | { readonly kind: "diagnostics"; readonly file: string };
 
-interface Result {
+interface Result extends Partial<Diagnostics> {
   readonly status: "passed" | "failed" | "unavailable" | "invalid_input";
   readonly output: string;
 }
@@ -35,12 +36,14 @@ const runSandboxPhase = async (
   phase: Phase,
   args: readonly string[],
   signal: AbortSignal,
-  outputSuffix?: string
+  outputSuffix?: string,
+  source?: string
 ) =>
   await runPhase(
     {
       phase,
       executable: bubblewrap,
+      source,
       sandboxStatus: "bubblewrap",
       args: ["--json-status-fd", "3", ...args],
       outputSuffix
@@ -188,7 +191,7 @@ const checkPackage = async (
   ) => Promise<
     Pick<
       Awaited<ReturnType<typeof runPhase>>,
-      "code" | "output" | "sandboxStartupFailed"
+      "code" | "output" | "sandboxStartupFailed" | "messages"
     >
   >
 ): Promise<Result> =>
@@ -196,7 +199,7 @@ const checkPackage = async (
     { project, source },
     signal,
     async ({ copy, digest }) => {
-      const { code, output, sandboxStartupFailed } = await lake(
+      const { code, output, sandboxStartupFailed, messages } = await lake(
         copy,
         digest === null
           ? ""
@@ -208,7 +211,9 @@ const checkPackage = async (
       } else if (code === null || code === 2 || sandboxStartupFailed) {
         status = "unavailable";
       }
-      return { status, output };
+      return status === "unavailable"
+        ? { status, output }
+        : { status, output, ...messages };
     }
   )) ?? invalidSource;
 
@@ -285,10 +290,11 @@ const checkApproved = async (
           "/project",
           "--",
           "/toolchain/bin/lake",
-          ...(source === null ? ["check"] : ["lean", source])
+          ...(source === null ? ["check"] : ["lean", source, "--", "--json"])
         ],
         signal,
-        outputSuffix
+        outputSuffix,
+        source ?? undefined
       )
   );
 };
