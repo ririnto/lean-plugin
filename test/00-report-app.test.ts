@@ -36,7 +36,7 @@ const passed = {
 
 await test(
   "the packaged verification report follows the MCP Apps host lifecycle",
-  { concurrency: false, timeout: 60_000 },
+  { concurrency: 2, timeout: 60_000 },
   async (context) => {
     const skip = reportSkip;
     await using cleanup = new AsyncDisposableStack();

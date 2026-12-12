@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtempDisposable, readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -14,11 +14,11 @@ import { withInstalledClient } from "./support/mcp.ts";
 await test(
   "the package manager's installed command serves MCP over stdio",
   { timeout: 150_000 },
-  async (context) => {
-    const consumer = await mkdtemp(path.join(tmpdir(), "lean-plugin-command-"));
-    context.after(async () => {
-      await rm(consumer, { recursive: true, force: true });
-    });
+  async () => {
+    await using directory = await mkdtempDisposable(
+      path.join(tmpdir(), "lean-plugin-command-")
+    );
+    const consumer = directory.path;
     const command = await installPackage(consumer);
     const installed = path.join(
       consumer,

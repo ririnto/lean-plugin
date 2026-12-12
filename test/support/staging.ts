@@ -8,16 +8,8 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 
-import { installPackage } from "./install.ts";
+import { finishAll, installPackage } from "./install.ts";
 import { connectSpawnedClient, spawnVerifier } from "./mcp.ts";
-
-export const finishSetup = async (writes: Promise<unknown>[]) => {
-  for (const result of await Promise.allSettled(writes)) {
-    if (result.status === "rejected") {
-      throw result.reason;
-    }
-  }
-};
 
 export const stagePaths = async (parent: string) => {
   const entries = await readdir(parent);
@@ -31,7 +23,7 @@ export const writeToolchain = async (
 ) => {
   const bin = path.join(root, "bin");
   await mkdir(bin, { recursive: true });
-  await finishSetup([
+  await finishAll([
     writeFile(path.join(bin, "lean"), lean, { mode: 0o700 }),
     writeFile(path.join(bin, "lake"), lake, { mode: 0o700 })
   ]);
@@ -47,7 +39,7 @@ export const prepareInstalledProject = async (
   const project = path.join(root, "project");
   const staging = path.join(root, "staging");
   const preload = path.join(root, "staging.mjs");
-  await finishSetup([
+  await finishAll([
     mkdir(project),
     mkdir(staging),
     writeFile(
@@ -71,7 +63,7 @@ syncBuiltinESMExports();
     file: path.join(project, file),
     body
   }));
-  await finishSetup(
+  await finishAll(
     files.map(async ({ file, body }) => {
       await writeFile(file, body);
     })
@@ -89,7 +81,7 @@ syncBuiltinESMExports();
       const sources = files.map(async ({ file, body }) => {
         assert.equal(await readFile(file, "utf-8"), body);
       });
-      await finishSetup(sources);
+      await finishAll(sources);
     },
     start: async (
       owner: AsyncDisposableStack,

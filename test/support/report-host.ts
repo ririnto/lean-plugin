@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtempDisposable } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -9,7 +8,7 @@ import type { TestContext } from "node:test";
 import type { Browser } from "playwright-core";
 import { chromium } from "playwright-core";
 
-import { packFixture } from "./install.ts";
+import { packFixture, runCommand } from "./install.ts";
 
 const browserPath =
   [
@@ -33,12 +32,11 @@ export const reportSkip =
 
 export const startReportHost = async (cleanup: AsyncDisposableStack) => {
   assert.ok(browserPath !== null);
-  const directory = await mkdtemp(path.join(tmpdir(), "lean-report-"));
-  cleanup.defer(async () => {
-    await rm(directory, { recursive: true, force: true });
-  });
+  const { path: directory } = cleanup.use(
+    await mkdtempDisposable(path.join(tmpdir(), "lean-report-"))
+  );
   const tarball = await packFixture(directory);
-  const report = execFileSync(
+  const { stdout: report } = await runCommand(
     "tar",
     ["-xOf", tarball, "package/assets/verification.html"],
     { encoding: "utf-8", timeout: 15_000, killSignal: "SIGKILL" }

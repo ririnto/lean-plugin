@@ -1,17 +1,22 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import {
+  copyFile,
+  mkdir,
+  mkdtempDisposable,
+  writeFile
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
 import type { Client } from "@modelcontextprotocol/client";
-import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import { z } from "zod/v4";
 
-import { installPackage } from "./support/install.ts";
-import { connectSpawnedClient } from "./support/mcp.ts";
+import { finishAll, installPackage } from "./support/install.ts";
+import { connectSpawnedClient, spawnVerifier } from "./support/mcp.ts";
 import { sandboxSkip } from "./support/sandbox.ts";
+import { writeToolchain } from "./support/staging.ts";
 
 const cases = [
   {
@@ -74,14 +79,6 @@ const diagnostics = async (client: Client, file: string) =>
     { timeout: 10_000 }
   );
 
-const finishAll = async (tasks: readonly Promise<unknown>[]) => {
-  for (const result of await Promise.allSettled(tasks)) {
-    if (result.status === "rejected") {
-      throw result.reason;
-    }
-  }
-};
-
 await test(
   "Lean diagnostics preserve the boundary between stdout and stderr",
   {
@@ -101,16 +98,15 @@ await test(
   },
   async (context) => {
     const testDeadline = performance.now() + testTimeout;
-    const fixture = await mkdtemp(path.join(tmpdir(), "lean-output-streams-"));
-    context.after(async () => {
-      await rm(fixture, { recursive: true, force: true });
-    });
+    await using directory = await mkdtempDisposable(
+      path.join(tmpdir(), "lean-output-streams-")
+    );
+    const fixture = directory.path;
     const project = path.join(fixture, "project");
     const toolchain = path.join(fixture, "toolchain");
     const bin = path.join(toolchain, "bin");
     const broken = path.join(fixture, "broken-toolchain");
     await mkdir(project);
-    await mkdir(bin, { recursive: true });
     await mkdir(path.join(broken, "bin"), { recursive: true });
     await finishAll(
       cases.map(async ({ file }) => {
@@ -120,21 +116,15 @@ await test(
         );
       })
     );
-    await installPackage(fixture, 15_000);
-    await writeFile(
-      path.join(bin, "lean"),
-      "#!/bin/sh\nprintf 'Lean (version 4.38.0-nightly-2026-12-09, stub)\\n'\n",
-      { mode: 0o700 }
-    );
-    await writeFile(
-      path.join(bin, "lake"),
+    const executable = await installPackage(fixture, 15_000);
+    await writeToolchain(
+      toolchain,
       `#!/bin/sh
 case "$1:$2" in
 ${cases.map(({ file, command }) => `  lean:/project/${file}) ${command} ;;`).join("\n")}
   *) exit 1 ;;
 esac
-`,
-      { mode: 0o700 }
+`
     );
     await writeFile(path.join(broken, "bin", "lean"), "#!/bin/sh\nexit 0\n", {
       mode: 0o600
@@ -145,17 +135,7 @@ esac
       run: (client: Client) => Promise<void>
     ) => {
       await using cleanup = new AsyncDisposableStack();
-      const child = spawn(
-        path.join(fixture, "node_modules", ".bin", "lean-plugin"),
-        [],
-        {
-          env: {
-            ...getDefaultEnvironment(),
-            LEAN_PLUGIN_PROJECT: project,
-            LEAN_SYSROOT: approvedToolchain
-          }
-        }
-      );
+      const child = spawnVerifier(executable, project, approvedToolchain);
       const { client } = await connectSpawnedClient(cleanup, child, {
         name: "lean-output-streams-test",
         deadline: testDeadline,
@@ -181,7 +161,7 @@ esac
     const skip = sandboxSkip();
     await context.test(
       "installed mock toolchain preserves output and status",
-      { skip },
+      { skip, concurrency: 2 },
       async (mock) => {
         await withClient(toolchain, async (client) => {
           await finishAll(

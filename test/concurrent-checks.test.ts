@@ -3,20 +3,28 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { TestContext } from "node:test";
 import { test } from "node:test";
 
 import { SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
 
-import { observeStage, processCommand, processEnded } from "./shutdown.test.ts";
 import { connectSpawnedClient } from "./support/mcp.ts";
-import { waitFor } from "./support/process.ts";
+import {
+  observeStage,
+  processCommand,
+  processEnded,
+  waitFor
+} from "./support/process.ts";
 import { sandboxSkip } from "./support/sandbox.ts";
 import { prepareInstalledProject, writeToolchain } from "./support/staging.ts";
 
 const readyPath = (stage: string, file: string) =>
   path.join(stage, "project", `${file}.ready`);
 
-const runOverlappingDiagnostics = async (cancel: boolean) => {
+const runOverlappingDiagnostics = async (
+  context: TestContext,
+  cancel: boolean
+) => {
   await using cleanup = new AsyncDisposableStack();
   const sources = {
     "First.lean": "def first := 1\n",
@@ -73,6 +81,7 @@ cat "$2"
   const settled = Promise.allSettled([first.result, second.result]);
   try {
     const [a, b] = await waitFor(
+      context,
       async () => {
         const { stages, processes } = await observeStage(fixture.staging, pid);
         const prepared = requests.map((request) => {
@@ -125,6 +134,7 @@ cat "$2"
       assert.ok(outcome.status === "rejected");
       assert.equal(outcome.reason, reason);
       await waitFor(
+        context,
         async () =>
           !existsSync(a.stage) &&
           (await processEnded(a.process)) &&
@@ -157,15 +167,15 @@ cat "$2"
 await test(
   "the installed verifier completes overlapping Lean diagnostics in reverse order",
   { skip: sandboxSkip(), timeout: 90_000 },
-  async () => {
-    await runOverlappingDiagnostics(false);
+  async (context) => {
+    await runOverlappingDiagnostics(context, false);
   }
 );
 await test(
   "cancelling one installed MCP diagnostics request leaves the other running",
   { skip: sandboxSkip(), timeout: 120_000 },
-  async () => {
-    await runOverlappingDiagnostics(true);
+  async (context) => {
+    await runOverlappingDiagnostics(context, true);
   }
 );
 

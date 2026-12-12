@@ -4,84 +4,16 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
+import type { OwnedProcess } from "./support/process.ts";
 import {
+  observeStage,
   ownedDescendantIds,
-  readOwnedChildren,
-  readProcessFile,
-  waitFor
+  processesEnded,
+  waitFor,
+  waitForProcesses
 } from "./support/process.ts";
 import { sandboxSkip } from "./support/sandbox.ts";
-import {
-  prepareInstalledProject,
-  stagePaths,
-  writeToolchain
-} from "./support/staging.ts";
-
-const processState = async (id: number) => {
-  const stat = await readProcessFile(`/proc/${id}/stat`);
-  const [state, parent, ...fields] = stat
-    .slice(stat.lastIndexOf(")") + 2)
-    .split(" ");
-  return { parent: Number(parent), started: fields[17], exited: state === "Z" };
-};
-
-interface OwnedProcess {
-  id: number;
-  started: string;
-  command: string;
-}
-
-export const processCommand = async (id: number) =>
-  await readProcessFile(`/proc/${id}/cmdline`);
-
-const ownedDescendants = async (pid: number): Promise<OwnedProcess[]> => {
-  const children = await readOwnedChildren(pid);
-  const branches = await Promise.all(
-    children.map(async (id) => {
-      const { parent, started, exited } = await processState(id);
-      if (parent !== pid || started === undefined || exited) {
-        return [];
-      }
-      const command = await processCommand(id);
-      const current = await processState(id);
-      return current.started === started && current.parent === pid
-        ? [{ id, started, command }, ...(await ownedDescendants(id))]
-        : [];
-    })
-  );
-  return branches.flat();
-};
-
-export const processEnded = async ({ id, started }: OwnedProcess) => {
-  const state = await processState(id);
-  return state.started !== started || state.exited;
-};
-
-const processesEnded = async (processes: OwnedProcess[]) => {
-  const ended = await Promise.all(
-    processes.map(
-      async (process) =>
-        (await processEnded(process)) &&
-        (process.command === "" ||
-          (await processCommand(process.id)) !== process.command)
-    )
-  );
-  return ended.every(Boolean);
-};
-
-export const waitForProcesses = async (processes: OwnedProcess[]) =>
-  await waitFor(
-    async () => ((await processesEnded(processes)) ? true : null),
-    "owned toolchain processes to exit"
-  );
-
-export const observeStage = async (staging: string, pid: number) => {
-  const [stages, processes] = await Promise.all([
-    stagePaths(staging),
-    ownedDescendants(pid)
-  ]);
-  return { stages, processes };
-};
+import { prepareInstalledProject, writeToolchain } from "./support/staging.ts";
 
 const scenarios = [
   ["EOF", 0, 2],
@@ -97,7 +29,7 @@ const isActive = (stage: string) =>
 
 const source = "example : True := trivial\n";
 const activeFiles = ["First.lean", "Second.lean"];
-const skip = import.meta.main ? sandboxSkip() : true;
+const skip = sandboxSkip();
 await using cleanup = new AsyncDisposableStack();
 const fixture =
   skip === false
@@ -112,12 +44,12 @@ const fixture =
 const runRows = async <Row extends readonly [string, ...unknown[]]>(
   context: TestContext,
   rows: readonly Row[],
-  run: (row: Row) => Promise<void>
+  run: (row: Row, subtest: TestContext) => Promise<void>
 ) => {
   await Promise.all(
     rows.map(async (row) => {
-      await context.test(row[0], { skip }, async () => {
-        await run(row);
+      await context.test(row[0], { skip }, async (subtest) => {
+        await run(row, subtest);
       });
     })
   );
@@ -140,12 +72,12 @@ case "$1:$2" in
 esac
 `
     ));
-  await runRows(context, scenarios, async ([action, code, count]) => {
+  await runRows(context, scenarios, async ([action, code, count], subtest) => {
     assert.ok(fixture && toolchain !== null);
     const watched = new Map<string, OwnedProcess>();
     await using server = new AsyncDisposableStack();
     server.defer(async () => {
-      await waitForProcesses([...watched.values()]);
+      await waitForProcesses(subtest, [...watched.values()]);
       await fixture.assertStagesEmpty();
     });
     const { child, diagnostics, expectExit } = await fixture.start(
@@ -186,6 +118,7 @@ esac
     );
     if (count > 0) {
       await waitFor(
+        subtest,
         async () => await ready(count),
         "all requested checks to start"
       );
@@ -202,6 +135,7 @@ esac
     if (action === "readiness timeout") {
       await assert.rejects(
         waitFor(
+          subtest,
           async () => await ready(2),
           "two running checks",
           performance.now() + 250
@@ -231,6 +165,7 @@ const cases = [
 
 const timeoutLimit = 175_000;
 const runTimeout = async (
+  context: TestContext,
   [phase, seconds, sleep]: (typeof cases)[number],
   deadline: number
 ) => {
@@ -260,6 +195,7 @@ const runTimeout = async (
     const sleepCommand = `sleep\u0000${sleep}\u0000`;
     try {
       processes = await waitFor(
+        context,
         async () => {
           const { processes: owned, stages } = await observeStage(
             fixture.staging,
@@ -293,6 +229,7 @@ const runTimeout = async (
   await fixture.assertStagesEmpty();
   const cleanupDeadline = Math.min(deadline, performance.now() + 5000);
   await waitFor(
+    context,
     async () => {
       const remaining = await ownedDescendantIds(pid);
       const ended = await processesEnded(processes);
@@ -309,20 +246,18 @@ const runTimeout = async (
   await expectExit(0);
 };
 
-if (import.meta.main) {
-  await test(
-    "the installed verifier drains checks before server shutdown",
-    { timeout: limit },
-    runShutdown
-  );
-  await test(
-    "installed verifier timeouts",
-    { timeout: timeoutLimit },
-    async (context) => {
-      const deadline = performance.now() + timeoutLimit;
-      await runRows(context, cases, async (row) => {
-        await runTimeout(row, deadline);
-      });
-    }
-  );
-}
+await test(
+  "the installed verifier drains checks before server shutdown",
+  { timeout: limit },
+  runShutdown
+);
+await test(
+  "installed verifier timeouts",
+  { timeout: timeoutLimit },
+  async (context) => {
+    const deadline = performance.now() + timeoutLimit;
+    await runRows(context, cases, async (row, subtest) => {
+      await runTimeout(subtest, row, deadline);
+    });
+  }
+);
