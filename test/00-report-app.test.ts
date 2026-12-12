@@ -247,6 +247,37 @@ await test(
         assert.ok(await verify.isEnabled());
       }
     );
+    await Promise.all(
+      (
+        [
+          ["JSON text", passed.result],
+          [
+            "structured content",
+            {
+              content: [],
+              structuredContent: {
+                status: "passed",
+                output: "Lake check passed."
+              }
+            }
+          ]
+        ] as const
+      ).map(async ([format, result]) => {
+        await scenario(
+          `a tool error cannot confirm a passing proof in ${format}`,
+          async (subtest) => {
+            const { host, status, verify } = await open(subtest);
+            await host.send({ result: { ...result, isError: true } });
+            await host.send({ id: "ping", method: "ping" });
+            assert.equal(
+              await status.textContent(),
+              "The verification request could not be completed."
+            );
+            assert.ok(await verify.isEnabled());
+          }
+        );
+      })
+    );
     await scenario(
       "a tool execution error appears as literal text",
       async (subtest) => {

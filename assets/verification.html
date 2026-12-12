@@ -211,6 +211,11 @@
               }
             }
             if (isReport(report)) {
+              if (toolError && report.status === "passed") {
+                throw new Error(
+                  "The host marked a passing verification result as an error."
+                );
+              }
               show(`Verification ${report.status}.`, report.output);
             } else if (typeof text !== "string") {
               throw new Error("The host returned no verification report.");
