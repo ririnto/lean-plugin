@@ -149,6 +149,25 @@ The server check may continue running.
 The report discards any result that arrives after you stop waiting.
 Reopen the report to run verification again.
 
+## Check the plugin from source
+
+From the repository root, run `pnpm run check` for Markdownlint, TypeScript,
+Ultracite, and tests. The tests set `LEAN_PLUGIN_PROJECT` to a temporary
+Lake workspace. To verify your own package, use [`lean_verify`](#tools).
+
+Proof tests skip if `LEAN_SYSROOT` is unset or Linux cannot start Bubblewrap.
+The suite can still pass. For the host checks in `.github/workflows/check.yaml`,
+set `LEAN_SYSROOT` to the absolute path of the
+[unpacked Lean nightly](#configure-the-server) for your OS.
+
+- Linux (`linux-proof`): With working Bubblewrap, run
+  `pnpm exec run-p 'check:!(test)'` followed by
+  `node scripts/check-linux-proof.mjs`. This script runs the full test suite
+  and fails if a required case is missing or skipped.
+- macOS (`macos-consumer`): With the [native sandbox](docs/macos.md),
+  run `pnpm run check`. Confirm that `accepts a valid proof` and
+  `rejects a proof with sorry` both passed rather than skipped.
+
 [editor]: https://marketplace.visualstudio.com/items?itemName=leanprover.lean4
 [release]: https://github.com/leanprover/lean4-nightly/releases/tag/nightly-2026-12-09
 [skills]: https://github.com/leanprover/skills/tree/7d3da0282e7b724b07620e45cf212f2e05e19334
