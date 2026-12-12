@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process";
 import { addAbortListener } from "node:events";
 
+import type { Diagnostics } from "./diagnostics.ts";
 import { createOutputCapture } from "./verification-output.ts";
 
 interface CommandResult {
+  readonly messages?: Diagnostics;
   readonly code: number | null;
   readonly missingExecutable: boolean;
   readonly sandboxStartupFailed: boolean;
@@ -50,6 +52,7 @@ export const runPhase = async (
     executable,
     args,
     outputSuffix = "",
+    source,
     sandboxStatus,
     cwd,
     env = {}
@@ -58,6 +61,7 @@ export const runPhase = async (
     executable: string;
     args: readonly string[];
     outputSuffix?: string;
+    source?: string;
     sandboxStatus?: "bubblewrap" | "macOS";
     cwd?: string;
     env?: NodeJS.ProcessEnv;
@@ -86,7 +90,9 @@ export const runPhase = async (
   });
   const capture = createOutputCapture({
     collectDiagnostics: ["lake check", "lake diagnostics"].includes(phase),
-    outputSuffix
+    outputSuffix,
+    source,
+    cwd
   });
   const status = Buffer.alloc(1024);
   let statusLength = 0;
@@ -152,7 +158,7 @@ export const runPhase = async (
           : ""
       }`
     : null;
-  const { output, stderr } = capture.finish(
+  const { output, stderr, messages } = capture.finish(
     resultCode === null
       ? {
           kind: "interrupted",
@@ -181,6 +187,7 @@ export const runPhase = async (
       )
   ].every(Boolean);
   return {
+    messages,
     code: resultCode,
     missingExecutable: !timedOut && missingExecutable,
     sandboxStartupFailed,

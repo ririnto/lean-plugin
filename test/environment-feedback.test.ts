@@ -144,7 +144,12 @@ await test(
           });
         }
         const observed = await checkTool(client, "Fixture.lean", 10_000);
-        assert.deepEqual(observed, { status, output });
+        assert.deepEqual(
+          observed,
+          status === "passed"
+            ? { status, output, diagnostics: [], diagnosticsTruncated: false }
+            : { status, output }
+        );
         if (name === "working Bubblewrap") {
           const expectUnavailable = async (body: string) => {
             await writeFile(path.join(toolchain, "bin", "lean"), body);
@@ -182,6 +187,8 @@ await test(
       });
       assert.deepEqual(await checkTool(client, "Fixture.lean", 10_000), {
         status: "passed",
+        diagnostics: [],
+        diagnosticsTruncated: false,
         output: `diagnostics ran\n${digestNote("ca3b18ac67a04141bb636ac1a19ad6b114750c36be92e8ba33c8afaa860946c5")}`
       });
       await writeFile(input, `${initial}-- café ${"x".repeat(65_536)}\r\n`);
@@ -198,6 +205,8 @@ await test(
     );
     assert.deepEqual(await checkTool(client, "Fixture.lean", 10_000), {
       status: "passed",
+      diagnostics: [],
+      diagnosticsTruncated: false,
       output: "diagnostics ran"
     });
   }

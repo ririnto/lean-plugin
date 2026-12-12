@@ -37,7 +37,7 @@ const runOverlappingDiagnostics = async (
   );
   const lake = `#!/bin/sh
 set -eu
-[ "$#" -eq 2 ] && [ "$1" = lean ] || exit 1
+[ "$#" -eq 4 ] && [ "$1:$3:$4" = lean:--:--json ] || exit 1
 case "$2" in
 /project/First.lean|/project/Second.lean) ;;
 *) exit 1 ;;
@@ -88,7 +88,7 @@ cat "$2"
           const stage = stages.find((copy) =>
             existsSync(readyPath(copy, request.file))
           );
-          const command = `${interpreter}\u0000/toolchain/bin/lake\u0000lean\u0000/project/${request.file}\u0000`;
+          const command = `${interpreter}\u0000/toolchain/bin/lake\u0000lean\u0000/project/${request.file}\u0000--\u0000--json\u0000`;
           const process = processes.find((owned) => owned.command === command);
           return stage !== undefined && process
             ? { ...request, stage, process }
@@ -120,6 +120,8 @@ cat "$2"
       assert.equal(result.isError, false);
       assert.deepEqual(result.structuredContent, {
         status: "passed",
+        diagnostics: [],
+        diagnosticsTruncated: false,
         output: sources[request.file].trimEnd()
       });
       assert.ok(!existsSync(request.stage));

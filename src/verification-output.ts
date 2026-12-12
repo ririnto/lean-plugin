@@ -1,5 +1,7 @@
 import { stripVTControlCharacters } from "node:util";
 
+import { captureMessages } from "./diagnostics.ts";
+
 const truncationNotice = "[output truncated]";
 const diagnosticHeader =
   /^(?:error:|[^\r\n]+\.lean:\d+:\d+(?:[-:]\d+:\d+)?: error(?:\[[\w.]+\]|\([\w.]+\))?:)/u;
@@ -182,8 +184,12 @@ const captureOutput = (collectDiagnostics: boolean, reservedBytes: number) => {
 
 export const createOutputCapture = ({
   collectDiagnostics,
+  source,
+  cwd = "/project",
   outputSuffix = ""
 }: {
+  source?: string;
+  cwd?: string;
   collectDiagnostics: boolean;
   outputSuffix?: string;
 }) => {
@@ -191,8 +197,12 @@ export const createOutputCapture = ({
     Buffer.byteLength(outputSuffix) + Number(outputSuffix !== "");
   const stdout = captureOutput(collectDiagnostics, reservedBytes);
   const stderr = captureOutput(collectDiagnostics, reservedBytes);
+  const messages =
+    source === undefined
+      ? undefined
+      : captureMessages(source, cwd, stdout.append);
   return {
-    stdout: stdout.append,
+    stdout: messages?.append ?? stdout.append,
     stderr: stderr.append,
     finish(
       outcome:
@@ -201,6 +211,7 @@ export const createOutputCapture = ({
     ) {
       const failed =
         outcome.kind === "exited" && outcome.code !== 0 && outcome.code !== 2;
+      const entries = messages?.finish();
       const stdoutText = stdout.text(failed);
       const stderrText = stderr.text(failed);
       const output = `${stdoutText}${
@@ -224,6 +235,7 @@ export const createOutputCapture = ({
         ]
           .filter(Boolean)
           .join("\n"),
+        messages: entries,
         stderr: stderrText
       };
     }

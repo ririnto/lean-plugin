@@ -107,6 +107,18 @@ Use `output` to investigate the result; it may contain local paths. For
 `invalid_input`, retry with an existing project-relative file without symlink
 components.
 
+For a completed file check (`passed` or `failed`), use `diagnostics` to jump to
+messages in the requested file. Each entry has a project-relative `file`, a
+one-based `line`, a zero-based `column` in Unicode code points, a `severity`
+(`error`, `warning`, or `information`), and a `message`. Convert the column to
+your editor's position encoding before navigating.
+
+The tool returns up to 64 entries. `diagnosticsTruncated` is true if it omits
+entries, clips a message at 4,096 UTF-16 code units, or skips an oversized JSON
+record (over 64 KiB). Check `output` for other files and tool failures. An empty
+list alone does not mean the check passed. Unavailable checks, invalid inputs,
+and package verification omit both fields.
+
 ## Read the official Lean skills
 
 Use `resources/list` to discover the bundled Lean and Mathlib guides.
