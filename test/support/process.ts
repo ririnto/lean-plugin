@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import type { TestContext } from "node:test";
 
+import { runCommand } from "./install.ts";
 import { stagePaths } from "./staging.ts";
 
 const readProcessFile = async (filename: string) => {
@@ -19,15 +21,36 @@ const readProcessFile = async (filename: string) => {
   }
 };
 
-const readOwnedChildren = async (pid: number) => {
+const readTaskChildren = async (pid: number) => {
   const contents = await readProcessFile(`/proc/${pid}/task/${pid}/children`);
   return contents.trim().split(/\s+/u).filter(Boolean).map(Number);
 };
 
+const childLookup = async () => {
+  if (existsSync(`/proc/self/task/${process.pid}/children`)) {
+    return readTaskChildren;
+  }
+  const { stdout } = await runCommand("ps", ["-eo", "ppid=,pid="]);
+  const children = new Map<number, number[]>();
+  for (const line of stdout.trim().split("\n")) {
+    const [parent, id] = line.trim().split(/\s+/u).map(Number);
+    if (parent !== undefined && id !== undefined) {
+      const siblings = children.get(parent) ?? [];
+      siblings.push(id);
+      children.set(parent, siblings);
+    }
+  }
+  return (pid: number) => children.get(pid) ?? [];
+};
+
 export const ownedDescendantIds = async (pid: number): Promise<number[]> => {
-  const children = await readOwnedChildren(pid);
-  const descendants = await Promise.all(children.map(ownedDescendantIds));
-  return [children, ...descendants].flat();
+  const lookup = await childLookup();
+  const visit = async (parent: number): Promise<number[]> => {
+    const children = await lookup(parent);
+    const descendants = await Promise.all(children.map(visit));
+    return [children, ...descendants].flat();
+  };
+  return await visit(pid);
 };
 
 export const waitFor = async <T>(
@@ -97,7 +120,10 @@ export interface OwnedProcess {
 export const processCommand = async (id: number) =>
   await readProcessFile(`/proc/${id}/cmdline`);
 
-const ownedDescendants = async (pid: number): Promise<OwnedProcess[]> => {
+const ownedDescendants = async (
+  pid: number,
+  readOwnedChildren: Awaited<ReturnType<typeof childLookup>>
+): Promise<OwnedProcess[]> => {
   const children = await readOwnedChildren(pid);
   const branches = await Promise.all(
     children.map(async (id) => {
@@ -108,7 +134,10 @@ const ownedDescendants = async (pid: number): Promise<OwnedProcess[]> => {
       const command = await processCommand(id);
       const current = await processState(id);
       return current.started === started && current.parent === pid
-        ? [{ id, started, command }, ...(await ownedDescendants(id))]
+        ? [
+            { id, started, command },
+            ...(await ownedDescendants(id, readOwnedChildren))
+          ]
         : [];
     })
   );
@@ -143,9 +172,10 @@ export const waitForProcesses = async (
   );
 
 export const observeStage = async (staging: string, pid: number) => {
+  const lookup = await childLookup();
   const [stages, processes] = await Promise.all([
     stagePaths(staging),
-    ownedDescendants(pid)
+    ownedDescendants(pid, lookup)
   ]);
   return { stages, processes };
 };
