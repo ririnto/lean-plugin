@@ -1,0 +1,236 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  checkProvenance,
+  checkRegistry,
+  submissionAttempt
+} from "../scripts/release-state.ts";
+import { releaseVersion } from "../scripts/release-version.ts";
+import { leanBaseVersion } from "../src/lean-version.ts";
+
+const name = "@lean-mcp/lean-mcp";
+const tag = "2026.12.14-10";
+const { version, toolsTag } = releaseVersion(tag);
+const holding = `holding-${version}`;
+const integrity = "sha512-matched";
+const bootstrap = "2026.12.15-1";
+const original = {
+  name,
+  version: bootstrap,
+  dist: { shasum: "bebfb447536e7662f4563321aaa632e0ac566236" }
+};
+const held = { name, version, dist: { integrity } };
+
+await test("only the original bootstrap release can precede a lower Lean-based version", () => {
+  const tags = { latest: bootstrap };
+  const pkg = { name, "dist-tags": tags, versions: { [bootstrap]: original } };
+  assert.deepEqual(checkRegistry(tag, pkg, tags), tags);
+  assert.throws(() =>
+    checkRegistry(
+      tag,
+      {
+        ...pkg,
+        versions: { [bootstrap]: { ...original, dist: { shasum: "wrong" } } }
+      },
+      tags
+    )
+  );
+  assert.throws(
+    () =>
+      checkRegistry(
+        tag,
+        { ...pkg, versions: { ...pkg.versions, [version]: held } },
+        tags
+      ),
+    /already exists/u
+  );
+  assert.throws(
+    () => checkRegistry(tag, pkg, { latest: version }),
+    /Inconsistent/u
+  );
+});
+
+await test("an unknown or newer version blocks publication even before promotion", () => {
+  const previous = `${leanBaseVersion}-2026.12.14.9`;
+  const tags = { latest: previous, [toolsTag]: previous };
+  const pkg = {
+    name,
+    "dist-tags": tags,
+    versions: { [previous]: { name, version: previous } }
+  };
+  assert.deepEqual(checkRegistry(tag, pkg, tags), tags);
+  for (const prior of [
+    "unknown",
+    "2026.12.16-1",
+    "999.0.0-2026.1.1.1",
+    `${leanBaseVersion}-2026.12.14.11`,
+    `${leanBaseVersion}-2026.12.15.1`,
+    `${leanBaseVersion}-2026.02.01.1`
+  ]) {
+    assert.throws(() =>
+      checkRegistry(
+        tag,
+        {
+          ...pkg,
+          versions: { ...pkg.versions, [prior]: { name, version: prior } }
+        },
+        tags
+      )
+    );
+  }
+});
+
+await test("recovery requires matching integrity and allows only ordered partial promotion", () => {
+  const versions = { [bootstrap]: original, [version]: held };
+  for (const tags of [
+    { latest: bootstrap, [holding]: version },
+    { latest: bootstrap, [holding]: version, [toolsTag]: version },
+    { latest: version, [holding]: version, [toolsTag]: version }
+  ]) {
+    const pkg = { name, versions, "dist-tags": tags };
+    assert.deepEqual(checkRegistry(tag, pkg, tags, integrity), tags);
+    assert.throws(() => checkRegistry(tag, pkg, tags, "sha512-wrong"));
+    assert.throws(() => checkRegistry(tag, pkg, tags));
+  }
+  for (const tags of [
+    { latest: bootstrap },
+    { latest: bootstrap, [holding]: bootstrap },
+    { latest: version, [holding]: version },
+    { latest: "unknown", [holding]: version }
+  ]) {
+    assert.throws(() =>
+      checkRegistry(tag, { name, versions, "dist-tags": tags }, tags, integrity)
+    );
+  }
+});
+
+const job = (attempt: number, conclusion: string) => ({
+  name: "publish",
+  run_attempt: attempt,
+  conclusion: "failure",
+  steps: [{ name: "Submit", conclusion }]
+});
+
+await test("rerunning a failed job never repeats a submission that may have reached npm", () => {
+  assert.equal(
+    submissionAttempt([{ jobs: [job(1, "skipped")] }], "Submit", 2),
+    2
+  );
+  for (const conclusion of ["success", "failure", "cancelled"]) {
+    assert.equal(
+      submissionAttempt(
+        [{ jobs: [job(1, conclusion)] }, { jobs: [job(2, "skipped")] }],
+        "Submit",
+        3
+      ),
+      1
+    );
+  }
+  for (const jobs of [
+    [],
+    [job(1, "unknown")],
+    [job(1, "failure"), job(1, "success")]
+  ]) {
+    assert.throws(() => submissionAttempt([{ jobs }], "Submit", 2));
+  }
+  assert.throws(() =>
+    submissionAttempt(
+      [{ jobs: [job(1, "failure"), job(2, "success")] }],
+      "Submit",
+      3
+    )
+  );
+});
+
+await test("verified provenance binds the exact archive to the submitting run, attempt, ref and commit", () => {
+  const predicateType = "https://slsa.dev/provenance/v1";
+  const repository = "https://github.com/ririnto/lean-plugin";
+  const ref = `refs/tags/${tag}`;
+  const statement = {
+    predicateType,
+    subject: [
+      {
+        name: `pkg:npm/%40lean-mcp/lean-mcp@${version}`,
+        digest: { sha512: "abc" }
+      }
+    ],
+    predicate: {
+      buildDefinition: {
+        externalParameters: {
+          workflow: {
+            repository,
+            ref,
+            path: ".github/workflows/publish.yaml"
+          }
+        },
+        resolvedDependencies: [
+          { uri: `git+${repository}@${ref}`, digest: { gitCommit: "commit" } }
+        ]
+      },
+      runDetails: {
+        metadata: {
+          invocationId: `${repository}/actions/runs/123/attempts/1`
+        }
+      }
+    }
+  };
+  const audit = {
+    invalid: [],
+    missing: [],
+    verified: [
+      {
+        name,
+        version,
+        registry: "https://registry.npmjs.org/",
+        location: `node_modules/${name}`,
+        attestationBundles: [
+          {
+            predicateType,
+            bundle: {
+              dsseEnvelope: {
+                payload: Buffer.from(JSON.stringify(statement)).toString(
+                  "base64"
+                )
+              }
+            }
+          }
+        ]
+      }
+    ]
+  };
+  checkProvenance(audit, tag, "abc", "commit", "123", "1");
+  for (const [digest, commit, run, attempt] of [
+    ["wrong", "commit", "123", "1"],
+    ["abc", "wrong", "123", "1"],
+    ["abc", "commit", "456", "1"],
+    ["abc", "commit", "123", "2"]
+  ]) {
+    assert.throws(() => {
+      checkProvenance(audit, tag, digest, commit, run, attempt);
+    });
+  }
+  assert.throws(() => {
+    checkProvenance(
+      { ...audit, invalid: [statement] },
+      tag,
+      "abc",
+      "commit",
+      "123",
+      "1"
+    );
+  });
+  assert.throws(() => {
+    checkProvenance(audit, "2026.12.14-9", "abc", "commit", "123", "1");
+  });
+  assert.throws(() => {
+    checkProvenance(
+      { ...audit, verified: [] },
+      tag,
+      "abc",
+      "commit",
+      "123",
+      "1"
+    );
+  });
+});

@@ -25,33 +25,43 @@ const parseRelease = (tag: string) => {
   return { day: date.getTime(), sequence: BigInt(match.groups.sequence) };
 };
 
-const { positionals, values } = parseArgs({
-  allowPositionals: true,
-  options: {
-    "check-order": { type: "boolean", default: false },
-    json: { type: "boolean", default: false }
+export const assertNewer = (tag: string, prior: string) => {
+  const current = parseRelease(tag);
+  const previous = parseRelease(prior);
+  if (
+    current.day < previous.day ||
+    (current.day === previous.day && current.sequence <= previous.sequence)
+  ) {
+    throw new Error(`Release tag ${tag} must be newer than ${prior}`);
   }
-});
-const tag = positionals[0] ?? "";
-const current = parseRelease(tag);
-if (values["check-order"]) {
-  for (const prior of readFileSync(0, "utf-8").split("\n")) {
-    if (prior === "") {
-      continue;
-    }
-    const previous = parseRelease(prior);
-    if (
-      current.day < previous.day ||
-      (current.day === previous.day && current.sequence <= previous.sequence)
-    ) {
-      throw new Error(`Release tag ${tag} must be newer than ${prior}`);
-    }
-  }
-}
+};
 
-const version = `${leanBaseVersion}-${tag.replace("-", ".")}`;
-console.log(
-  values.json
-    ? JSON.stringify({ version, toolsTag: `lean-${leanBaseVersion}` })
-    : version
-);
+export const releaseVersion = (tag: string) => {
+  parseRelease(tag);
+  return {
+    version: `${leanBaseVersion}-${tag.replace("-", ".")}`,
+    toolsTag: `lean-${leanBaseVersion}`
+  };
+};
+
+if (import.meta.main) {
+  const { positionals, values } = parseArgs({
+    allowPositionals: true,
+    options: {
+      "check-order": { type: "boolean", default: false },
+      json: { type: "boolean", default: false }
+    }
+  });
+  const tag = positionals[0] ?? "";
+  const release = releaseVersion(tag);
+  if (values["check-order"]) {
+    for (const prior of readFileSync(0, "utf-8").split("\n")) {
+      if (prior === "") {
+        continue;
+      }
+      assertNewer(tag, prior);
+    }
+  }
+
+  console.log(values.json ? JSON.stringify(release) : release.version);
+}

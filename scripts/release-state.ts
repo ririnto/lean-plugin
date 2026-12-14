@@ -1,0 +1,200 @@
+import assert from "node:assert/strict";
+
+import { leanBaseVersion } from "../src/lean-version.ts";
+import { assertNewer, releaseVersion } from "./release-version.ts";
+
+export const name = "@lean-mcp/lean-mcp";
+export const repository = "https://github.com/ririnto/lean-plugin";
+export const predicateType = "https://slsa.dev/provenance/v1";
+
+export const record = (value: unknown): Record<string, unknown> => {
+  assert.ok(
+    typeof value === "object" && value !== null && !Array.isArray(value)
+  );
+  return Object.fromEntries(Object.entries(value));
+};
+
+const records = (value: unknown) => {
+  assert.ok(Array.isArray(value));
+  return value.map(record);
+};
+
+export const checkRegistry = (
+  tag: string,
+  metadata: unknown,
+  tags: Record<string, unknown>,
+  integrity?: string
+) => {
+  const { version, toolsTag } = releaseVersion(tag);
+  const holding = `holding-${version}`;
+  const pkg = record(metadata);
+  const versions = record(pkg.versions);
+  assert.equal(pkg.name, name);
+  assert.deepEqual(tags, pkg["dist-tags"], "Inconsistent npm dist-tags");
+  if (integrity === undefined) {
+    assert.ok(!Object.hasOwn(versions, version), "Version already exists");
+    assert.ok(!Object.hasOwn(tags, holding), "Holding tag already exists");
+  } else {
+    assert.equal(tags[holding], version);
+    assert.partialDeepStrictEqual(versions[version], {
+      name,
+      version,
+      dist: { integrity }
+    });
+  }
+
+  assert.ok(
+    typeof tags.latest === "string" && Object.hasOwn(versions, tags.latest)
+  );
+  const lean = tags[toolsTag];
+  assert.ok(
+    lean === undefined ||
+      (typeof lean === "string" && Object.hasOwn(versions, lean))
+  );
+  if (tags.latest === version) {
+    assert.equal(lean, version, "latest moved before the Lean tag");
+  }
+  for (const [prior, info] of Object.entries(versions)) {
+    assert.partialDeepStrictEqual(info, { name, version: prior });
+    if (prior === version) {
+      continue;
+    }
+    if (prior === "0.0.0-stage") {
+      assert.notEqual(tags.latest, prior);
+      assert.notEqual(lean, prior);
+      continue;
+    }
+    if (prior === "2026.12.15-1") {
+      assert.notEqual(lean, prior);
+      assert.partialDeepStrictEqual(info, {
+        dist: { shasum: "bebfb447536e7662f4563321aaa632e0ac566236" }
+      });
+      continue;
+    }
+    const match =
+      /^(?<base>(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))-(?<date>\d+\.\d+\.\d+)\.(?<sequence>\d+)$/u.exec(
+        prior
+      );
+    assert.ok(match?.groups, `Unknown npm version ${prior}`);
+    const { base, date, sequence } = match.groups;
+    if (prior === lean) {
+      assert.equal(base, leanBaseVersion);
+    } else {
+      const parts = leanBaseVersion.split(".").map(BigInt);
+      for (const [index, part] of base.split(".").map(BigInt).entries()) {
+        assert.ok(part <= parts[index], "Refusing a Lean version rollback");
+        if (part < parts[index]) {
+          break;
+        }
+      }
+    }
+    assertNewer(tag, `${date}-${sequence}`);
+  }
+  return tags;
+};
+
+export const submissionAttempt = (
+  history: unknown,
+  stepName: string,
+  current: number
+) => {
+  assert.ok(stepName);
+  const jobs = records(history)
+    .flatMap((page) => records(page.jobs))
+    .filter((job) => job.name === "publish");
+  assert.ok(Number.isSafeInteger(current) && current > 0);
+  let submitted: number | undefined;
+  for (let attempt = 1; attempt < current; attempt += 1) {
+    const prior = jobs.filter((job) => job.run_attempt === attempt);
+    assert.equal(prior.length, 1, "Missing or duplicate publish job");
+    if (prior[0].conclusion === "skipped") {
+      continue;
+    }
+    assert.ok(
+      ["success", "failure", "cancelled", "timed_out"].some(
+        (value) => value === prior[0].conclusion
+      ),
+      "Unknown publish job result"
+    );
+    const step = records(prior[0].steps).filter(
+      (entry) => entry.name === stepName
+    );
+    assert.equal(step.length, 1, "Unknown submission state");
+    if (step[0].conclusion !== "skipped") {
+      assert.ok(
+        ["success", "failure", "cancelled"].some(
+          (value) => value === step[0].conclusion
+        ),
+        "Unknown submission result"
+      );
+      assert.equal(submitted, undefined, "Multiple submission attempts");
+      submitted = attempt;
+    }
+  }
+  return submitted ?? current;
+};
+
+export const checkProvenance = (
+  audit: unknown,
+  tag: string,
+  sha512: string,
+  commit: string,
+  run: string,
+  attempt: string
+) => {
+  const { version } = releaseVersion(tag);
+  const report = record(audit);
+  assert.deepEqual(report.invalid, []);
+  assert.deepEqual(report.missing, []);
+  const proofs = records(report.verified)
+    .filter(
+      (entry) =>
+        entry.registry === "https://registry.npmjs.org/" &&
+        entry.name === name &&
+        entry.version === version &&
+        entry.location === `node_modules/${name}`
+    )
+    .flatMap((entry) => records(entry.attestationBundles))
+    .filter((proof) => proof.predicateType === predicateType);
+  assert.equal(
+    proofs.length,
+    1,
+    "Expected one verified npm provenance attestation"
+  );
+  const { payload } = record(record(proofs[0].bundle).dsseEnvelope);
+  assert.ok(typeof payload === "string");
+  const statement = record(
+    JSON.parse(Buffer.from(payload, "base64").toString())
+  );
+  assert.deepEqual(statement.subject, [
+    {
+      name: `pkg:npm/%40lean-mcp/lean-mcp@${version}`,
+      digest: { sha512 }
+    }
+  ]);
+  assert.partialDeepStrictEqual(statement, {
+    predicateType,
+    predicate: {
+      buildDefinition: {
+        externalParameters: {
+          workflow: {
+            repository,
+            ref: `refs/tags/${tag}`,
+            path: ".github/workflows/publish.yaml"
+          }
+        },
+        resolvedDependencies: [
+          {
+            uri: `git+${repository}@refs/tags/${tag}`,
+            digest: { gitCommit: commit }
+          }
+        ]
+      },
+      runDetails: {
+        metadata: {
+          invocationId: `${repository}/actions/runs/${run}/attempts/${attempt}`
+        }
+      }
+    }
+  });
+};
