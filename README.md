@@ -1,7 +1,7 @@
-# Lean plugin
+# lean-mcp
 
-Run Lean file diagnostics and verify a Lake package through MCP stdio.
-The npm package provides the MCP adapter for [Lean 4](https://github.com/leanprover/lean4).
+`lean-mcp` runs [Lean 4](https://github.com/leanprover/lean4) file diagnostics
+and verifies Lake packages over MCP stdio.
 The package does not ship or download any of the following:
 
 - Lean
@@ -17,20 +17,23 @@ The package does not ship or download any of the following:
 2. Prepare a dedicated, approved Lake workspace with `lake-manifest.json` and
    `lakefile.toml` or `lakefile.lean`. Keep tokens, environment files, sockets,
    and unrelated source out of this workspace. Do not use your home directory.
-3. With Node.js 24 or later, configure your MCP client to launch the installed
-   `lean-plugin` executable. Set `LEAN_PLUGIN_PROJECT` to the absolute workspace
-   path and `LEAN_SYSROOT` to the absolute release path. The two directories
-   must be separate, with neither inside the other. If upgrading, replace the
+3. With Node.js 24 or later, run `npm install lean-mcp` outside the Lake
+   workspace. Set your MCP client's command to the absolute path of
+   `node_modules/.bin/lean-mcp`.
+   Set `LEAN_PLUGIN_PROJECT` to the absolute workspace path and `LEAN_SYSROOT`
+   to the absolute release path. Keep the two directories separate, with
+   neither inside the other. If upgrading, replace the
    previous plugin-specific toolchain setting with `LEAN_SYSROOT` without
    changing its path.
 
-This example uses the MCP TypeScript SDK to connect over stdio.
-It runs verification with a 300-second client timeout.
-Create a local npm package and install both dependencies in it.
+## Connect with the MCP TypeScript SDK
+
+To try the server with the SDK, create a separate npm project outside the Lake
+workspace. This example sets a 300-second timeout for verification.
 
 ```sh
 npm init -y
-npm install @ririnto/lean-plugin @modelcontextprotocol/client
+npm install lean-mcp @modelcontextprotocol/client
 npm pkg set 'scripts.verify-lean=node lean-client.mjs'
 ```
 
@@ -46,7 +49,7 @@ const client = new Client({ name: "lean-client", version: "1.0.0" });
 try {
   await client.connect(
     new StdioClientTransport({
-      command: "lean-plugin",
+      command: "lean-mcp",
       env: {
         LEAN_PLUGIN_PROJECT: "<approved Lake workspace root>",
         LEAN_SYSROOT: "<unpacked Lean nightly root>"
@@ -64,7 +67,7 @@ try {
 }
 ```
 
-Run the npm script so npm puts the local `lean-plugin` executable on `PATH`.
+Run the npm script so npm puts the local `lean-mcp` executable on `PATH`.
 
 ```sh
 npm run verify-lean

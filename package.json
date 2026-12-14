@@ -1,6 +1,6 @@
 {
-  "name": "@ririnto/lean-plugin",
-  "version": "2026.12.12-1",
+  "name": "lean-mcp",
+  "version": "2026.12.15-1",
   "description": "Run Lean diagnostics and package proof checks over MCP stdio.",
   "license": "MIT",
   "repository": {
@@ -8,7 +8,7 @@
     "url": "git+https://github.com/ririnto/lean-plugin.git"
   },
   "bin": {
-    "lean-plugin": "dist/server.js"
+    "lean-mcp": "dist/server.js"
   },
   "files": [
     "dist/",
