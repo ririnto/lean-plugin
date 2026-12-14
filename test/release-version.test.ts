@@ -11,22 +11,26 @@ const preview = (tag: string, ...args: string[]) =>
   });
 
 await test("release tags map UTC dates and sequences to npm versions", () => {
-  assert.equal(preview("2024.02.29-1"), `${leanBaseVersion}-2024.2.29.1\n`);
-  assert.deepEqual(JSON.parse(preview("2026.01.02-12", "--json")), {
-    version: `${leanBaseVersion}-2026.1.2.12`,
+  assert.equal(preview("2024.2.29-1"), `${leanBaseVersion}-2024.2.29.1\n`);
+  assert.equal(preview("2026.12.1-1"), `${leanBaseVersion}-2026.12.1.1\n`);
+  assert.equal(preview("2026.12.14-12"), `${leanBaseVersion}-2026.12.14.12\n`);
+  assert.deepEqual(JSON.parse(preview("2026.1.2-1", "--json")), {
+    version: `${leanBaseVersion}-2026.1.2.1`,
     toolsTag: `lean-${leanBaseVersion}`
   });
 });
 
 await test("release tags reject invalid dates and sequences", () => {
   for (const tag of [
-    "2026.02.29-1",
-    "2026.04.31-1",
-    "2026.1.02-1",
-    "2026.01.02-0",
-    "2026.01.02-01",
-    "2026.01.02-1.2",
-    "v2026.01.02-1"
+    "2026.2.29-1",
+    "2026.4.31-1",
+    "2026.13.1-1",
+    "2026.12.01-1",
+    "2026.01.2-1",
+    "2026.1.2-0",
+    "2026.1.2-01",
+    "2026.1.2-1.2",
+    "v2026.1.2-1"
   ]) {
     assert.throws(() => preview(tag), /Expected a .*release tag/u, tag);
   }

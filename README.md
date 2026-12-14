@@ -10,14 +10,18 @@ The package does not ship or download any of the following:
 
 ## Versions
 
-The server requires Lean `4.38.0-nightly-2026-12-09`.
-Install `@lean-mcp/lean-mcp@lean-4.38.0` for the latest release targeting
-Lean 4.38.0. The default npm tag is `latest`.
+Use Lean `4.38.0-nightly-2026-12-09` on both Linux and macOS.
+[Lean 4.37.0][stable-check] requires Linux for sandboxed `lake check`.
+The pinned nightly includes [Seatbelt support][seatbelt] so `lean_verify`
+can check packages on macOS with Lake's sandbox enabled.
 
-Git tags use the UTC date and a positive sequence number, `YYYY.MM.DD-seq`.
-For example, `2026.12.14-1` gives npm and MCP version `4.38.0-2026.12.14.1`.
-The date in that version is the server release date, separate from the Lean
-nightly date.
+The npm tags `latest` and `lean-4.38.0` select this release.
+The `4.38.0` prefix identifies the nightly's numeric base.
+The server checks the full Lean version, including the nightly date.
+
+Git tags use the UTC release date and a positive sequence number,
+`YYYY.M.D-seq`. Omit leading zeros from the month, day and sequence.
+For example, `2026.1.2-1` gives npm and MCP version `4.38.0-2026.1.2.1`.
 
 ## Configure the server
 
@@ -196,4 +200,6 @@ set `LEAN_SYSROOT` to the absolute path of the
 
 [editor]: https://marketplace.visualstudio.com/items?itemName=leanprover.lean4
 [release]: https://github.com/leanprover/lean4-nightly/releases/tag/nightly-2026-12-09
+[seatbelt]: https://github.com/leanprover/lean4/pull/16739
 [skills]: https://github.com/leanprover/skills/tree/7d3da0282e7b724b07620e45cf212f2e05e19334
+[stable-check]: https://github.com/leanprover/lean4/blob/v4.37.0/src/lake/Lake/CLI/Check.lean#L898-L915
