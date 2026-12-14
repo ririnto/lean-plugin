@@ -30,6 +30,8 @@ jobs:
       - &install-lean
         name: Verify and install the official Lean nightly
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |-
           case "$RUNNER_OS/$RUNNER_ARCH" in
             Linux/X64) platform=linux ;;
@@ -48,8 +50,7 @@ jobs:
           tag=${toolchain#*:}
           asset="lean-4.38.0-$tag-$platform.tar.zst"
           url="https://github.com/leanprover/lean4-nightly/releases/download/$tag/$asset"
-          digest=$(curl --fail --silent --show-error --retry 3 \
-            "https://api.github.com/repos/leanprover/lean4-nightly/releases/tags/$tag" |
+          digest=$(gh api "repos/leanprover/lean4-nightly/releases/tags/$tag" |
             jq -ers --arg tag "$tag" --arg asset "$asset" --arg url "$url" '
               (
                 select(length == 1) | .[0]
