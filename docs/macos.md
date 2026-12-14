@@ -49,7 +49,7 @@ Reading the packaged skill resources does not require either toolchain.
 
    ```sh
    sudo install -d -o "$(id -u)" -g "$(id -g)" /opt/lean-mcp
-   npm install --prefix /opt/lean-mcp lean-mcp
+   npm install --prefix /opt/lean-mcp @lean-mcp/lean-mcp
    ```
 
 4. Prepare an approved Lake workspace **inside the guest**.

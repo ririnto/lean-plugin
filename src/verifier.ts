@@ -4,6 +4,7 @@ import path from "node:path";
 import type { Diagnostics } from "./diagnostics.ts";
 import type { Phase } from "./lean-process.ts";
 import { runPhase } from "./lean-process.ts";
+import { leanVersion } from "./lean-version.ts";
 import { runMacPhase, verifyMacPackage } from "./macos-sandbox.ts";
 import {
   approvedToolchain,
@@ -13,7 +14,6 @@ import {
 } from "./workspace.ts";
 
 const bubblewrap = "/usr/bin/bwrap";
-const leanVersion = "4.38.0-nightly-2026-12-09";
 const roots = [
   "/bin",
   "/lib",

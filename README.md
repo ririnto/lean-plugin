@@ -8,6 +8,21 @@ The package does not ship or download any of the following:
 - Mathlib
 - Project dependencies
 
+## Versions
+
+Use Lean `4.38.0-nightly-2026-12-09` on both Linux and macOS.
+[Lean 4.37.0][stable-check] requires Linux for sandboxed `lake check`.
+The pinned nightly includes [Seatbelt support][seatbelt] so `lean_verify`
+can check packages on macOS with Lake's sandbox enabled.
+
+The npm tags `latest` and `lean-4.38.0` select this release.
+The `4.38.0` prefix identifies the nightly's numeric base.
+The server checks the full Lean version, including the nightly date.
+
+Git tags use the UTC release date and a positive sequence number,
+`YYYY.M.D-seq`. Omit leading zeros from the month, day and sequence.
+For example, `2026.1.2-1` gives npm and MCP version `4.38.0-2026.1.2.1`.
+
 ## Configure the server
 
 1. Install the [pinned official Lean nightly][release] for the server OS. Use
@@ -17,7 +32,7 @@ The package does not ship or download any of the following:
 2. Prepare a dedicated, approved Lake workspace with `lake-manifest.json` and
    `lakefile.toml` or `lakefile.lean`. Keep tokens, environment files, sockets,
    and unrelated source out of this workspace. Do not use your home directory.
-3. With Node.js 24 or later, run `npm install lean-mcp` outside the Lake
+3. With Node.js 24 or later, run `npm install @lean-mcp/lean-mcp` outside the Lake
    workspace. Set your MCP client's command to the absolute path of
    `node_modules/.bin/lean-mcp`.
    Set `LEAN_PLUGIN_PROJECT` to the absolute workspace path and `LEAN_SYSROOT`
@@ -33,7 +48,7 @@ workspace. This example sets a 300-second timeout for verification.
 
 ```sh
 npm init -y
-npm install lean-mcp @modelcontextprotocol/client
+npm install @lean-mcp/lean-mcp @modelcontextprotocol/client
 npm pkg set 'scripts.verify-lean=node lean-client.mjs'
 ```
 
@@ -185,4 +200,6 @@ set `LEAN_SYSROOT` to the absolute path of the
 
 [editor]: https://marketplace.visualstudio.com/items?itemName=leanprover.lean4
 [release]: https://github.com/leanprover/lean4-nightly/releases/tag/nightly-2026-12-09
+[seatbelt]: https://github.com/leanprover/lean4/pull/16739
 [skills]: https://github.com/leanprover/skills/tree/7d3da0282e7b724b07620e45cf212f2e05e19334
+[stable-check]: https://github.com/leanprover/lean4/blob/v4.37.0/src/lake/Lake/CLI/Check.lean#L898-L915

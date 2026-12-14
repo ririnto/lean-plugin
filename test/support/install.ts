@@ -51,7 +51,7 @@ const pack = async (directory: string, timeout: number) => {
       "junction"
     )
   ]);
-  const artifact = path.join(directory, "lean-mcp.tgz");
+  const artifact = path.join(directory, "lean-mcp-lean-mcp.tgz");
   await runCommand("pnpm", ["pack", "--out", artifact], {
     cwd: source,
     timeout
