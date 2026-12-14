@@ -174,7 +174,7 @@ set `LEAN_SYSROOT` to the absolute path of the
 
 - Linux (`linux-proof`): With working Bubblewrap, run
   `pnpm exec run-p 'check:!(test)'` followed by
-  `node scripts/check-linux-proof.mjs`. This script runs the full test suite
+  `node scripts/check-linux-proof.ts`. This script runs the full test suite
   and fails if a required case is missing or skipped.
 - macOS (`macos-consumer`): With the [native sandbox](docs/macos.md),
   run `pnpm run check`. Confirm that `accepts a valid proof` and
