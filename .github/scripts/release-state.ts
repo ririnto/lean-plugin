@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
-import { leanBaseVersion } from "../src/lean-version.ts";
-import { assertNewer, releaseVersion } from "./release-version.ts";
+import { assertNewer, releaseVersion } from "../../scripts/release-version.ts";
+import { leanBaseVersion } from "../../src/lean-version.ts";
 
 export const name = "@lean-mcp/lean-mcp";
 export const repository = "https://github.com/ririnto/lean-plugin";

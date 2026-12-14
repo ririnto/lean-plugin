@@ -89,7 +89,7 @@ jobs:
             '
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" |
             jq -es 'select(length > 0)' > "$RUNNER_TEMP/jobs.json"
-          node scripts/npm-release.ts plan < "$RUNNER_TEMP/jobs.json" >> "$GITHUB_OUTPUT"
+          node .github/scripts/npm-release.ts plan < "$RUNNER_TEMP/jobs.json" >> "$GITHUB_OUTPUT"
       - name: ${{ env.SUBMIT_STEP }}
         if: steps.plan.outputs.attempt == github.run_attempt
         run: |-
@@ -98,7 +98,7 @@ jobs:
       - name: Verify the public bytes, package metadata and signed provenance
         env:
           SUBMIT_ATTEMPT: ${{ steps.plan.outputs.attempt }}
-        run: node scripts/npm-release.ts verify
+        run: node .github/scripts/npm-release.ts verify
       - *check-refs
       - name: Promote the verified release to the Lean tag and then latest
-        run: node scripts/npm-release.ts promote
+        run: node .github/scripts/npm-release.ts promote

@@ -5,7 +5,7 @@ import {
   checkProvenance,
   checkRegistry,
   submissionAttempt
-} from "../scripts/release-state.ts";
+} from "../.github/scripts/release-state.ts";
 import { releaseVersion } from "../scripts/release-version.ts";
 import { leanBaseVersion } from "../src/lean-version.ts";
 
