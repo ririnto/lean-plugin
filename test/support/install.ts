@@ -51,7 +51,7 @@ const pack = async (directory: string, timeout: number) => {
       "junction"
     )
   ]);
-  const artifact = path.join(directory, "lean-plugin.tgz");
+  const artifact = path.join(directory, "lean-mcp.tgz");
   await runCommand("pnpm", ["pack", "--out", artifact], {
     cwd: source,
     timeout
@@ -100,5 +100,5 @@ export const installPackage = async (directory: string, timeout = 60_000) => {
     ],
     { cwd: directory, timeout }
   );
-  return path.join(directory, "node_modules", ".bin", "lean-plugin");
+  return path.join(directory, "node_modules", ".bin", "lean-mcp");
 };

@@ -15,7 +15,9 @@ import { runLean } from "./verifier.js";
 const metadata: unknown = JSON.parse(
   await readFile(new URL("../package.json", import.meta.url), "utf-8")
 );
-const { version } = z.object({ version: z.string() }).parse(metadata);
+const serverInfo = z
+  .object({ name: z.string(), version: z.string() })
+  .parse(metadata);
 const shutdown = new AbortController();
 const activeChecks = new Set<ReturnType<typeof runLean>>();
 const runCheck = async (
@@ -47,7 +49,7 @@ process.on("SIGTERM", stopping.resolve);
 
 serveStdio(
   () => {
-    const server = new McpServer({ name: "lean-plugin", version });
+    const server = new McpServer(serverInfo);
     registerLeanTools(server, runCheck);
     return server;
   },

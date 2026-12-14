@@ -11,7 +11,7 @@ await test("discovering server capabilities does not start a Lean check", async 
     name: "lean-plugin-discovery-test",
     version: "0.0.0"
   });
-  const server = new McpServer({ name: "lean-plugin", version: "0.0.0" });
+  const server = new McpServer({ name: "lean-mcp", version: "0.0.0" });
   const check = context.mock.fn(() => {
     assert.fail("Tool discovery must not start a Lean check.");
   });

@@ -2,7 +2,7 @@
 
 ## Native file diagnostics and package verification
 
-Run the installed `lean-plugin` executable directly on the Mac.
+Run the installed `lean-mcp` executable directly on the Mac.
 Set `LEAN_PLUGIN_PROJECT` to a dedicated, approved Lake project on the Mac and
 `LEAN_SYSROOT` to the unpacked official macOS `nightly-2026-12-09`.
 For Apple silicon, use `lean-4.38.0-nightly-2026-12-09-darwin_aarch64.tar.zst`.
@@ -45,18 +45,11 @@ Reading the packaged skill resources does not require either toolchain.
    For Apple silicon, use `lean-4.38.0-nightly-2026-12-09-linux_aarch64.tar.zst`.
    Unpack the release to `/opt/lean/nightly-2026-12-09` for this example.
 
-3. Pack the adapter on the Mac and copy the tarball into the guest:
-
-   ```sh
-   pnpm pack --out lean-plugin.tgz
-   limactl copy lean-plugin.tgz lean-mcp:/tmp/lean-plugin.tgz
-   ```
-
-   In a guest shell, install it in an application directory:
+3. Install the npm package in the guest.
 
    ```sh
    sudo install -d -o "$(id -u)" -g "$(id -g)" /opt/lean-mcp
-   npm install --prefix /opt/lean-mcp /tmp/lean-plugin.tgz
+   npm install --prefix /opt/lean-mcp lean-mcp
    ```
 
 4. Prepare an approved Lake workspace **inside the guest**.
@@ -82,7 +75,7 @@ inherit your shell's `PATH`.
         "shell", "--workdir", "/", "--preserve-env=false", "lean-mcp", "--",
         "env", "LEAN_PLUGIN_PROJECT=/srv/lean/example",
         "LEAN_SYSROOT=/opt/lean/nightly-2026-12-09",
-        "/opt/lean-mcp/node_modules/.bin/lean-plugin"
+        "/opt/lean-mcp/node_modules/.bin/lean-mcp"
       ]
     }
   }

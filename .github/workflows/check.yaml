@@ -76,11 +76,11 @@ jobs:
           pnpm exec run-p 'check:!(test)'
           node scripts/check-linux-proof.ts
       - name: Pack the npm distribution
-        run: pnpm pack --out "$RUNNER_TEMP/lean-plugin.tgz"
+        run: pnpm pack --out "$RUNNER_TEMP/lean-mcp.tgz"
       - uses: actions/upload-artifact@v7
         with:
-          name: lean-plugin
-          path: ${{ runner.temp }}/lean-plugin.tgz
+          name: lean-mcp
+          path: ${{ runner.temp }}/lean-mcp.tgz
           if-no-files-found: error
 
   macos-consumer:
