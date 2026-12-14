@@ -5,7 +5,7 @@ import { spec as SpecReporter } from "node:test/reporters";
 
 import { globalSetup, globalTeardown } from "../test/support/install.ts";
 
-const requiredCases = new Map([
+const requiredCases = new Map<string, Set<string>>([
   [
     "test/consumer.test.ts",
     new Set([
