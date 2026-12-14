@@ -35,10 +35,9 @@ export const startReportHost = async (cleanup: AsyncDisposableStack) => {
   const { path: directory } = cleanup.use(
     await mkdtempDisposable(path.join(tmpdir(), "lean-report-"))
   );
-  const tarball = await packFixture(directory);
   const { stdout: report } = await runCommand(
     "tar",
-    ["-xOf", tarball, "package/assets/verification.html"],
+    ["-xOf", await packFixture(directory), "package/assets/verification.html"],
     { encoding: "utf-8", timeout: 15_000, killSignal: "SIGKILL" }
   );
   const server = await chromium.launchServer({

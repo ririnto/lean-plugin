@@ -45,12 +45,14 @@ process.on("SIGHUP", stopping.resolve);
 process.on("SIGINT", stopping.resolve);
 process.on("SIGTERM", stopping.resolve);
 
-const createServer = () => {
-  const server = new McpServer({ name: "lean-plugin", version });
-  registerLeanTools(server, runCheck);
-  return server;
-};
-serveStdio(createServer, { transport });
+serveStdio(
+  () => {
+    const server = new McpServer({ name: "lean-plugin", version });
+    registerLeanTools(server, runCheck);
+    return server;
+  },
+  { transport }
+);
 
 try {
   const signal = await stopping.promise;

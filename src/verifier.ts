@@ -62,7 +62,6 @@ const namespaceArgs = async (toolchain: string) => {
     })
   );
   const whichTarget = await realpath(whichAlternative).catch(() => null);
-
   return [
     "--unshare-all",
     "--die-with-parent",
@@ -121,58 +120,55 @@ const probeProofSandbox = async (
     [...namespace, "--", "which", bubblewrap],
     signal
   );
-  let result: Result | null = null;
   if (lookup.code !== 0 || lookup.output !== bubblewrap) {
-    result = unavailablePhase(
+    return unavailablePhase(
       lookup,
       `Lake cannot resolve Bubblewrap inside the outer sandbox. ${
         lookup.output
       }`
     );
-  } else {
-    const nested = await runSandboxPhase(
-      "nested bubblewrap",
-      [
-        ...namespace,
-        "--",
-        bubblewrap,
-        "--unshare-all",
-        "--die-with-parent",
-        "--new-session",
-        "--ro-bind",
-        "/",
-        "/",
-        "--tmpfs",
-        "/home",
-        "--tmpfs",
-        "/root",
-        "--tmpfs",
-        "/run/user",
-        "--tmpfs",
-        "/run",
-        "--tmpfs",
-        "/var",
-        "--tmpfs",
-        "/tmp",
-        "--dev",
-        "/dev",
-        "--proc",
-        "/proc",
-        "--chdir",
-        "/",
-        "--",
-        "/bin/true"
-      ],
-      signal
-    );
-    if (nested.code !== 0) {
-      result = unavailablePhase(
+  }
+  const nested = await runSandboxPhase(
+    "nested bubblewrap",
+    [
+      ...namespace,
+      "--",
+      bubblewrap,
+      "--unshare-all",
+      "--die-with-parent",
+      "--new-session",
+      "--ro-bind",
+      "/",
+      "/",
+      "--tmpfs",
+      "/home",
+      "--tmpfs",
+      "/root",
+      "--tmpfs",
+      "/run/user",
+      "--tmpfs",
+      "/run",
+      "--tmpfs",
+      "/var",
+      "--tmpfs",
+      "/tmp",
+      "--dev",
+      "/dev",
+      "--proc",
+      "/proc",
+      "--chdir",
+      "/",
+      "--",
+      "/bin/true"
+    ],
+    signal
+  );
+  return nested.code === 0
+    ? null
+    : unavailablePhase(
         nested,
         `Lake's nested Bubblewrap sandbox could not start. ${nested.output}`
       );
-    }
-  }
-  return result;
 };
 
 const invalidSource: Result = {
