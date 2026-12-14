@@ -8,6 +8,7 @@ import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 
+import { releaseVersion } from "../../scripts/release-version.ts";
 import {
   checkProvenance,
   checkRegistry,
@@ -17,7 +18,6 @@ import {
   repository,
   submissionAttempt
 } from "./release-state.ts";
-import { releaseVersion } from "./release-version.ts";
 
 const {
   GITHUB_REF_NAME: tag = "",
