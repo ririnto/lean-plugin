@@ -43,15 +43,21 @@ const childLookup = async () => {
   return (pid: number) => children.get(pid) ?? [];
 };
 
-export const ownedDescendantIds = async (pid: number): Promise<number[]> => {
-  const lookup = await childLookup();
-  const visit = async (parent: number): Promise<number[]> => {
-    const children = await lookup(parent);
-    const descendants = await Promise.all(children.map(visit));
-    return [children, ...descendants].flat();
-  };
-  return await visit(pid);
+type ChildLookup = Awaited<ReturnType<typeof childLookup>>;
+
+const descendantIds = async (
+  pid: number,
+  lookup: ChildLookup
+): Promise<number[]> => {
+  const children = await lookup(pid);
+  const descendants = await Promise.all(
+    children.map(async (child) => await descendantIds(child, lookup))
+  );
+  return [children, ...descendants].flat();
 };
+
+export const ownedDescendantIds = async (pid: number) =>
+  await descendantIds(pid, await childLookup());
 
 export const waitFor = async <T>(
   context: TestContext,
@@ -122,7 +128,7 @@ export const processCommand = async (id: number) =>
 
 const ownedDescendants = async (
   pid: number,
-  readOwnedChildren: Awaited<ReturnType<typeof childLookup>>
+  readOwnedChildren: ChildLookup
 ): Promise<OwnedProcess[]> => {
   const children = await readOwnedChildren(pid);
   const branches = await Promise.all(

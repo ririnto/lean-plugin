@@ -7,7 +7,6 @@ import { diagnosticFields } from "./diagnostics.ts";
 import type { runLean } from "./verifier.ts";
 
 const verificationResourceUri = "ui://lean-plugin/verification";
-const verificationMimeType = "text/html;profile=mcp-app";
 const resultSchema = z.object({
   status: z.enum(["failed", "invalid_input", "passed", "unavailable"]),
   output: z.string()
@@ -18,23 +17,25 @@ const toolResult = (result: z.infer<typeof resultSchema>): CallToolResult => ({
   isError: result.status !== "passed"
 });
 
+const registerDocument = (
+  server: McpServer,
+  name: string,
+  uri: string,
+  file: URL,
+  metadata: { mimeType: string; title?: string; description?: string }
+) => {
+  server.registerResource(name, uri, metadata, async () => ({
+    contents: [
+      {
+        uri,
+        mimeType: metadata.mimeType,
+        text: await readFile(file, "utf-8")
+      }
+    ]
+  }));
+};
+
 export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
-  const registerDocument = (
-    name: string,
-    uri: string,
-    file: URL,
-    metadata: { mimeType: string; title?: string; description?: string }
-  ) => {
-    server.registerResource(name, uri, metadata, async () => ({
-      contents: [
-        {
-          uri,
-          mimeType: metadata.mimeType,
-          text: await readFile(file, "utf-8")
-        }
-      ]
-    }));
-  };
   for (const [name, description] of Object.entries({
     "lean-bisect": "Bisect Lean toolchains to locate regressions.",
     "lean-mwe": "Reduce a Lean error to a minimal working example.",
@@ -47,13 +48,13 @@ export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
     "nightly-testing": "Understand Lean and Mathlib nightly testing."
   })) {
     registerDocument(
+      server,
       name,
       `lean-skill:///${name}/SKILL.md`,
       new URL(`../dist/lean-skills/skills/${name}/SKILL.md`, import.meta.url),
       { description, mimeType: "text/markdown" }
     );
   }
-
   if (process.platform !== "linux" && process.platform !== "darwin") {
     return;
   }
@@ -76,12 +77,12 @@ export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
     async ({ file }, { mcpReq }) =>
       toolResult(await check({ kind: "diagnostics", file }, mcpReq.signal))
   );
-
   registerDocument(
+    server,
     "lean-verification",
     verificationResourceUri,
     new URL("../assets/verification.html", import.meta.url),
-    { title: "Lean verification", mimeType: verificationMimeType }
+    { title: "Lean verification", mimeType: "text/html;profile=mcp-app" }
   );
   server.registerTool(
     "lean_open_verification",
@@ -109,7 +110,6 @@ export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
       ]
     })
   );
-
   server.registerTool(
     "lean_verify",
     {

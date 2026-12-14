@@ -78,10 +78,11 @@ syncBuiltinESMExports();
       assert.deepEqual(await readdir(staging), []);
     },
     assertSources: async () => {
-      const sources = files.map(async ({ file, body }) => {
-        assert.equal(await readFile(file, "utf-8"), body);
-      });
-      await finishAll(sources);
+      await finishAll(
+        files.map(async ({ file, body }) => {
+          assert.equal(await readFile(file, "utf-8"), body);
+        })
+      );
     },
     start: async (
       owner: AsyncDisposableStack,
@@ -103,20 +104,23 @@ syncBuiltinESMExports();
         staged ? { ...launch, args: ["--import", preload, executable] } : launch
       );
       const connection = await connectSpawnedClient(owner, child, options);
-      const diagnostics = async (
-        file: string,
-        timeout: number,
-        signal?: AbortSignal
-      ) =>
-        await connection.client.callTool(
-          { name: "lean_diagnostics", arguments: { file } },
-          { timeout, signal }
-        );
-      const expectExit = async (code: number) => {
-        assert.ok(await connection.waitForExit(performance.now() + 5000));
-        assert.equal(child.exitCode, code);
+      return {
+        child,
+        ...connection,
+        diagnostics: async (
+          file: string,
+          timeout: number,
+          signal?: AbortSignal
+        ) =>
+          await connection.client.callTool(
+            { name: "lean_diagnostics", arguments: { file } },
+            { timeout, signal }
+          ),
+        expectExit: async (code: number) => {
+          assert.ok(await connection.waitForExit(performance.now() + 5000));
+          assert.equal(child.exitCode, code);
+        }
       };
-      return { child, ...connection, diagnostics, expectExit };
     }
   };
 };
