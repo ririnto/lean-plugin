@@ -8,6 +8,17 @@ The package does not ship or download any of the following:
 - Mathlib
 - Project dependencies
 
+## Versions
+
+The server requires Lean `4.38.0-nightly-2026-12-09`.
+Install `@lean-mcp/lean-mcp@lean-4.38.0` for the latest release targeting
+Lean 4.38.0. The default npm tag is `latest`.
+
+Git tags use the UTC date and a positive sequence number, `YYYY.MM.DD-seq`.
+For example, `2026.12.14-1` gives npm and MCP version `4.38.0-2026.12.14.1`.
+The date in that version is the server release date, separate from the Lean
+nightly date.
+
 ## Configure the server
 
 1. Install the [pinned official Lean nightly][release] for the server OS. Use
@@ -17,7 +28,7 @@ The package does not ship or download any of the following:
 2. Prepare a dedicated, approved Lake workspace with `lake-manifest.json` and
    `lakefile.toml` or `lakefile.lean`. Keep tokens, environment files, sockets,
    and unrelated source out of this workspace. Do not use your home directory.
-3. With Node.js 24 or later, run `npm install lean-mcp` outside the Lake
+3. With Node.js 24 or later, run `npm install @lean-mcp/lean-mcp` outside the Lake
    workspace. Set your MCP client's command to the absolute path of
    `node_modules/.bin/lean-mcp`.
    Set `LEAN_PLUGIN_PROJECT` to the absolute workspace path and `LEAN_SYSROOT`
@@ -33,7 +44,7 @@ workspace. This example sets a 300-second timeout for verification.
 
 ```sh
 npm init -y
-npm install lean-mcp @modelcontextprotocol/client
+npm install @lean-mcp/lean-mcp @modelcontextprotocol/client
 npm pkg set 'scripts.verify-lean=node lean-client.mjs'
 ```
 

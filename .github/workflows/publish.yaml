@@ -1,0 +1,95 @@
+name: Publish
+
+on:
+  push:
+    tags:
+      - "[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]-[0-9]+"
+
+permissions:
+  contents: read
+
+concurrency: publish-lean-mcp
+
+jobs:
+  release:
+    if: github.repository == 'ririnto/lean-plugin' && github.event.created && !github.event.deleted
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      lean_tag: ${{ steps.release.outputs.lean_tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.24.0"
+      - name: Check the release tag against the package
+        id: release
+        shell: bash
+        run: |-
+          release=$(node scripts/release-version.ts "$GITHUB_REF_NAME" --json)
+          jq -e --argjson release "$release" '
+            .name == "@lean-mcp/lean-mcp" and .version == $release.version
+          ' package.json
+          jq -r '"version=\(.version)", "lean_tag=\(.toolsTag)"' <<< "$release" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: release
+    uses: ./.github/workflows/check.yaml
+
+  publish:
+    needs: [release, check]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+      LEAN_TAG: ${{ needs.release.outputs.lean_tag }}
+      TARBALL: lean-mcp-lean-mcp.tgz
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "24.24.0"
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: lean-mcp-lean-mcp
+      - name: Check the tested tarball, release tag and current main commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |-
+          test "$(npm --version)" = 11.21.3
+          tar -xOzf "$TARBALL" package/package.json | jq -e --arg version "$VERSION" '
+            .name == "@lean-mcp/lean-mcp" and .version == $version and
+            .bin == {"lean-mcp": "dist/server.js"} and
+            .repository.url == "git+https://github.com/ririnto/lean-plugin.git"
+          '
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+      - name: Publish the checked tarball with npm trusted publishing
+        run: npm publish "./$TARBALL" --access public --tag latest --provenance --ignore-scripts
+      - name: Tag the release for this Lean version
+        run: npm dist-tag add "@lean-mcp/lean-mcp@$VERSION" "$LEAN_TAG"
+      - name: Verify both public tags and the published tarball
+        shell: bash
+        run: |-
+          registry=https://registry.npmjs.org/@lean-mcp/lean-mcp
+          integrity="sha512-$(openssl dgst -sha512 -binary "$TARBALL" | openssl base64 -A)"
+          for attempt in {1..30}; do
+            if curl -fsS "$registry/latest" "$registry/$LEAN_TAG" | jq -es --arg version "$VERSION" --arg integrity "$integrity" '
+              length == 2 and all(.[];
+                .name == "@lean-mcp/lean-mcp" and .version == $version and .dist.integrity == $integrity
+              )
+            ' && curl -fsS "$registry/-/lean-mcp-$VERSION.tgz" -o published.tgz; then
+              cmp "$TARBALL" published.tgz
+              sha256sum published.tgz
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Could not verify the published version. Check npm before retrying." >&2
+          exit 1

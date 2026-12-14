@@ -8,6 +8,7 @@ import { gunzipSync } from "node:zlib";
 
 import { z } from "zod/v4";
 
+import metadata from "../package.json" with { type: "json" };
 import { installPackage } from "./support/install.ts";
 import { withInstalledClient } from "./support/mcp.ts";
 
@@ -20,7 +21,12 @@ await test(
     );
     const consumer = directory.path;
     const command = await installPackage(consumer);
-    const installed = path.join(consumer, "node_modules", "lean-mcp");
+    const installed = path.join(
+      consumer,
+      "node_modules",
+      "@lean-mcp",
+      "lean-mcp"
+    );
     const bundled = path.join(installed, "dist", "lean-skills");
     const archive = await readFile(
       new URL("../assets/lean-skills.tar.gz", import.meta.url)
@@ -45,7 +51,10 @@ await test(
         transport: { command, cwd: consumer }
       },
       async (client) => {
-        assert.equal(client.getServerVersion()?.name, "lean-mcp");
+        assert.deepEqual(client.getServerVersion(), {
+          name: "@lean-mcp/lean-mcp",
+          version: metadata.version
+        });
         if (process.platform === "linux" || process.platform === "darwin") {
           const { tools } = await client.listTools();
           const names = new Set(tools.map(({ name }) => name));

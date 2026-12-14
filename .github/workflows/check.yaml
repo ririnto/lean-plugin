@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+  workflow_call:
 
 permissions:
   contents: read
@@ -48,7 +49,12 @@ jobs:
             exit 1
           fi
           tag=${toolchain#*:}
-          asset="lean-4.38.0-$tag-$platform.tar.zst"
+          version=$(node --print 'require("./src/lean-version.ts").leanVersion')
+          if [[ "$version" != *"-$tag" ]]; then
+            echo "Lean $version does not match $toolchain" >&2
+            exit 1
+          fi
+          asset="lean-$version-$platform.tar.zst"
           url="https://github.com/leanprover/lean4-nightly/releases/download/$tag/$asset"
           digest=$(gh api "repos/leanprover/lean4-nightly/releases/tags/$tag" |
             jq -ers --arg tag "$tag" --arg asset "$asset" --arg url "$url" '
@@ -76,11 +82,15 @@ jobs:
           pnpm exec run-p 'check:!(test)'
           node scripts/check-linux-proof.ts
       - name: Pack the npm distribution
-        run: pnpm pack --out "$RUNNER_TEMP/lean-mcp.tgz"
+        run: pnpm pack --out "$RUNNER_TEMP/lean-mcp-lean-mcp.tgz"
+      - name: Install and exercise the exact distribution over MCP
+        env:
+          LEAN_PLUGIN_TEST_ARCHIVE: ${{ runner.temp }}/lean-mcp-lean-mcp.tgz
+        run: node --test test/installed-command.test.ts
       - uses: actions/upload-artifact@v7
         with:
-          name: lean-mcp
-          path: ${{ runner.temp }}/lean-mcp.tgz
+          name: lean-mcp-lean-mcp
+          path: ${{ runner.temp }}/lean-mcp-lean-mcp.tgz
           if-no-files-found: error
 
   macos-consumer:
@@ -100,6 +110,6 @@ jobs:
       - name: Check installed native verification, diagnostics and skill resources
         env:
           LEAN_SYSROOT: ${{ runner.temp }}/lean
-        run: |
+        run: |-
           pnpm install --frozen-lockfile
           pnpm run check
