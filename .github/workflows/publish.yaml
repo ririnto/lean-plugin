@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "24.24.0"
       - name: Check the release tag against the package
@@ -41,7 +41,7 @@ jobs:
   publish:
     needs: [release, check]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
       id-token: write
@@ -49,15 +49,17 @@ jobs:
       VERSION: ${{ needs.release.outputs.version }}
       LEAN_TAG: ${{ needs.release.outputs.lean_tag }}
       TARBALL: lean-mcp-lean-mcp.tgz
+      PACKAGE_URL: https://registry.npmjs.org/@lean-mcp/lean-mcp
     steps:
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "24.24.0"
           package-manager-cache: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: lean-mcp-lean-mcp
       - name: Check the tested tarball, release tag and current main commit
+        id: package
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -68,28 +70,47 @@ jobs:
             .bin == {"lean-mcp": "dist/server.js"} and
             .repository.url == "git+https://github.com/ririnto/lean-plugin.git"
           '
+          curl -fsS --retry 3 'https://registry.npmjs.org/@lean-mcp%2flean-mcp' |
+            jq -er --arg version "$VERSION" '
+              .versions | objects | "published=\(has($version))"
+            ' >> "$GITHUB_OUTPUT"
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)" = "$GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
       - name: Publish the checked tarball with npm trusted publishing
+        if: github.run_attempt == '1' && steps.package.outputs.published == 'false'
         run: npm publish "./$TARBALL" --access public --tag latest --provenance --ignore-scripts
-      - name: Tag the release for this Lean version
-        run: npm dist-tag add "@lean-mcp/lean-mcp@$VERSION" "$LEAN_TAG"
-      - name: Verify both public tags and the published tarball
+      - name: Wait for the public version and verify its provenance and tarball
         shell: bash
         run: |-
-          registry=https://registry.npmjs.org/@lean-mcp/lean-mcp
           integrity="sha512-$(openssl dgst -sha512 -binary "$TARBALL" | openssl base64 -A)"
-          for attempt in {1..30}; do
-            if curl -fsS "$registry/latest" "$registry/$LEAN_TAG" | jq -es --arg version "$VERSION" --arg integrity "$integrity" '
-              length == 2 and all(.[];
-                .name == "@lean-mcp/lean-mcp" and .version == $version and .dist.integrity == $integrity
-              )
-            ' && curl -fsS "$registry/-/lean-mcp-$VERSION.tgz" -o published.tgz; then
+          for attempt in {1..60}; do
+            if curl -fsS --max-time 15 "$PACKAGE_URL/$VERSION" |
+              jq -e --arg version "$VERSION" --arg integrity "$integrity" '
+                .name == "@lean-mcp/lean-mcp" and .version == $version and
+                .dist.integrity == $integrity and
+                .dist.attestations.provenance.predicateType == "https://slsa.dev/provenance/v1"
+              ' && curl -fsS --max-time 15 "$PACKAGE_URL/-/lean-mcp-$VERSION.tgz" -o published.tgz; then
               cmp "$TARBALL" published.tgz
               sha256sum published.tgz
               exit 0
             fi
             sleep 10
           done
-          echo "Could not verify the published version. Check npm before retrying." >&2
+          echo "Could not verify the public release. Check npm before retrying." >&2
+          exit 1
+      - name: Tag the verified release for this Lean version
+        run: npm dist-tag add "@lean-mcp/lean-mcp@$VERSION" "$LEAN_TAG"
+      - name: Verify both public tags
+        shell: bash
+        run: |-
+          for attempt in {1..30}; do
+            if curl -fsS --max-time 15 "$PACKAGE_URL/latest" "$PACKAGE_URL/$LEAN_TAG" |
+              jq -es --arg version "$VERSION" '
+                length == 2 and all(.[]; .name == "@lean-mcp/lean-mcp" and .version == $version)
+              '; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Expected latest and $LEAN_TAG to resolve to $VERSION" >&2
           exit 1
