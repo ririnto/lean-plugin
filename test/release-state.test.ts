@@ -18,52 +18,27 @@ const { version, toolsTag } = releaseVersion(tag);
 const predicateType = "https://slsa.dev/provenance/v1";
 const holding = `holding-${version}`;
 const integrity = "sha512-matched";
-const bootstrap = "2026.12.15-1";
-const original = {
-  name,
-  version: bootstrap,
-  dist: { shasum: "bebfb447536e7662f4563321aaa632e0ac566236" }
-};
+const previous = `${leanBaseVersion}-2026.12.14.9`;
+const original = { name, version: previous };
 const held = { name, version, dist: { integrity } };
 
-await test("only the original bootstrap release can precede a lower Lean-based version", () => {
-  const tags = { latest: bootstrap };
-  const pkg = { name, "dist-tags": tags, versions: { [bootstrap]: original } };
-  assert.deepEqual(checkRegistry(tag, pkg, tags), tags);
-  assert.throws(() =>
-    checkRegistry(
-      tag,
-      {
-        ...pkg,
-        versions: { [bootstrap]: { ...original, dist: { shasum: "wrong" } } }
-      },
-      tags
-    )
-  );
-  assert.throws(
-    () =>
-      checkRegistry(
-        tag,
-        { ...pkg, versions: { ...pkg.versions, [version]: held } },
-        tags
-      ),
-    /already exists/u
-  );
-  assert.throws(
-    () => checkRegistry(tag, pkg, { latest: version }),
-    /Inconsistent/u
-  );
-});
-
 await test("an unknown or newer version blocks publication even before promotion", () => {
-  const previous = `${leanBaseVersion}-2026.12.14.9`;
   const tags = { latest: previous, [toolsTag]: previous };
   const pkg = {
     name,
     "dist-tags": tags,
-    versions: { [previous]: { name, version: previous } }
+    versions: { [previous]: original }
   };
   assert.deepEqual(checkRegistry(tag, pkg, tags), tags);
+  assert.throws(
+    () => checkRegistry(tag, pkg, { latest: version }),
+    /Inconsistent/u
+  );
+  const conflict = { ...tags, [holding]: previous };
+  assert.throws(
+    () => checkRegistry(tag, { ...pkg, "dist-tags": conflict }, conflict),
+    /already exists/u
+  );
   for (const prior of [
     "unknown",
     "2026.12.16-1",
@@ -86,11 +61,12 @@ await test("an unknown or newer version blocks publication even before promotion
 });
 
 await test("recovery requires matching integrity and allows only ordered partial promotion", () => {
-  const versions = { [bootstrap]: original, [version]: held };
+  const versions = { [previous]: original, [version]: held };
   for (const tags of [
-    { latest: bootstrap, [holding]: version },
-    { latest: bootstrap, [holding]: version, [toolsTag]: version },
-    { latest: version, [holding]: version, [toolsTag]: version }
+    { latest: previous, [holding]: version, [toolsTag]: previous },
+    { latest: previous, [holding]: version, [toolsTag]: version },
+    { latest: version, [holding]: version, [toolsTag]: version },
+    { latest: version, [toolsTag]: version, other: previous }
   ]) {
     const pkg = { name, versions, "dist-tags": tags };
     assert.deepEqual(checkRegistry(tag, pkg, tags, integrity), tags);
@@ -98,8 +74,11 @@ await test("recovery requires matching integrity and allows only ordered partial
     assert.throws(() => checkRegistry(tag, pkg, tags));
   }
   for (const tags of [
-    { latest: bootstrap },
-    { latest: bootstrap, [holding]: bootstrap },
+    { latest: previous },
+    { latest: previous, [toolsTag]: version },
+    { latest: version, [toolsTag]: previous },
+    { latest: version, [toolsTag]: version, [holding]: previous },
+    { latest: previous, [holding]: previous },
     { latest: version, [holding]: version },
     { latest: "unknown", [holding]: version }
   ]) {

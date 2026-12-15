@@ -37,7 +37,7 @@ jobs:
           jq -e --argjson release "$release" '
             .name == "@lean-mcp/lean-mcp" and .version == $release.version
           ' package.json
-          jq -r '"version=\(.version)", "lean_tag=\(.toolsTag)"' <<< "$release" >> "$GITHUB_OUTPUT"
+          jq -nr --argjson release "$release" '$release | "version=\(.version)", "lean_tag=\(.toolsTag)"' >> "$GITHUB_OUTPUT"
 
   check:
     needs: release
@@ -96,9 +96,12 @@ jobs:
           npm publish "./$TARBALL" --tag "holding-$VERSION" --access public \
             --provenance --ignore-scripts --fetch-retries=0 --registry=https://registry.npmjs.org
       - name: Verify the public bytes, package metadata and signed provenance
+        id: verify
         env:
           SUBMIT_ATTEMPT: ${{ steps.plan.outputs.attempt }}
         run: node .github/scripts/npm-release.ts verify
       - *check-refs
-      - name: Promote the verified release to the Lean tag and then latest
+      - name: Promote the Lean tag and latest, then remove the verified holding tag
+        env:
+          VERIFIED_TAGS: ${{ steps.verify.outputs.tags }}
         run: node .github/scripts/npm-release.ts promote

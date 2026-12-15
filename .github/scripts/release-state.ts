@@ -102,7 +102,15 @@ export const checkRegistry = (
     assert.ok(!Object.hasOwn(versions, version), "Version already exists");
     assert.ok(!Object.hasOwn(tags, holding), "Holding tag already exists");
   } else {
-    assert.equal(tags[holding], version);
+    if (Object.hasOwn(tags, holding)) {
+      assert.equal(tags[holding], version, "Conflicting holding tag");
+    } else {
+      assert.equal(
+        tags.latest,
+        version,
+        "Incomplete promotion without holding tag"
+      );
+    }
     assert.partialDeepStrictEqual(versions[version], {
       name,
       version,
@@ -124,18 +132,6 @@ export const checkRegistry = (
   for (const [prior, info] of Object.entries(versions)) {
     assert.partialDeepStrictEqual(info, { name, version: prior });
     if (prior === version) {
-      continue;
-    }
-    if (prior === "0.0.0-stage") {
-      assert.notEqual(tags.latest, prior);
-      assert.notEqual(lean, prior);
-      continue;
-    }
-    if (prior === "2026.12.15-1") {
-      assert.notEqual(lean, prior);
-      assert.partialDeepStrictEqual(info, {
-        dist: { shasum: "bebfb447536e7662f4563321aaa632e0ac566236" }
-      });
       continue;
     }
     const match =

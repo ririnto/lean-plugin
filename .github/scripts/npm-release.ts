@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { hash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtempDisposable } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -22,6 +22,7 @@ import {
 } from "./release-state.ts";
 
 const {
+  GITHUB_OUTPUT,
   GITHUB_REF_NAME: tag = "",
   GITHUB_RUN_ATTEMPT,
   GITHUB_RUN_ID = "",
@@ -120,8 +121,11 @@ const verify = async () => {
     assert.deepEqual(published.bin, manifest.bin);
     assert.deepEqual(published.engines, manifest.engines);
     const { attestations } = record(published.dist);
+    if (attestations === undefined) {
+      return false;
+    }
     const tags = await readTags();
-    if (attestations === undefined || tags[holding] === undefined) {
+    if (!Object.hasOwn(tags, holding) && tags.latest !== version) {
       return false;
     }
     return await checkArtifacts(version, attestations, tarball, bytes);
@@ -167,21 +171,31 @@ const verify = async () => {
     GITHUB_RUN_ID,
     SUBMIT_ATTEMPT
   );
+  assert.ok(GITHUB_OUTPUT !== undefined);
+  appendFileSync(GITHUB_OUTPUT, `tags=${JSON.stringify(aliases)}\n`);
   console.log(`Verified ${name}@${version} ${integrity} from ${GITHUB_SHA}`);
 };
 
-const promote = async (alias: string) => {
-  const tags = await registryState();
-  if (alias === "latest") {
+const updateTag = async (tags: Record<string, unknown>, alias: string) => {
+  assert.deepEqual(
+    await registryState(),
+    tags,
+    "Tags changed after verification"
+  );
+  const cleanup = alias === holding;
+  const { [holding]: held, ...remaining } = tags;
+  const expected = cleanup ? remaining : { ...tags, [alias]: version };
+  if (cleanup) {
     assert.equal(tags[toolsTag], version);
+    assert.equal(tags.latest, version);
   }
-  if (tags[alias] !== version) {
+  if (!isDeepStrictEqual(tags, expected)) {
+    assert.equal(held, version);
     execFileSync(
       "npm",
       [
         "dist-tag",
-        "add",
-        `${name}@${version}`,
+        ...(cleanup ? ["rm", name] : ["add", `${name}@${version}`]),
         alias,
         `--registry=${registry}`,
         "--fetch-retries=0"
@@ -193,14 +207,12 @@ const promote = async (alias: string) => {
     alias,
     async () => {
       const current = await readTags();
-      assert.equal(current[holding], version);
-      if (current[alias] !== version) {
-        assert.equal(
-          current[alias],
-          tags[alias],
-          "Unexpected concurrent tag change"
-        );
+      if (!isDeepStrictEqual(current, expected)) {
+        assert.deepEqual(current, tags, "Unexpected concurrent tag change");
         return false;
+      }
+      if (cleanup) {
+        return true;
       }
       const response = await get(`${url}/${alias}`);
       if (response.status === 404) {
@@ -217,7 +229,7 @@ const promote = async (alias: string) => {
     },
     30
   );
-  console.log(`Confirmed ${alias} → ${name}@${version}`);
+  return expected;
 };
 
 switch (process.argv[2]) {
@@ -230,12 +242,14 @@ switch (process.argv[2]) {
     break;
   }
   case "promote": {
-    await promote(toolsTag);
-    await promote("latest");
-    assert.partialDeepStrictEqual(await registryState(), {
-      [toolsTag]: version,
-      latest: version
-    });
+    const verified = record(JSON.parse(process.env.VERIFIED_TAGS ?? ""));
+    const lean = await updateTag(verified, toolsTag);
+    const promoted = await updateTag(lean, "latest");
+    const complete = await updateTag(promoted, holding);
+    assert.deepEqual(await registryState(), complete);
+    console.log(
+      `Confirmed ${toolsTag} and latest → ${name}@${version} without ${holding}`
+    );
     break;
   }
   default: {
