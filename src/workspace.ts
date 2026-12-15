@@ -13,6 +13,8 @@ import {
 import { homedir } from "node:os";
 import path from "node:path";
 
+export const pluginData =
+  process.env.PLUGIN_ROOT === undefined ? undefined : process.env.PLUGIN_DATA;
 const defaultProject = process.env.LEAN_PLUGIN_PROJECT ?? process.cwd();
 const allowSelection =
   process.env.LEAN_PLUGIN_PROJECT === undefined &&
@@ -76,6 +78,28 @@ export const canonicalSource = async (project: string, file: string) => {
   return null;
 };
 
+const outsidePlugin = async (project: string) => {
+  if (process.env.PLUGIN_ROOT !== undefined) {
+    const plugin = await realpath(process.env.PLUGIN_ROOT);
+    if (project === plugin || nestedPath(plugin, project)) {
+      return false;
+    }
+  }
+  if (pluginData !== undefined && path.isAbsolute(pluginData)) {
+    const data = await realpath(pluginData).catch(() =>
+      path.resolve(pluginData)
+    );
+    if (
+      project === data ||
+      nestedPath(data, project) ||
+      nestedPath(project, data)
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
+
 export const selectProject = async (requested?: string) => {
   const selected = requested ?? defaultProject;
   if (!path.isAbsolute(selected) || selected.split(path.sep).includes("..")) {
@@ -104,11 +128,8 @@ export const selectProject = async (requested?: string) => {
   if (project === (await realpath(home).catch(() => home))) {
     return null;
   }
-  if (process.env.PLUGIN_ROOT !== undefined) {
-    const plugin = await realpath(process.env.PLUGIN_ROOT);
-    if (project === plugin || nestedPath(plugin, project)) {
-      return null;
-    }
+  if (!(await outsidePlugin(project))) {
+    return null;
   }
   const configs = await Promise.all(
     ["lakefile.lean", "lakefile.toml"].map(async (name) => {

@@ -110,6 +110,7 @@ await test(
         cwd,
         directory,
         pluginRoot,
+        pluginData,
         allowSelection,
         toolchain,
         homeDirectory,
@@ -118,6 +119,7 @@ await test(
         cwd?: string;
         directory?: string;
         pluginRoot?: string;
+        pluginData?: string;
         allowSelection?: string;
         toolchain?: string;
         homeDirectory?: string;
@@ -133,6 +135,7 @@ await test(
             ...(homeDirectory === undefined ? {} : { HOME: homeDirectory }),
             NODE_USE_SYSTEM_CA: "1",
             PLUGIN_ROOT: pluginRoot,
+            PLUGIN_DATA: pluginData,
             LEAN_PLUGIN_ALLOW_PROJECT_SELECTION: allowSelection,
             LEAN_PLUGIN_PROJECT: directory,
             LEAN_SYSROOT: toolchain,
@@ -267,6 +270,11 @@ await test(
             { cwd: project, directory: "" },
             { cwd: project, directory: "." },
             { cwd: project, pluginRoot: project },
+            ...[project, home, nested].map((pluginData) => ({
+              cwd: project,
+              pluginRoot: toolchain,
+              pluginData
+            })),
             { cwd: project, homeDirectory: project },
             { cwd: "/" }
           ].map(async (settings) => {
@@ -286,6 +294,8 @@ await test(
             );
             assert.equal(verify.status, "unavailable");
             assert.equal(diagnosticsResult.status, "unavailable");
+            assert.equal(verify.output, unavailableProject);
+            assert.equal(diagnosticsResult.output, unavailableProject);
             assert.equal(log, "");
           })
         );
@@ -384,11 +394,17 @@ await test(
           `lean-${leanVersion}-${process.platform}${process.arch === "arm64" ? "_aarch64" : ""}`
         );
         const lake = "#!/bin/sh\nprintf 'managed check\\n'\n";
-        const diagnose = async (override?: string) => {
+        const diagnose = async (
+          override?: string,
+          pluginRoot?: string,
+          pluginData?: string
+        ) => {
           await using isolated = new AsyncDisposableStack();
           const session = await connect(isolated, {
             cwd: project,
             homeDirectory,
+            pluginRoot,
+            pluginData,
             toolchain: override
           });
           return await checkTool(session, "Fixture.lean", 10_000);
@@ -425,6 +441,48 @@ await test(
             }
           )
         );
+        const root = path.join(home, "plugin-root");
+        const data = path.join(home, "plugin-data");
+        await mkdir(root);
+        const dataRelease = path.join(data, path.basename(managed));
+        const dataLake = "#!/bin/sh\nprintf 'data check\\n'\n";
+        await writeToolchain(dataRelease, dataLake);
+        const fromData = await diagnose(undefined, root, data);
+        assert.equal(fromData.status, "passed", fromData.output);
+        assert.equal(fromData.output, "data check");
+        const ambient = await diagnose(undefined, undefined, data);
+        assert.equal(ambient.output, "managed check");
+        const alias = path.join(home, "data-alias");
+        await symlink(data, alias, "dir");
+        await finishAll(
+          ["", "relative", alias, path.join(home, "missing-data")].map(
+            async (invalid) => {
+              const result = await diagnose(undefined, root, invalid);
+              assert.equal(result.status, "unavailable", invalid);
+            }
+          )
+        );
+        const explicitData = await diagnose(
+          path.join(home, "explicit"),
+          root,
+          data
+        );
+        assert.equal(explicitData.output, "explicit check");
+        const invalidOverride = await diagnose("relative", root, data);
+        assert.equal(invalidOverride.status, "unavailable");
+        await writeToolchain(
+          dataRelease,
+          dataLake,
+          "#!/bin/sh\nprintf 'Lean (version 4.37.0, stub)\\n'\n"
+        );
+        const wrongVersion = await diagnose(undefined, root, data);
+        assert.equal(wrongVersion.status, "unavailable");
+        await rm(dataRelease, { recursive: true });
+        const absent = await diagnose(undefined, root, data);
+        assert.equal(absent.status, "unavailable");
+        await symlink(await realpath(managed), dataRelease, "dir");
+        const redirect = await diagnose(undefined, root, data);
+        assert.equal(redirect.status, "unavailable");
         await rename(managed, path.join(releases, "other"));
         await symlink("other", managed, "dir");
         const linked = await diagnose();

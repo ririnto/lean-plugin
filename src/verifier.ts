@@ -11,6 +11,7 @@ import {
   approvedToolchain,
   canonicalSource,
   eligibleRequest,
+  pluginData,
   selectProject,
   withStagedWorkspace
 } from "./workspace.ts";
@@ -306,20 +307,20 @@ export const invalidProject = (requested?: string): Result => ({
 });
 
 const managedToolchain = async () => {
-  const home = homedir();
+  const base = pluginData ?? homedir();
   if (
-    !path.isAbsolute(home) ||
+    !path.isAbsolute(base) ||
     !["darwin", "linux"].includes(process.platform) ||
     !["x64", "arm64"].includes(process.arch)
   ) {
     return null;
   }
-  const root = await realpath(home).catch(() => null);
-  return root === null
+  const root = await realpath(base).catch(() => null);
+  return root === null ||
+    (pluginData !== undefined && (root === "/" || root !== pluginData))
     ? null
     : path.join(
-        root,
-        ".local/share/lean-plugin",
+        pluginData ?? path.join(root, ".local/share/lean-plugin"),
         `lean-${leanVersion}-${process.platform}${process.arch === "arm64" ? "_aarch64" : ""}`
       );
 };
@@ -351,7 +352,7 @@ export const runLean = async (
     return {
       status: "unavailable",
       output:
-        "Managed Lean requires an accessible absolute home directory on Linux or macOS (x64 or arm64)."
+        "Managed Lean requires an accessible absolute home directory or canonical PLUGIN_DATA directory on Linux or macOS (x64 or arm64)."
     };
   }
   const toolchain = path.isAbsolute(directory)
@@ -366,7 +367,7 @@ export const runLean = async (
       status: "unavailable",
       output:
         LEAN_SYSROOT === undefined
-          ? `Install the official ${path.basename(directory)} release under ~/.local/share/lean-plugin or set LEAN_SYSROOT to its absolute unpacked path outside the project.`
+          ? `Install the official ${path.basename(directory)} release under ${pluginData === undefined ? "~/.local/share/lean-plugin" : "PLUGIN_DATA"} or set LEAN_SYSROOT to its absolute unpacked path outside the project.`
           : "Set LEAN_SYSROOT to the absolute path of the unpacked Lean toolchain."
     };
   }

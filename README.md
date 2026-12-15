@@ -55,9 +55,8 @@ If the host cannot set the working directory, pin an approved path with
 
 ### Install Lean once
 
-Download the [official release][release] for the server's Node.js platform
+Choose the [official release][release] for the server's Node.js platform
 and architecture. Check `node -p 'process.platform + " " + process.arch'`.
-Verify the archive's SHA-256 against the release asset digest before unpacking.
 
 | Node.js | Release archive |
 | --- | --- |
@@ -66,21 +65,62 @@ Verify the archive's SHA-256 against the release asset digest before unpacking.
 | darwin x64 | `lean-4.38.0-nightly-2026-12-09-darwin.tar.zst` |
 | darwin arm64 | `lean-4.38.0-nightly-2026-12-09-darwin_aarch64.tar.zst` |
 
-Keep the archive's top-level folder under `~/.local/share/lean-plugin/`.
-For example, run these commands in a trusted download directory on Linux x64
-with Zstandard and tar installed. Skip extraction if already installed.
+Keep the archive's top-level directory directly under the host's storage root.
 
-```sh
-mkdir -p "$HOME/.local/share/lean-plugin"
-zstd -dc lean-4.38.0-nightly-2026-12-09-linux.tar.zst |
-  tar -xf - -C "$HOME/.local/share/lean-plugin"
+- Agent Plugin hosts that supply both `PLUGIN_ROOT` and `PLUGIN_DATA` use
+  `$PLUGIN_DATA/lean-4.38.0-nightly-2026-12-09-linux` on Linux x64.
+  Use the real, absolute data directory. Omit `LEAN_SYSROOT` entirely.
+  The server never retries a missing or invalid installation under home.
+- Direct sessions use `~/.local/share/lean-plugin/` as the storage root.
+  A standalone `PLUGIN_DATA` has no effect on the server.
+
+Keep plugin data separate from projects and under host control. Avoid symlinks.
+To install once, run the following Bash example as the server account with
+GitHub CLI, shasum, Zstandard and tar. For a plugin, export `PLUGIN_DATA` in
+the setup shell with the host's actual data path. For direct sessions, unset
+it. Change `release` to the archive name above without `.tar.zst` for your host.
+
+```bash
+(
+  set -euo pipefail
+  if [[ ${PLUGIN_DATA+x} ]]; then
+    base=$PLUGIN_DATA
+  else
+    [[ $HOME == /* ]]
+    cd -P "$HOME"
+    base=$PWD/.local/share/lean-plugin
+  fi
+  [[ $base == /* && $base != / ]]
+  mkdir -p "$base"
+  cd -P "$base"
+  [[ $PWD == "$base" ]]
+  release=lean-4.38.0-nightly-2026-12-09-linux
+  if [[ -e $release || -L $release ]]; then
+    echo "Already present. Check $release before replacing it." >&2
+    exit 1
+  fi
+  stage=$(mktemp -d .lean.XXXXXXXX)
+  trap 'rm -rf "$stage"' EXIT
+  repo=leanprover/lean4-nightly
+  tag=nightly-2026-12-09
+  asset=$release.tar.zst
+  digest=$(gh api "repos/$repo/releases/tags/$tag" \
+    --jq ".assets[] | select(.name == \"$asset\") | .digest")
+  [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+  gh release download "$tag" -R "$repo" -p "$asset" -D "$stage"
+  printf '%s  %s\n' "${digest#sha256:}" "$stage/$asset" | shasum -a 256 -c -
+  zstd -dc "$stage/$asset" | tar -xf - -C "$stage"
+  mv "$stage/$release" .
+)
 ```
 
-Leave `LEAN_SYSROOT` unset. The server looks only for the exact release
-directory under its home and checks the Lean version in the sandbox.
-Keep this directory under host control, without symlinks. Other versions
-can coexist. The server never runs elan, searches `PATH` for a toolchain,
-or downloads Lean based on a project's `lean-toolchain` file.
+Run one setup at a time. It checks the official asset digest and moves the
+complete release into place. It stops if the destination already exists.
+Keep a working installation. For a partial installation, move just that
+directory aside and rerun. Other versions and plugin state can coexist.
+
+The server checks the Lean version in the sandbox. It never runs elan,
+searches `PATH` for a toolchain, or downloads Lean during a request.
 
 For a custom installation, set `LEAN_SYSROOT` to the absolute path of the
 unpacked release containing `bin/lean` and `bin/lake`. An explicit setting
