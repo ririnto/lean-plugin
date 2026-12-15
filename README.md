@@ -28,7 +28,7 @@ For example, `2026.1.2-1` gives npm and MCP version `4.38.0-2026.1.2.1`.
 1. [Install the pinned Lean nightly once](#install-lean-once) for the
    account running the MCP server. On Linux, install
    Bubblewrap at `/usr/bin/bwrap`. See [macOS setup](docs/macos.md) for native
-   sandbox requirements and a Linux VM option.
+   sandbox requirements.
 2. Prepare a dedicated, approved Lake workspace with `lake-manifest.json` and
    `lakefile.toml` or `lakefile.lean`. Keep tokens, environment files, sockets,
    and unrelated source out of this workspace. Do not use your home directory.
@@ -154,8 +154,8 @@ Pass `project` on each call that needs a different directory. No project
 list is needed. Omission uses the startup default. An invalid selection
 fails the call. Use an ordinary directory with a regular Lake configuration.
 The server rejects project symlinks, home, root and plugin directories.
-A host pin (`LEAN_PLUGIN_PROJECT`) always confines calls to that project,
-including in a VM, even with selection enabled.
+A host pin (`LEAN_PLUGIN_PROJECT`) always confines calls to that project
+even when selection is enabled.
 
 Lake can execute project code. Enable selection only when the host enforces
 tool permissions. A path selects the target. The host must confirm execution
