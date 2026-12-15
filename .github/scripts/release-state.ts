@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
+import timers from "node:timers/promises";
 
 import { assertNewer, releaseVersion } from "../../scripts/release-version.ts";
 import { leanBaseVersion } from "../../src/lean-version.ts";
 
 export const name = "@lean-mcp/lean-mcp";
 export const repository = "https://github.com/ririnto/lean-plugin";
-export const predicateType = "https://slsa.dev/provenance/v1";
+export const registry = "https://registry.npmjs.org";
+const predicateType = "https://slsa.dev/provenance/v1";
 
 export const record = (value: unknown): Record<string, unknown> => {
   assert.ok(
@@ -17,6 +19,71 @@ export const record = (value: unknown): Record<string, unknown> => {
 const records = (value: unknown) => {
   assert.ok(Array.isArray(value));
   return value.map(record);
+};
+
+export const get = async (endpoint: string) =>
+  await fetch(endpoint, {
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000)
+  });
+
+export const waitFor = async <T>(
+  description: string,
+  read: () => Promise<T | false>,
+  remaining = 60
+): Promise<T> => {
+  const result = await read();
+  if (result !== false) {
+    return result;
+  }
+  if (remaining === 1) {
+    throw new Error(
+      `Could not confirm ${description}. Reconcile npm before retrying.`
+    );
+  }
+  console.error(`Waiting for ${description} on npm`);
+  await timers.setTimeout(10_000);
+  return await waitFor(description, read, remaining - 1);
+};
+
+export const checkArtifacts = async (
+  version: string,
+  metadata: unknown,
+  tarball: string,
+  bytes: Buffer
+) => {
+  const url = `${registry}/-/npm/v1/attestations/${name.replace("/", "%2f")}@${version}`;
+  assert.partialDeepStrictEqual(metadata, {
+    url,
+    provenance: { predicateType }
+  });
+  const download = await get(tarball);
+  if (download.status === 404) {
+    return false;
+  }
+  assert.equal(download.status, 200);
+  assert.ok(
+    bytes.equals(Buffer.from(await download.arrayBuffer())),
+    "Registry tarball differs from CI"
+  );
+  const response = await get(url);
+  if (response.status === 404) {
+    return false;
+  }
+  assert.equal(response.status, 200);
+  const proofs = records(record(await response.json()).attestations);
+  for (const proof of proofs) {
+    const { payload } = record(record(proof.bundle).dsseEnvelope);
+    assert.ok(typeof proof.predicateType === "string" && proof.predicateType);
+    assert.ok(typeof payload === "string" && payload);
+  }
+  assert.equal(
+    proofs.filter((proof) => proof.predicateType === predicateType).length,
+    1,
+    "Expected one npm provenance attestation"
+  );
+  return true;
 };
 
 export const checkRegistry = (

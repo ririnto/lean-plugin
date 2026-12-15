@@ -5,18 +5,20 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { mkdtempDisposable } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 
 import { releaseVersion } from "../../scripts/release-version.ts";
 import {
+  checkArtifacts,
   checkProvenance,
   checkRegistry,
+  get,
   name,
-  predicateType,
   record,
+  registry,
   repository,
-  submissionAttempt
+  submissionAttempt,
+  waitFor
 } from "./release-state.ts";
 
 const {
@@ -30,7 +32,6 @@ const {
 } = process.env;
 const { version, toolsTag } = releaseVersion(tag);
 const holding = `holding-${version}`;
-const registry = "https://registry.npmjs.org";
 const url = `${registry}/${name}`;
 const tarball = `${url}/-/lean-mcp-${version}.tgz`;
 assert.equal(process.env.GITHUB_REF, `refs/tags/${tag}`);
@@ -55,32 +56,6 @@ assert.partialDeepStrictEqual(manifest, {
 });
 assert.deepEqual(manifest.bin, { "lean-mcp": "dist/server.js" });
 assert.equal(manifest.publishConfig, undefined);
-
-const get = async (endpoint: string) =>
-  await fetch(endpoint, {
-    cache: "no-store",
-    redirect: "error",
-    signal: AbortSignal.timeout(15_000)
-  });
-
-const waitFor = async <T>(
-  description: string,
-  read: () => Promise<T | false>,
-  remaining = 60
-): Promise<T> => {
-  const result = await read();
-  if (result !== false) {
-    return result;
-  }
-  if (remaining === 1) {
-    throw new Error(
-      `Could not confirm ${description}. Reconcile npm before retrying.`
-    );
-  }
-  console.error(`Waiting for ${description} on npm`);
-  await setTimeout(10_000);
-  return await waitFor(description, read, remaining - 1);
-};
 
 const readTags = async () => {
   const response = await get(
@@ -144,26 +119,12 @@ const verify = async () => {
     assert.deepEqual(published.dependencies, manifest.dependencies);
     assert.deepEqual(published.bin, manifest.bin);
     assert.deepEqual(published.engines, manifest.engines);
+    const { attestations } = record(published.dist);
     const tags = await readTags();
-    if (
-      record(published.dist).attestations === undefined ||
-      tags[holding] === undefined
-    ) {
+    if (attestations === undefined || tags[holding] === undefined) {
       return false;
     }
-    assert.partialDeepStrictEqual(published.dist, {
-      attestations: { provenance: { predicateType } }
-    });
-    const download = await get(tarball);
-    if (download.status === 404) {
-      return false;
-    }
-    assert.equal(download.status, 200);
-    assert.ok(
-      bytes.equals(Buffer.from(await download.arrayBuffer())),
-      "Registry tarball differs from CI"
-    );
-    return true;
+    return await checkArtifacts(version, attestations, tarball, bytes);
   });
   const aliases = await registryState();
   if (GITHUB_RUN_ATTEMPT === SUBMIT_ATTEMPT) {
