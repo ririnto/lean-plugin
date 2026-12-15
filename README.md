@@ -25,8 +25,8 @@ For example, `2026.1.2-1` gives npm and MCP version `4.38.0-2026.1.2.1`.
 
 ## Configure the server
 
-1. Install the [pinned official Lean nightly][release] for the server OS. Use
-   the unpacked release directory, not an elan shim. On Linux, install
+1. [Install the pinned Lean nightly once](#install-lean-once) for the
+   account running the MCP server. On Linux, install
    Bubblewrap at `/usr/bin/bwrap`. See [macOS setup](docs/macos.md) for native
    sandbox requirements and a Linux VM option.
 2. Prepare a dedicated, approved Lake workspace with `lake-manifest.json` and
@@ -35,9 +35,8 @@ For example, `2026.1.2-1` gives npm and MCP version `4.38.0-2026.1.2.1`.
 3. With Node.js 24 or later, run `npm install @lean-mcp/lean-mcp` outside the Lake
    workspace. Set your MCP client's command to the absolute path of
    `node_modules/.bin/lean-mcp`.
-   Set the server's working directory to the approved Lake project root and
-   `LEAN_SYSROOT` to the absolute path of the unpacked toolchain. Keep the
-   two directories separate, with neither inside the other.
+   Set the server's working directory to the approved Lake project root.
+   Keep the project and toolchain separate, with neither inside the other.
 4. Set `NODE_USE_SYSTEM_CA` to `"1"` in the MCP server environment before
    launching Node or npx. [Node.js 24.6.0 or later][system-ca] adds system
    certificates to its trusted roots for that process. This also covers
@@ -53,6 +52,40 @@ Some [Agent Plugin hosts][plugin-cwd] launch stdio servers in `PLUGIN_ROOT`.
 The server rejects that directory and its children as projects.
 If the host cannot set the working directory, pin an approved path with
 `LEAN_PLUGIN_PROJECT` or enable caller selection as shown below.
+
+### Install Lean once
+
+Download the [official release][release] for the server's Node.js platform
+and architecture. Check `node -p 'process.platform + " " + process.arch'`.
+Verify the archive's SHA-256 against the release asset digest before unpacking.
+
+| Node.js | Release archive |
+| --- | --- |
+| linux x64 | `lean-4.38.0-nightly-2026-12-09-linux.tar.zst` |
+| linux arm64 | `lean-4.38.0-nightly-2026-12-09-linux_aarch64.tar.zst` |
+| darwin x64 | `lean-4.38.0-nightly-2026-12-09-darwin.tar.zst` |
+| darwin arm64 | `lean-4.38.0-nightly-2026-12-09-darwin_aarch64.tar.zst` |
+
+Keep the archive's top-level folder under `~/.local/share/lean-plugin/`.
+For example, run these commands in a trusted download directory on Linux x64
+with Zstandard and tar installed. Skip extraction if already installed.
+
+```sh
+mkdir -p "$HOME/.local/share/lean-plugin"
+zstd -dc lean-4.38.0-nightly-2026-12-09-linux.tar.zst |
+  tar -xf - -C "$HOME/.local/share/lean-plugin"
+```
+
+Leave `LEAN_SYSROOT` unset. The server looks only for the exact release
+directory under its home and checks the Lean version in the sandbox.
+Keep this directory under host control, without symlinks. Other versions
+can coexist. The server never runs elan, searches `PATH` for a toolchain,
+or downloads Lean based on a project's `lean-toolchain` file.
+
+For a custom installation, set `LEAN_SYSROOT` to the absolute path of the
+unpacked release containing `bin/lean` and `bin/lake`. An explicit setting
+always wins. Empty, relative, missing or incompatible overrides fail the
+check without trying another installation.
 
 ### Select a project for one call
 
@@ -101,7 +134,7 @@ npm install @lean-mcp/lean-mcp @modelcontextprotocol/client
 npm pkg set 'scripts.verify-lean=node lean-client.mjs'
 ```
 
-Replace both path placeholders with absolute paths.
+Replace the workspace placeholder with an absolute path.
 Save the example as `lean-client.mjs` in the local npm package.
 
 ```js
@@ -116,8 +149,7 @@ try {
       command: "lean-mcp",
       cwd: "<approved Lake workspace root>",
       env: {
-        NODE_USE_SYSTEM_CA: "1",
-        LEAN_SYSROOT: "<unpacked Lean nightly root>"
+        NODE_USE_SYSTEM_CA: "1"
       }
     })
   );
@@ -244,6 +276,7 @@ From the repository root, run `pnpm run check` for Markdownlint, TypeScript,
 Ultracite, and tests. The tests run in temporary Lake workspaces.
 To verify your own package, use [`lean_verify`](#tools).
 
+The source test suite uses an explicit toolchain for reproducible checks.
 Proof tests skip if `LEAN_SYSROOT` is unset or Linux cannot start Bubblewrap.
 The suite can still pass. For the host checks in `.github/workflows/check.yaml`,
 set `LEAN_SYSROOT` to the absolute path of the

@@ -1,4 +1,5 @@
 import { realpath } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 
 import type { Diagnostics } from "./diagnostics.ts";
@@ -304,6 +305,25 @@ export const invalidProject = (requested?: string): Result => ({
     "Choose an absolute, host-approved Lake project with a regular lakefile.lean or lakefile.toml. Supply project when the server has no usable default. Home, root and plugin directories cannot serve as defaults."
 });
 
+const managedToolchain = async () => {
+  const home = homedir();
+  if (
+    !path.isAbsolute(home) ||
+    !["darwin", "linux"].includes(process.platform) ||
+    !["x64", "arm64"].includes(process.arch)
+  ) {
+    return null;
+  }
+  const root = await realpath(home).catch(() => null);
+  return root === null
+    ? null
+    : path.join(
+        root,
+        ".local/share/lean-plugin",
+        `lean-${leanVersion}-${process.platform}${process.arch === "arm64" ? "_aarch64" : ""}`
+      );
+};
+
 export const runLean = async (
   operation: Operation,
   signal: AbortSignal
@@ -325,17 +345,32 @@ export const runLean = async (
   if (operation.kind === "diagnostics" && source === null) {
     return invalidSource;
   }
-  const { LEAN_SYSROOT = "" } = process.env;
-  if (!path.isAbsolute(LEAN_SYSROOT)) {
+  const { LEAN_SYSROOT } = process.env;
+  const directory = LEAN_SYSROOT ?? (await managedToolchain());
+  if (directory === null) {
     return {
       status: "unavailable",
       output:
-        "Set LEAN_SYSROOT to the absolute path of the unpacked Lean toolchain."
+        "Managed Lean requires an accessible absolute home directory on Linux or macOS (x64 or arm64)."
+    };
+  }
+  const toolchain = path.isAbsolute(directory)
+    ? await approvedToolchain(project, directory).catch(() => null)
+    : null;
+  signal.throwIfAborted();
+  if (
+    toolchain === null ||
+    (LEAN_SYSROOT === undefined && toolchain !== directory)
+  ) {
+    return {
+      status: "unavailable",
+      output:
+        LEAN_SYSROOT === undefined
+          ? `Install the official ${path.basename(directory)} release under ~/.local/share/lean-plugin or set LEAN_SYSROOT to its absolute unpacked path outside the project.`
+          : "Set LEAN_SYSROOT to the absolute path of the unpacked Lean toolchain."
     };
   }
   try {
-    const toolchain = await approvedToolchain(project, LEAN_SYSROOT);
-    signal.throwIfAborted();
     const result = await checkApproved(project, toolchain, source, signal);
     signal.throwIfAborted();
     return { ...result, project };

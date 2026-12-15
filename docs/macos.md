@@ -5,14 +5,16 @@
 Run the installed `lean-mcp` executable directly on the Mac.
 Set the server working directory to a dedicated, approved Lake project.
 In the [MCP server environment](../README.md#configure-the-server), set
-`NODE_USE_SYSTEM_CA` to `"1"` for Node.js 24.6.0 or later and `LEAN_SYSROOT`
-to the unpacked official macOS `nightly-2026-12-09`.
+`NODE_USE_SYSTEM_CA` to `"1"` for Node.js 24.6.0 or later.
+[Install Lean once](../README.md#install-lean-once) under
+`~/.local/share/lean-plugin/` and leave `LEAN_SYSROOT` unset.
 If the host cannot set the working directory, use an absolute
 `LEAN_PLUGIN_PROJECT` override.
 For Apple silicon, use `lean-4.38.0-nightly-2026-12-09-darwin_aarch64.tar.zst`.
-Use absolute paths; an elan shim is not an unpacked toolchain. If upgrading,
-use `LEAN_SYSROOT` in place of the previous plugin-specific toolchain setting
-in both native and VM configurations.
+For example, the extracted directory for native Apple silicon Node.js is
+`~/.local/share/lean-plugin/lean-4.38.0-nightly-2026-12-09-darwin_aarch64`.
+If you already set `LEAN_SYSROOT` to the absolute path of this release
+elsewhere, keep that override.
 
 The [diagnostics tool](../README.md#tools) uses native `lake lean` under
 `/usr/bin/sandbox-exec` without network access. Apple deprecates `sandbox-exec`;
