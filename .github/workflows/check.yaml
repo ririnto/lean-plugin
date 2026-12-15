@@ -93,7 +93,7 @@ jobs:
           path: ${{ runner.temp }}/lean-mcp-lean-mcp.tgz
           if-no-files-found: error
 
-  macos-consumer:
+  macos-proof:
     runs-on: macos-15
     timeout-minutes: 15
     steps:

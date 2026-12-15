@@ -14,7 +14,7 @@ permission. It uses Node.js 24.24.0 and npm 11.21.3 without an npm token.
 2. Merge the matching package version through review. Push the new tag at
    the current main commit when authorized. Keep main and the tag unchanged
    until verification finishes.
-3. Confirm that the Linux proof and macOS consumer jobs both pass.
+3. Confirm that the `linux-proof` and `macos-proof` jobs both pass.
    Linux supplies the single platform-neutral tarball. The read-only preflight
    checks the upload against the successful job and compares its contents
    byte for byte with a clean pack of the same commit.

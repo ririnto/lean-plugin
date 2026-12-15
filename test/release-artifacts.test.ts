@@ -19,7 +19,7 @@ const linux = {
   started_at: "2026-12-15T01:07:08Z",
   completed_at: "2026-12-15T01:10:40Z"
 };
-const macos = { ...linux, name: "check / macos-consumer" };
+const macos = { ...linux, name: "check / macos-proof" };
 const upload = {
   id: 16_831_690_745,
   name: "lean-mcp-lean-mcp",
@@ -99,6 +99,22 @@ await test("publishes the Linux upload from the latest successful check jobs acr
   );
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, `id=${replacement.id}\ndigest=${digest}\n`);
+});
+
+await test("a macOS-only retry keeps the successful Linux upload", () => {
+  const result = gate(
+    [
+      jobsPage(
+        linux,
+        { ...macos, conclusion: "failure" },
+        { ...retry, name: macos.name }
+      ),
+      artifactsPage(upload)
+    ],
+    2
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, `id=${upload.id}\ndigest=${digest}\n`);
 });
 
 await test("reuses a successful Linux upload when a rerun mirrors the job", () => {

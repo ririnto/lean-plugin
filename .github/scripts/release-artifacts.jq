@@ -17,7 +17,7 @@ def successful_history($name):
 
 inventory("jobs") as $jobs
 | ($jobs | successful_history("check / linux-proof")) as $linux
-| ($jobs | successful_history("check / macos-consumer")) as $macos
+| ($jobs | successful_history("check / macos-proof")) as $macos
 | inventory("artifacts")
 | if (map(.id) | unique | length) != length
     or any(.name != "lean-mcp-lean-mcp"
