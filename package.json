@@ -13,8 +13,7 @@
   "files": [
     "dist/",
     "assets/verification.html",
-    "docs/macos.md",
-    "examples/lean-mcp.yaml"
+    "docs/macos.md"
   ],
   "type": "module",
   "scripts": {
