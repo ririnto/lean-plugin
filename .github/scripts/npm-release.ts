@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { hash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { hash, X509Certificate } from "node:crypto";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtempDisposable } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -22,6 +22,7 @@ import {
 } from "./release-state.ts";
 
 const {
+  GITHUB_OUTPUT,
   GITHUB_REF_NAME: tag = "",
   GITHUB_RUN_ATTEMPT,
   GITHUB_RUN_ID = "",
@@ -31,7 +32,6 @@ const {
   TARBALL
 } = process.env;
 const { version, toolsTag } = releaseVersion(tag);
-const holding = `holding-${version}`;
 const url = `${registry}/${name}`;
 const tarball = `${url}/-/lean-mcp-${version}.tgz`;
 assert.equal(process.env.GITHUB_REF, `refs/tags/${tag}`);
@@ -55,7 +55,29 @@ assert.partialDeepStrictEqual(manifest, {
   type: "module"
 });
 assert.deepEqual(manifest.bin, { "lean-mcp": "dist/server.js" });
-assert.equal(manifest.publishConfig, undefined);
+const excludedFields = [
+  "publishConfig",
+  "tag",
+  "os",
+  "cpu",
+  "libc",
+  "private",
+  "optionalDependencies",
+  "peerDependencies",
+  "bundledDependencies",
+  "bundleDependencies"
+];
+for (const key of excludedFields) {
+  assert.equal(manifest[key], undefined, `Unexpected package field ${key}`);
+}
+const dependencies = record(manifest.dependencies);
+assert.deepEqual(Object.keys(dependencies).toSorted(), [
+  "@modelcontextprotocol/server",
+  "zod"
+]);
+for (const spec of Object.values(dependencies)) {
+  assert.ok(typeof spec === "string" && /^\^\d+\.\d+\.\d+$/u.test(spec));
+}
 
 const readTags = async () => {
   const response = await get(
@@ -91,16 +113,21 @@ const plan = async () => {
     current
   );
   if (attempt === current) {
-    await registryState(true);
+    const previous = await registryState(true);
     const exact = await get(`${url}/${version}`);
     assert.equal(exact.status, 404, "Expected an unpublished version");
     assert.equal(await exact.json(), `version not found: ${version}`);
+    console.log(`previous=${JSON.stringify(previous)}`);
   }
   console.log(`attempt=${attempt}`);
 };
 
 const verify = async () => {
   assert.ok(SUBMIT_ATTEMPT && GITHUB_RUN_ID && GITHUB_SHA);
+  const previous =
+    GITHUB_RUN_ATTEMPT === SUBMIT_ATTEMPT
+      ? record(JSON.parse(process.env.PREVIOUS_TAGS ?? ""))
+      : undefined;
   await waitFor(`${name}@${version}`, async () => {
     const exact = await get(`${url}/${version}`);
     if (exact.status === 404) {
@@ -116,20 +143,32 @@ const verify = async () => {
       repository: manifest.repository,
       dist: { tarball, integrity, shasum: hash("sha1", bytes) }
     });
+    for (const key of excludedFields) {
+      assert.equal(
+        published[key],
+        undefined,
+        `Unexpected registry field ${key}`
+      );
+    }
     assert.deepEqual(published.dependencies, manifest.dependencies);
     assert.deepEqual(published.bin, manifest.bin);
     assert.deepEqual(published.engines, manifest.engines);
     const { attestations } = record(published.dist);
     const tags = await readTags();
-    if (attestations === undefined || tags[holding] === undefined) {
+    if (tags[toolsTag] !== version) {
+      if (previous !== undefined) {
+        assert.deepEqual(tags, previous, "Unexpected concurrent tag change");
+      }
+      return false;
+    }
+    if (attestations === undefined) {
       return false;
     }
     return await checkArtifacts(version, attestations, tarball, bytes);
   });
   const aliases = await registryState();
-  if (GITHUB_RUN_ATTEMPT === SUBMIT_ATTEMPT) {
-    assert.notEqual(aliases[toolsTag], version);
-    assert.notEqual(aliases.latest, version);
+  if (previous !== undefined) {
+    assert.deepEqual(aliases, { ...previous, [toolsTag]: version });
   }
   await using directory = await mkdtempDisposable(
     path.join(tmpdir(), "lean-release-")
@@ -147,7 +186,7 @@ const verify = async () => {
     ],
     { cwd: directory.path, stdio: "inherit" }
   );
-  checkProvenance(
+  const certificate = checkProvenance(
     JSON.parse(
       execFileSync(
         "npm",
@@ -167,39 +206,22 @@ const verify = async () => {
     GITHUB_RUN_ID,
     SUBMIT_ATTEMPT
   );
+  assert.equal(
+    new X509Certificate(certificate).subjectAltName,
+    `URI:${repository}/.github/workflows/publish.yaml@refs/tags/${tag}`
+  );
+  assert.ok(GITHUB_OUTPUT !== undefined);
+  appendFileSync(GITHUB_OUTPUT, `tags=${JSON.stringify(aliases)}\n`);
   console.log(`Verified ${name}@${version} ${integrity} from ${GITHUB_SHA}`);
 };
 
-const promote = async (alias: string) => {
-  const tags = await registryState();
-  if (alias === "latest") {
-    assert.equal(tags[toolsTag], version);
-  }
-  if (tags[alias] !== version) {
-    execFileSync(
-      "npm",
-      [
-        "dist-tag",
-        "add",
-        `${name}@${version}`,
-        alias,
-        `--registry=${registry}`,
-        "--fetch-retries=0"
-      ],
-      { stdio: "inherit" }
-    );
-  }
+const confirmAlias = async (alias: string, tags: Record<string, unknown>) => {
   await waitFor(
     alias,
     async () => {
       const current = await readTags();
-      assert.equal(current[holding], version);
-      if (current[alias] !== version) {
-        assert.equal(
-          current[alias],
-          tags[alias],
-          "Unexpected concurrent tag change"
-        );
+      if (!isDeepStrictEqual(current, { ...tags, [alias]: version })) {
+        assert.deepEqual(current, tags, "Unexpected concurrent tag change");
         return false;
       }
       const response = await get(`${url}/${alias}`);
@@ -209,7 +231,9 @@ const promote = async (alias: string) => {
       assert.equal(response.status, 200);
       const published = record(await response.json());
       if (published.version !== version) {
-        assert.equal(published.version, tags[alias]);
+        if (tags[alias] !== version) {
+          assert.equal(published.version, tags[alias]);
+        }
         return false;
       }
       assert.partialDeepStrictEqual(published, { name, dist: { integrity } });
@@ -230,12 +254,26 @@ switch (process.argv[2]) {
     break;
   }
   case "promote": {
-    await promote(toolsTag);
-    await promote("latest");
-    assert.partialDeepStrictEqual(await registryState(), {
-      [toolsTag]: version,
-      latest: version
-    });
+    const tags = record(JSON.parse(process.env.VERIFIED_TAGS ?? ""));
+    assert.deepEqual(await registryState(), tags);
+    await confirmAlias(toolsTag, tags);
+    if (tags.latest !== version) {
+      assert.deepEqual(await registryState(), tags);
+      execFileSync(
+        "npm",
+        [
+          "dist-tag",
+          "add",
+          `${name}@${version}`,
+          "latest",
+          `--registry=${registry}`,
+          "--fetch-retries=0"
+        ],
+        { stdio: "inherit" }
+      );
+    }
+    await confirmAlias("latest", tags);
+    assert.deepEqual(await registryState(), { ...tags, latest: version });
     break;
   }
   default: {
