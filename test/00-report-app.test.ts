@@ -61,6 +61,10 @@ await test(
           subtest,
           { serverTools: false }
         );
+        await host.send({
+          method: "ui/notifications/tool-input",
+          params: { arguments: { project: "/srv/Lean" } }
+        });
         const disabled = await verify.isDisabled();
         await verify.dispatchEvent("click");
         await host.send({ id: "ping", method: "ping" });
@@ -244,6 +248,169 @@ await test(
           params: { arguments: { project: "" } }
         });
         assert.ok(await verify.isDisabled());
+      }
+    );
+    await scenario(
+      "wraps the exact path and verifies the edited value only on keyboard activation",
+      async (subtest) => {
+        const { frame, page, host, trace, verify, waitForStatus } = await open(
+          subtest,
+          { autoClick: false }
+        );
+        const field = frame.getByRole("textbox", {
+          name: "Project path (optional)"
+        });
+        const initial = "/srv/A";
+        const project = `/srv/공백  예제/${"LongName".repeat(20)}/끝 `;
+        await host.send({
+          method: "ui/notifications/tool-input",
+          params: { arguments: { project: initial } }
+        });
+        assert.equal(await field.inputValue(), initial);
+        await field.fill(project);
+        await host.send({
+          method: "ui/notifications/tool-result",
+          params: { structuredContent: { project: initial } }
+        });
+        assert.equal(await field.inputValue(), project);
+        const preview = frame.locator("#project");
+        assert.equal(await preview.textContent(), `Project: ${project}`);
+        await page.addStyleTag({ content: "iframe { width: 320px; }" });
+        assert.equal(
+          await preview.evaluate(
+            "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+          ),
+          true
+        );
+        await field.press("Tab");
+        assert.equal(await verify.and(frame.locator(":focus")).count(), 1);
+        assert.equal(await trace.getAttribute("data-calls"), "0");
+        await page.keyboard.press("Enter");
+        await host.send({ id: "ping", method: "ping" });
+        assert.deepEqual(
+          JSON.parse((await trace.getAttribute("data-params")) ?? "null"),
+          { name: "lean_verify", arguments: { project } }
+        );
+        assert.ok(!(await field.isEditable()));
+        await host.send({
+          result: {
+            content: [],
+            structuredContent: { project, status: "passed", output: "ok" }
+          }
+        });
+        await waitForStatus("Verification passed.");
+        await field.fill("/srv/B");
+        assert.ok(await frame.locator("pre").isHidden());
+        assert.equal(await trace.getAttribute("data-calls"), "1");
+      }
+    );
+    await scenario(
+      "never submits a cleared or invalid path as the default",
+      async (subtest) => {
+        const { frame, host, trace, verify, waitForStatus } = await open(
+          subtest,
+          { autoClick: false, hasTouch: true }
+        );
+        const field = frame.getByLabel("Project path (optional)");
+        await host.send({
+          method: "ui/notifications/tool-result",
+          params: { structuredContent: { project: "/srv/A" } }
+        });
+        await field.fill("");
+        assert.ok(await verify.isDisabled());
+        await verify.dispatchEvent("click");
+        await field.fill("/a/../b");
+        assert.ok(await verify.isDisabled());
+        await verify.dispatchEvent("click");
+        await host.send({ id: "ping", method: "ping" });
+        assert.equal(await trace.getAttribute("data-calls"), "0");
+        const project = "/srv/Not approved";
+        await field.fill(project);
+        const target = await verify.boundingBox();
+        assert.ok(target && target.height >= 44 && target.width >= 44);
+        await verify.tap();
+        await host.send({ id: "ping", method: "ping" });
+        assert.deepEqual(
+          JSON.parse((await trace.getAttribute("data-params")) ?? "null"),
+          { name: "lean_verify", arguments: { project } }
+        );
+        await host.send({
+          result: {
+            isError: true,
+            content: [],
+            structuredContent: { status: "invalid_input", output: "Denied" }
+          }
+        });
+        await waitForStatus("Verification invalid_input.");
+        assert.equal(await field.inputValue(), project);
+        await field.fill("");
+        assert.ok(await verify.isDisabled());
+        assert.equal(await trace.getAttribute("data-calls"), "1");
+      }
+    );
+    await scenario(
+      "binds canonical results to the submitted path without guessing aliases",
+      async (subtest) => {
+        const { frame, host, verify, waitForStatus } = await open(subtest, {
+          autoClick: false
+        });
+        const requested = "/tmp/Lean";
+        const canonical = "/private/tmp/Lean";
+        const field = frame.getByLabel("Project path (optional)");
+        await field.fill(requested);
+        await host.send({
+          method: "ui/notifications/tool-input",
+          params: { arguments: { project: "/srv/late" } }
+        });
+        assert.equal(await field.inputValue(), requested);
+        const result = {
+          content: [],
+          structuredContent: {
+            project: canonical,
+            status: "passed",
+            output: "ok"
+          }
+        };
+        await verify.click();
+        await host.send({ id: "ping", method: "ping" });
+        await host.send({ result });
+        await waitForStatus("The verification request could not be completed.");
+        assert.equal(
+          await frame.locator("pre").textContent(),
+          "The result does not match the selected project."
+        );
+        await verify.click();
+        await host.send({ id: "ping", method: "ping" });
+        await host.send({
+          result: {
+            ...result,
+            _meta: { "lean-mcp/project": { requested, canonical } }
+          }
+        });
+        await waitForStatus("Verification passed.");
+        assert.equal(
+          await frame.locator("pre").textContent(),
+          `Project: ${canonical}\nok`
+        );
+      }
+    );
+    await scenario(
+      "a cancelled opener cannot be revived by a late prefill or response",
+      async (subtest) => {
+        const { host, frame, verify, waitForStatus } = await open(subtest);
+        await host.send({
+          method: "ui/notifications/tool-cancelled",
+          params: { reason: "Cancelled" }
+        });
+        await host.send({
+          method: "ui/notifications/tool-result",
+          params: { structuredContent: { project: "/srv/A" } }
+        });
+        await host.send(passed);
+        await host.send({ id: "ping", method: "ping" });
+        await waitForStatus("Reopen the report");
+        assert.ok(await verify.isDisabled());
+        assert.ok(await frame.locator("pre").isHidden());
       }
     );
     await scenario(

@@ -470,12 +470,18 @@ await test(
               "#!/bin/sh\ncat /project/Fixture.lean\n"
             )
           });
+          const requested = `${second}/.`;
           const selected = await session.callTool({
             name: "lean_verify",
-            arguments: { project: second }
+            arguments: { project: requested }
+          });
+          const canonical = await realpath(second);
+          assert.deepEqual(selected._meta?.["lean-mcp/project"], {
+            requested,
+            canonical
           });
           assert.deepEqual(selected.structuredContent, {
-            project: await realpath(second),
+            project: canonical,
             status: "passed",
             output: "example : False := sorry"
           });

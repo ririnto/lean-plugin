@@ -222,12 +222,16 @@ its imports, toolchain, current workspace, or the other inputs Lean reads.
 On Linux or macOS, open **Lean verification** in a thread to see the report.
 The MCP Apps host must support thread entrypoints.
 Its initialization response must include the `serverTools` capability.
-Select **Verify** to run `lean_verify` and see its status and output in that tab.
-The report starts idle. The host can forward the project via
-`ui/notifications/tool-input` or `ui/notifications/tool-result`.
-Check the displayed project before selecting
-**Verify**. If the host does not forward the selection, use a direct
-`lean_verify` call with the approved path.
+Enter an approved absolute server path in **Project path (optional)**.
+The host can prefill it via `ui/notifications/tool-input` or
+`ui/notifications/tool-result`. Review the full path, then select **Verify**
+to run `lean_verify`. Typing a path does not grant permission or start a check.
+The [project selection rules](#select-a-project-for-one-call) still apply.
+
+Leave an initially blank field untouched to use the server's startup project.
+If you clear a selection, enter a path again or reopen without a selection
+to use the default. The report discards results for a different project.
+When the server resolves an alias, the result shows the canonical path.
 
 Select **Stop waiting** to stop the report from waiting for a response.
 The server check may continue running.

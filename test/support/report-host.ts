@@ -76,6 +76,10 @@ export const startReportHost = async (cleanup: AsyncDisposableStack) => {
 
 type HostEvent =
   | {
+      readonly method: "ui/notifications/tool-cancelled";
+      readonly params: { readonly reason: string };
+    }
+  | {
       readonly method: "ui/notifications/tool-result";
       readonly params: {
         readonly isError?: boolean;
@@ -101,6 +105,12 @@ type HostEvent =
           readonly text: string;
         }[];
         readonly isError?: boolean;
+        readonly _meta?: {
+          readonly "lean-mcp/project": {
+            readonly requested: string;
+            readonly canonical: string;
+          };
+        };
         readonly structuredContent?: {
           readonly project?: string;
           readonly status: string;
@@ -116,16 +126,18 @@ export const openReport = async (
   {
     colorScheme = "light",
     hostTheme = null,
+    hasTouch = false,
     autoClick = true,
     serverTools = true
   }: {
     colorScheme?: "light" | "dark";
     hostTheme?: "light" | "dark" | null;
+    hasTouch?: boolean;
     autoClick?: boolean;
     serverTools?: boolean;
   } = {}
 ) => {
-  const context = await browser.newContext({ colorScheme });
+  const context = await browser.newContext({ colorScheme, hasTouch });
   subtest.after(async () => {
     await context.close();
   });
