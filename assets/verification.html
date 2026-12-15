@@ -13,10 +13,60 @@
       }
       body {
         font:
-          1rem system-ui,
+          1rem/1.4 system-ui,
           sans-serif;
-        margin: 0;
+        margin: 0 auto;
+        max-width: 42rem;
         padding: 1rem;
+        overflow-wrap: anywhere;
+      }
+      h1 {
+        font-size: 1.25rem;
+        margin: 0;
+      }
+      p {
+        margin: 0.5rem 0 0.75rem;
+      }
+      label {
+        font-weight: 600;
+      }
+      textarea {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 44px;
+        margin-top: 0.375rem;
+        padding: 0.5rem;
+        border: 1px solid GrayText;
+        border-radius: 0.5rem;
+        font: inherit;
+        resize: vertical;
+        overflow-wrap: anywhere;
+      }
+      textarea[aria-invalid="true"] {
+        border-color: light-dark(#ac291f, #ff9c8e);
+      }
+      button {
+        min-height: 44px;
+        padding: 0.5rem 1rem;
+        border: 1px solid GrayText;
+        border-radius: 0.5rem;
+        font: inherit;
+        font-weight: 600;
+      }
+      button:enabled {
+        cursor: pointer;
+        background: light-dark(#185b47, #97e4c6);
+        color: light-dark(white, #102d23);
+        border-color: transparent;
+      }
+      :focus-visible {
+        outline: 2px solid Highlight;
+        outline-offset: 2px;
+      }
+      #project {
+        font-size: 0.9375rem;
+        white-space: break-spaces;
       }
       pre {
         white-space: pre-wrap;
@@ -28,7 +78,19 @@
     <main>
       <h1>Lean verification</h1>
       <p>Verify only projects you trust. Lake can run project code.</p>
-      <p id="project">Using the server default project.</p>
+      <label for="project-path">Project path (optional)</label>
+      <textarea
+        id="project-path"
+        aria-describedby="project"
+        autocomplete="off"
+        autocapitalize="none"
+        autocorrect="off"
+        spellcheck="false"
+        rows="2"
+        placeholder="/path/to/approved/project"
+        disabled
+      ></textarea>
+      <p id="project">Leave blank to use the server default, if available.</p>
       <p id="status" role="status" tabindex="-1">
         Waiting for the MCP Apps host…
       </p>
@@ -38,15 +100,17 @@
     </main>
     <script>
       const status = document.getElementById("status");
+      const field = document.getElementById("project-path");
+      const preview = document.getElementById("project");
       const button = document.getElementById("verify");
       const stop = document.getElementById("stop");
       const output = document.getElementById("output");
       let project;
+      let prefill;
       let nextId = 1;
       let targetOrigin = "*";
       let connection = "connecting";
       let pending = null;
-      let abandoned = false;
 
       const isRecord = (value) =>
         value !== null && typeof value === "object" && !Array.isArray(value);
@@ -63,6 +127,73 @@
         output.textContent = details;
         output.hidden = details === "";
       };
+      const validPath = (value) => {
+        if (
+          typeof value !== "string" ||
+          !value.startsWith("/") ||
+          /[\r\n\0]/u.test(value)
+        ) {
+          return false;
+        }
+        const parts = value.split("/");
+        return (
+          !parts.includes("..") &&
+          parts.some((part) => part !== "" && part !== ".")
+        );
+      };
+      const matchesProject = (submitted, report, result) => {
+        const alias = result._meta?.["lean-mcp/project"];
+        if (report.project === undefined) {
+          return (
+            alias === undefined &&
+            (submitted === undefined ||
+              (result.isError === true &&
+                (report.status === "invalid_input" ||
+                  report.status === "unavailable")))
+          );
+        }
+        if (!validPath(report.project)) return false;
+        if (alias !== undefined) {
+          return (
+            submitted !== undefined &&
+            alias?.requested === submitted &&
+            alias.canonical === report.project
+          );
+        }
+        return submitted === undefined || report.project === submitted;
+      };
+      const abandon = (message) => {
+        field.disabled = true;
+        button.disabled = true;
+        stop.hidden = true;
+        pending?.reject(new Error(message));
+        show(message);
+        status.focus();
+      };
+      const reopen = () =>
+        abandon("Reopen the report with an approved absolute project path.");
+      const selectProject = () => {
+        project = field.value;
+        const valid = validPath(project);
+        field.setAttribute("aria-invalid", String(!valid));
+        button.disabled = !valid;
+        preview.textContent = valid
+          ? `Project: ${project}`
+          : "Enter an absolute path without line breaks or .. segments.";
+        show(
+          valid
+            ? "Check this path before you verify."
+            : "Enter a project path or reopen the report to use the default."
+        );
+      };
+      field.addEventListener("input", () => {
+        if (field.disabled) return;
+        if (pending) {
+          reopen();
+          return;
+        }
+        selectProject();
+      });
       const request = ({ method, params, origin, timeout = null }) =>
         new Promise((resolve, reject) => {
           if (pending) {
@@ -126,8 +257,10 @@
           }
         } else if (
           connection === "ready" &&
+          !field.disabled &&
           (data.method === "ui/notifications/tool-input" ||
-            data.method === "ui/notifications/tool-result")
+            data.method === "ui/notifications/tool-result" ||
+            data.method === "ui/notifications/tool-cancelled")
         ) {
           const input = data.method === "ui/notifications/tool-input";
           const args = input
@@ -135,29 +268,22 @@
             : data.params?.structuredContent;
           const selected = args?.project;
           if (
+            data.method === "ui/notifications/tool-cancelled" ||
             !isRecord(data.params) ||
             data.params.isError === true ||
             (!isRecord(args) && !(input && args === undefined)) ||
-            (selected !== undefined &&
-              (typeof selected !== "string" || !selected.startsWith("/"))) ||
-            (pending && selected !== project) ||
-            (!input && project !== undefined && selected !== project)
+            (selected !== undefined && !validPath(selected)) ||
+            (prefill !== undefined && selected !== prefill) ||
+            (pending && selected !== project && selected !== prefill)
           ) {
-            button.disabled = true;
-            abandoned = true;
-            stop.hidden = true;
-            pending?.reject(new Error("Project selection changed."));
-            show("Reopen the report with an approved absolute project path.");
+            reopen();
             return;
           }
-          if (selected !== project) {
-            show("Review the selected project before verifying.");
+          prefill = selected;
+          if (project === undefined && selected !== undefined) {
+            field.value = selected;
+            selectProject();
           }
-          project = selected;
-          document.getElementById("project").textContent =
-            project === undefined
-              ? "Using the server default project."
-              : `Project: ${project}`;
         } else if (
           connection === "ready" &&
           data.method === "ui/notifications/host-context-changed" &&
@@ -190,28 +316,26 @@
         connection = "closed";
         window.removeEventListener("message", receive);
         window.removeEventListener("pagehide", disconnect);
-        button.disabled = true;
-        stop.hidden = true;
-        const message = "Connection to the MCP Apps host closed.";
-        pending?.reject(new Error(message));
-        show(message);
+        abandon("Connection to the MCP Apps host closed.");
       };
       window.addEventListener("message", receive);
       window.addEventListener("pagehide", disconnect);
 
       stop.addEventListener("click", () => {
         if (!stop.hidden && pending) {
-          abandoned = true;
-          stop.hidden = true;
-          pending.reject(new Error("Stopped waiting."));
-          show(
+          abandon(
             "Stopped waiting. The check might still be running. Reopen this report to verify again."
           );
-          status.focus();
         }
       });
       button.addEventListener("click", async () => {
         if (!button.disabled) {
+          if (field.value !== (project ?? "")) {
+            selectProject();
+            return;
+          }
+          const submitted = project;
+          field.readOnly = true;
           button.disabled = true;
           stop.hidden = false;
           show("Verification is running…");
@@ -227,10 +351,14 @@
               method: "tools/call",
               params: {
                 name: "lean_verify",
-                arguments: project === undefined ? {} : { project }
+                arguments: submitted === undefined ? {} : { project: submitted }
               },
               origin: targetOrigin
             });
+            if (field.value !== (submitted ?? "")) {
+              reopen();
+              return;
+            }
             const text = (
               isRecord(result) && Array.isArray(result.content)
                 ? result.content
@@ -250,6 +378,11 @@
               }
             }
             if (isReport(report)) {
+              if (!matchesProject(submitted, report, result)) {
+                throw new Error(
+                  "The result does not match the selected project."
+                );
+              }
               if (toolError && report.status === "passed") {
                 throw new Error(
                   "The host marked a passing verification result as an error."
@@ -271,7 +404,7 @@
               );
             }
           } catch (error) {
-            if (connection === "ready" && !abandoned) {
+            if (!field.disabled) {
               show(
                 "The verification request could not be completed.",
                 error instanceof Error
@@ -281,8 +414,9 @@
             }
           } finally {
             window.clearTimeout(notice);
+            field.readOnly = false;
             stop.hidden = true;
-            button.disabled = connection !== "ready" || abandoned;
+            button.disabled = field.disabled;
           }
         }
       });
@@ -327,6 +461,7 @@
                 "This host does not support app-initiated server tool calls."
               );
             }
+            field.disabled = false;
             button.disabled = false;
             show("Ready. Select Verify to run the package check.");
           } catch (error) {

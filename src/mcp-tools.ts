@@ -143,7 +143,19 @@ export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
       inputSchema: z.strictObject({ project: projectInput }),
       outputSchema: resultSchema
     },
-    async ({ project }, { mcpReq }) =>
-      toolResult(await check({ kind: "verify", project }, mcpReq.signal))
+    async ({ project }, { mcpReq }) => {
+      const result = await check({ kind: "verify", project }, mcpReq.signal);
+      const response = toolResult(result);
+      if (
+        project !== undefined &&
+        result.project !== undefined &&
+        project !== result.project
+      ) {
+        response._meta = {
+          "lean-mcp/project": { requested: project, canonical: result.project }
+        };
+      }
+      return response;
+    }
   );
 };
