@@ -27,7 +27,8 @@
   <body>
     <main>
       <h1>Lean verification</h1>
-      <p>Run the sandboxed Lake check for this package's default targets.</p>
+      <p>Verify only projects you trust. Lake can run project code.</p>
+      <p id="project">Using the server default project.</p>
       <p id="status" role="status" tabindex="-1">
         Waiting for the MCP Apps host…
       </p>
@@ -40,6 +41,7 @@
       const button = document.getElementById("verify");
       const stop = document.getElementById("stop");
       const output = document.getElementById("output");
+      let project;
       let nextId = 1;
       let targetOrigin = "*";
       let connection = "connecting";
@@ -124,6 +126,40 @@
           }
         } else if (
           connection === "ready" &&
+          (data.method === "ui/notifications/tool-input" ||
+            data.method === "ui/notifications/tool-result")
+        ) {
+          const input = data.method === "ui/notifications/tool-input";
+          const args = input
+            ? data.params?.arguments
+            : data.params?.structuredContent;
+          const selected = args?.project;
+          if (
+            !isRecord(data.params) ||
+            data.params.isError === true ||
+            (!isRecord(args) && !(input && args === undefined)) ||
+            (selected !== undefined &&
+              (typeof selected !== "string" || !selected.startsWith("/"))) ||
+            (pending && selected !== project) ||
+            (!input && project !== undefined && selected !== project)
+          ) {
+            button.disabled = true;
+            abandoned = true;
+            stop.hidden = true;
+            pending?.reject(new Error("Project selection changed."));
+            show("Reopen the report with an approved absolute project path.");
+            return;
+          }
+          if (selected !== project) {
+            show("Review the selected project before verifying.");
+          }
+          project = selected;
+          document.getElementById("project").textContent =
+            project === undefined
+              ? "Using the server default project."
+              : `Project: ${project}`;
+        } else if (
+          connection === "ready" &&
           data.method === "ui/notifications/host-context-changed" &&
           isRecord(data.params) &&
           Object.hasOwn(data.params, "theme")
@@ -189,7 +225,10 @@
           try {
             const { result } = await request({
               method: "tools/call",
-              params: { name: "lean_verify", arguments: {} },
+              params: {
+                name: "lean_verify",
+                arguments: project === undefined ? {} : { project }
+              },
               origin: targetOrigin
             });
             const text = (
@@ -216,7 +255,12 @@
                   "The host marked a passing verification result as an error."
                 );
               }
-              show(`Verification ${report.status}.`, report.output);
+              show(
+                `Verification ${report.status}.`,
+                typeof report.project === "string"
+                  ? `Project: ${report.project}\n${report.output}`
+                  : report.output
+              );
             } else if (typeof text !== "string") {
               throw new Error("The host returned no verification report.");
             } else if (toolError) {

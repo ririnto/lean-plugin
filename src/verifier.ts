@@ -1,4 +1,4 @@
-import { realpath, stat } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import path from "node:path";
 
 import type { Diagnostics } from "./diagnostics.ts";
@@ -10,6 +10,7 @@ import {
   approvedToolchain,
   canonicalSource,
   eligibleRequest,
+  selectProject,
   withStagedWorkspace
 } from "./workspace.ts";
 
@@ -23,11 +24,13 @@ const roots = [
   "/usr/lib64"
 ] as const;
 
-type Operation =
+type Operation = { readonly project?: string } & (
   | { readonly kind: "verify" }
-  | { readonly kind: "diagnostics"; readonly file: string };
+  | { readonly kind: "diagnostics"; readonly file: string }
+);
 
 interface Result extends Partial<Diagnostics> {
+  readonly project?: string;
   readonly status: "passed" | "failed" | "unavailable" | "invalid_input";
   readonly output: string;
 }
@@ -295,77 +298,55 @@ const checkApproved = async (
   );
 };
 
-const missingEnvironment: Result = {
-  status: "unavailable",
+export const invalidProject = (requested?: string): Result => ({
+  status: requested === undefined ? "unavailable" : "invalid_input",
   output:
-    process.platform === "darwin"
-      ? "Configure absolute paths to an approved Lake workspace and an unpacked macOS Lean toolchain."
-      : "Configure absolute project and toolchain paths on Linux with Bubblewrap."
-};
+    "Choose an absolute, host-approved Lake project with a regular lakefile.lean or lakefile.toml. Supply project when the server has no usable default. Home, root and plugin directories cannot serve as defaults."
+});
 
 export const runLean = async (
   operation: Operation,
   signal: AbortSignal
 ): Promise<Result> => {
   signal.throwIfAborted();
-  const {
-    HOME: homeInput = "",
-    LEAN_PLUGIN_PROJECT: projectInput = "",
-    LEAN_SYSROOT: toolchainInput = ""
-  } = process.env;
-  let result = missingEnvironment;
   if (operation.kind === "diagnostics" && !eligibleRequest(operation.file)) {
-    result = invalidSource;
-  } else if (path.isAbsolute(projectInput)) {
-    const environmentReady =
-      (process.platform === "linux" || process.platform === "darwin") &&
-      path.isAbsolute(toolchainInput);
-    try {
-      const project = await realpath(projectInput);
-      signal.throwIfAborted();
-      const projectInfo = await stat(project);
-      const usableDirectory = [
-        projectInfo.isDirectory(),
-        project !== "/"
-      ].every(Boolean);
-      signal.throwIfAborted();
-      if (usableDirectory) {
-        const home = await realpath(homeInput).catch(() => homeInput);
-        signal.throwIfAborted();
-        if (project === home) {
-          result = {
-            status: "unavailable",
-            output:
-              "Choose a separate project directory instead of the home directory."
-          };
-        } else {
-          const source =
-            operation.kind === "diagnostics"
-              ? await canonicalSource(project, operation.file)
-              : null;
-          signal.throwIfAborted();
-          if (operation.kind === "diagnostics" && source === null) {
-            result = invalidSource;
-          } else if (environmentReady) {
-            const toolchain = await approvedToolchain(project, toolchainInput);
-            signal.throwIfAborted();
-            result = await checkApproved(project, toolchain, source, signal);
-          }
-        }
-      }
-    } catch {
-      signal.throwIfAborted();
-      if (environmentReady) {
-        result = {
-          status: "unavailable",
-          output:
-            process.platform === "darwin"
-              ? "Check the macOS sandbox, unpacked Lean release, and prepared Lake workspace."
-              : "Check the Bubblewrap installation, unpacked Lean release, and prepared Lake workspace."
-        };
-      }
-    }
+    return invalidSource;
   }
+  const project = await selectProject(operation.project).catch(() => null);
   signal.throwIfAborted();
-  return result;
+  if (project === null) {
+    return invalidProject(operation.project);
+  }
+  const source =
+    operation.kind === "diagnostics"
+      ? await canonicalSource(project, operation.file)
+      : null;
+  signal.throwIfAborted();
+  if (operation.kind === "diagnostics" && source === null) {
+    return invalidSource;
+  }
+  const { LEAN_SYSROOT = "" } = process.env;
+  if (!path.isAbsolute(LEAN_SYSROOT)) {
+    return {
+      status: "unavailable",
+      output:
+        "Set LEAN_SYSROOT to the absolute path of the unpacked Lean toolchain."
+    };
+  }
+  try {
+    const toolchain = await approvedToolchain(project, LEAN_SYSROOT);
+    signal.throwIfAborted();
+    const result = await checkApproved(project, toolchain, source, signal);
+    signal.throwIfAborted();
+    return { ...result, project };
+  } catch {
+    signal.throwIfAborted();
+    return {
+      status: "unavailable",
+      output:
+        process.platform === "darwin"
+          ? "Check the macOS sandbox, unpacked Lean release, and prepared Lake workspace."
+          : "Check the Bubblewrap installation, unpacked Lean release, and prepared Lake workspace."
+    };
+  }
 };

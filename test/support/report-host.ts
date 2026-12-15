@@ -76,6 +76,17 @@ export const startReportHost = async (cleanup: AsyncDisposableStack) => {
 
 type HostEvent =
   | {
+      readonly method: "ui/notifications/tool-result";
+      readonly params: {
+        readonly isError?: boolean;
+        readonly structuredContent?: { readonly project?: string };
+      };
+    }
+  | {
+      readonly method: "ui/notifications/tool-input";
+      readonly params: { readonly arguments: { readonly project?: string } };
+    }
+  | {
       readonly method: "ui/notifications/host-context-changed";
       readonly params:
         | { readonly theme: string }
@@ -91,6 +102,7 @@ type HostEvent =
         }[];
         readonly isError?: boolean;
         readonly structuredContent?: {
+          readonly project?: string;
           readonly status: string;
           readonly output: string;
         };
@@ -104,10 +116,12 @@ export const openReport = async (
   {
     colorScheme = "light",
     hostTheme = null,
+    autoClick = true,
     serverTools = true
   }: {
     colorScheme?: "light" | "dark";
     hostTheme?: "light" | "dark" | null;
+    autoClick?: boolean;
     serverTools?: boolean;
   } = {}
 ) => {
@@ -178,7 +192,7 @@ export const openReport = async (
   await trace
     .and(page.locator('[data-ready="true"]'))
     .waitFor({ state: "attached" });
-  if (serverTools) {
+  if (serverTools && autoClick) {
     await waitForStatus("Ready. Select Verify to run the package check.");
     await verify.and(frame.locator(":enabled")).dispatchEvent("click");
     await trace

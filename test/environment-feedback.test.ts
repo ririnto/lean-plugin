@@ -147,13 +147,20 @@ await test(
         assert.deepEqual(
           observed,
           status === "passed"
-            ? { status, output, diagnostics: [], diagnosticsTruncated: false }
-            : { status, output }
+            ? {
+                project: fixture.project,
+                status,
+                output,
+                diagnostics: [],
+                diagnosticsTruncated: false
+              }
+            : { project: fixture.project, status, output }
         );
         if (name === "working Bubblewrap") {
           const expectUnavailable = async (body: string) => {
             await writeFile(path.join(toolchain, "bin", "lean"), body);
             assert.deepEqual(await checkTool(client, "Fixture.lean", 10_000), {
+              project: fixture.project,
               status: "unavailable",
               output: badLean
             });
@@ -186,6 +193,7 @@ await test(
         env: { LEAN_PLUGIN_DIAGNOSTICS_SHA256: "1" }
       });
       assert.deepEqual(await checkTool(client, "Fixture.lean", 10_000), {
+        project: fixture.project,
         status: "passed",
         diagnostics: [],
         diagnosticsTruncated: false,
@@ -204,6 +212,7 @@ await test(
       launch
     );
     assert.deepEqual(await checkTool(client, "Fixture.lean", 10_000), {
+      project: fixture.project,
       status: "passed",
       diagnostics: [],
       diagnosticsTruncated: false,

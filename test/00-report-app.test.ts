@@ -206,6 +206,75 @@ await test(
       }
     );
     await scenario(
+      "forwards the selected project only on manual verification",
+      async (subtest) => {
+        const { frame, host, trace, verify, waitForStatus } = await open(
+          subtest,
+          { autoClick: false }
+        );
+        const project = "/srv/Lean A";
+        await host.send({
+          method: "ui/notifications/tool-input",
+          params: { arguments: { project } }
+        });
+        assert.equal(await trace.getAttribute("data-calls"), "0");
+        assert.equal(
+          await frame.locator("#project").textContent(),
+          `Project: ${project}`
+        );
+        await verify.click();
+        await host.send({ id: "ping", method: "ping" });
+        assert.deepEqual(
+          JSON.parse((await trace.getAttribute("data-params")) ?? "null"),
+          { name: "lean_verify", arguments: { project } }
+        );
+        await host.send({
+          result: {
+            content: [],
+            structuredContent: { project, status: "passed", output: "ok" }
+          }
+        });
+        await waitForStatus("Verification passed.");
+        assert.equal(
+          await frame.locator("pre").textContent(),
+          `Project: ${project}\nok`
+        );
+        await host.send({
+          method: "ui/notifications/tool-input",
+          params: { arguments: { project: "" } }
+        });
+        assert.ok(await verify.isDisabled());
+      }
+    );
+    await scenario(
+      "uses the opener result and discards a check on project change",
+      async (subtest) => {
+        const { host, trace, verify, waitForStatus, frame } = await open(
+          subtest,
+          { autoClick: false }
+        );
+        await host.send({
+          method: "ui/notifications/tool-result",
+          params: { structuredContent: { project: "/srv/A" } }
+        });
+        await verify.click();
+        await host.send({ id: "ping", method: "ping" });
+        assert.deepEqual(
+          JSON.parse((await trace.getAttribute("data-params")) ?? "null"),
+          { name: "lean_verify", arguments: { project: "/srv/A" } }
+        );
+        await host.send({
+          method: "ui/notifications/tool-input",
+          params: { arguments: { project: "/srv/B" } }
+        });
+        await host.send(passed);
+        await host.send({ id: "ping", method: "ping" });
+        await waitForStatus("Reopen the report");
+        assert.ok(await frame.locator("pre").isHidden());
+        assert.ok(await verify.isDisabled());
+      }
+    );
+    await scenario(
       "a short response completes without a later notice",
       async (subtest) => {
         const { page, host, status, trace, verify, waitForStatus } =

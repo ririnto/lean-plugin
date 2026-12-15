@@ -6,6 +6,7 @@ import {
   mkdtempDisposable,
   realpath,
   readFile,
+  rename,
   rm,
   symlink,
   writeFile
@@ -22,12 +23,8 @@ import { checkTool, connectSpawnedClient } from "./support/mcp.ts";
 import { sandboxSkip } from "./support/sandbox.ts";
 import { writeToolchain } from "./support/staging.ts";
 
-const unconfigured =
-  process.platform === "darwin"
-    ? "Configure absolute paths to an approved Lake workspace and an unpacked macOS Lean toolchain."
-    : "Configure absolute project and toolchain paths on Linux with Bubblewrap.";
-const homeRejected =
-  "Choose a separate project directory instead of the home directory.";
+const unavailableProject =
+  "Choose an absolute, host-approved Lake project with a regular lakefile.lean or lakefile.toml. Supply project when the server has no usable default. Home, root and plugin directories cannot serve as defaults.";
 const validProof = "theorem identity (n : Nat) : n = n := rfl\n";
 const diagnostics = z.array(
   z.strictObject({
@@ -109,12 +106,18 @@ await test(
     const connect = async (
       cleanup: AsyncDisposableStack,
       {
+        cwd,
         directory,
+        pluginRoot,
+        allowSelection,
         toolchain = "",
         homeDirectory,
         onStderr
       }: {
-        directory: string;
+        cwd?: string;
+        directory?: string;
+        pluginRoot?: string;
+        allowSelection?: string;
         toolchain?: string;
         homeDirectory?: string;
         onStderr?: (chunk: Buffer) => void;
@@ -123,9 +126,13 @@ await test(
       const { client } = await connectSpawnedClient(
         cleanup,
         spawn(executable, [], {
+          cwd,
           env: {
             ...getDefaultEnvironment(),
             ...(homeDirectory === undefined ? {} : { HOME: homeDirectory }),
+            NODE_USE_SYSTEM_CA: "1",
+            PLUGIN_ROOT: pluginRoot,
+            LEAN_PLUGIN_ALLOW_PROJECT_SELECTION: allowSelection,
             LEAN_PLUGIN_PROJECT: directory,
             LEAN_SYSROOT: toolchain,
             LEAN_PLUGIN_TRACE: onStderr === undefined ? "0" : "1"
@@ -144,7 +151,7 @@ await test(
     await using cleanup = new AsyncDisposableStack();
     let trace = "";
     const client = await connect(cleanup, {
-      directory: project,
+      cwd: project,
       toolchain: LEAN_SYSROOT,
       onStderr(chunk) {
         trace += String(chunk);
@@ -196,9 +203,9 @@ await test(
         },
         {
           directory: path.join(consumer, "missing-project"),
-          output: unconfigured
+          output: unavailableProject
         },
-        { directory: outside, toolchain, output: unconfigured },
+        { directory: outside, toolchain, output: unavailableProject },
         {
           directory: project,
           invalidFiles: [
@@ -247,6 +254,42 @@ await test(
       )
     );
     await rm(escaped);
+    await context.test(
+      "does not fall back to another project or run in the plugin root",
+      async () => {
+        const nested = path.join(project, "nested");
+        await mkdir(nested);
+        await writeFile(path.join(nested, "Fixture.lean"), validProof);
+        await finishAll(
+          [
+            { cwd: nested },
+            { cwd: project, directory: "" },
+            { cwd: project, directory: "." },
+            { cwd: project, pluginRoot: project },
+            { cwd: project, homeDirectory: project },
+            { cwd: "/" }
+          ].map(async (settings) => {
+            await using isolated = new AsyncDisposableStack();
+            let log = "";
+            const connection = await connect(isolated, {
+              ...settings,
+              toolchain: LEAN_SYSROOT || toolchain,
+              onStderr(chunk) {
+                log += String(chunk);
+              }
+            });
+            const verify = await checkTool(connection);
+            const diagnosticsResult = await checkTool(
+              connection,
+              "Fixture.lean"
+            );
+            assert.equal(verify.status, "unavailable");
+            assert.equal(diagnosticsResult.status, "unavailable");
+            assert.equal(log, "");
+          })
+        );
+      }
+    );
 
     const checkProject = async (
       settings: {
@@ -254,7 +297,11 @@ await test(
         homeDirectory: string;
         toolchain?: string;
       },
-      expected: { status: "unavailable" | "passed"; output: string }
+      expected: {
+        project?: string;
+        status: "unavailable" | "passed";
+        output: string;
+      }
     ) => {
       await using connection = new AsyncDisposableStack();
       const projectClient = await connect(connection, settings);
@@ -288,7 +335,7 @@ await test(
         await context.test(`rejects ${name} as the project`, async () => {
           await checkProject(
             { directory: home, homeDirectory },
-            { status: "unavailable", output: homeRejected }
+            { status: "unavailable", output: unavailableProject }
           );
         });
       })
@@ -298,7 +345,11 @@ await test(
       async () => {
         await checkProject(
           { directory: project, homeDirectory: homeAlias },
-          { status: "unavailable", output: unconfigured }
+          {
+            status: "unavailable",
+            output:
+              "Set LEAN_SYSROOT to the absolute path of the unpacked Lean toolchain."
+          }
         );
       }
     );
@@ -312,7 +363,11 @@ await test(
         );
         await checkProject(
           { directory: project, homeDirectory: homeAlias, toolchain: stub },
-          { status: "passed", output: "separate project checked" }
+          {
+            project: await realpath(project),
+            status: "passed",
+            output: "separate project checked"
+          }
         );
       }
     );
@@ -326,6 +381,164 @@ await test(
         "theorem falseClaim : False := sorry\n"
       );
     }
+    await context.test(
+      "selects only approved projects per call without changing the default",
+      async () => {
+        const second = path.join(consumer, "second");
+        await mkdir(second);
+        await writeFile(
+          path.join(second, "lakefile.lean"),
+          "import Lake\nopen Lake DSL\npackage Second\n"
+        );
+        await writeFile(
+          path.join(second, "Fixture.lean"),
+          "example : False := sorry\n"
+        );
+        await using isolated = new AsyncDisposableStack();
+        const plugin = await connect(isolated, {
+          cwd: toolchain,
+          pluginRoot: toolchain,
+          allowSelection: "1",
+          toolchain
+        });
+        const pinned = await connect(isolated, {
+          cwd: second,
+          directory: project,
+          allowSelection: "1",
+          toolchain
+        });
+        const confined = await connect(isolated, {
+          cwd: project,
+          directory: "",
+          allowSelection: "1",
+          toolchain
+        });
+        for (const tool of tools) {
+          assert.partialDeepStrictEqual(tool.inputSchema, {
+            properties: { project: { type: "string" } }
+          });
+        }
+        await finishAll(
+          [project, second].map(async (selected) => {
+            const report = await plugin.callTool({
+              name: "lean_open_verification",
+              arguments: { project: selected }
+            });
+            assert.deepEqual(report.structuredContent, { project: selected });
+          })
+        );
+        await finishAll(
+          (
+            [
+              [client, second],
+              [plugin, "."],
+              [plugin, ""],
+              [plugin, "/"],
+              [plugin, consumer],
+              [plugin, path.join(project, "nested")],
+              [confined, second],
+              [pinned, second]
+            ] as const
+          ).map(async ([server, target]) => {
+            await finishAll(
+              ["lean_diagnostics", "lean_verify", "lean_open_verification"].map(
+                async (name) => {
+                  const response = await server.callTool({
+                    name,
+                    arguments: {
+                      project: target,
+                      ...(name === "lean_diagnostics"
+                        ? { file: "Fixture.lean" }
+                        : {})
+                    }
+                  });
+                  assert.equal(response.isError, true);
+                }
+              )
+            );
+          })
+        );
+        const missing = await checkTool(plugin);
+        assert.equal(missing.status, "unavailable");
+        if (noSandbox === false) {
+          const session = await connect(isolated, {
+            cwd: toolchain,
+            pluginRoot: toolchain,
+            allowSelection: "1",
+            toolchain: await writeToolchain(
+              path.join(consumer, "select-toolchain"),
+              "#!/bin/sh\ncat /project/Fixture.lean\n"
+            )
+          });
+          const selected = await session.callTool({
+            name: "lean_verify",
+            arguments: { project: second }
+          });
+          assert.deepEqual(selected.structuredContent, {
+            project: await realpath(second),
+            status: "passed",
+            output: "example : False := sorry"
+          });
+          const noDefault = await checkTool(session);
+          assert.equal(noDefault.status, "unavailable");
+        }
+        await rename(second, path.join(consumer, "moved"));
+        await symlink(project, second, "dir");
+        const replaced = await plugin.callTool({
+          name: "lean_verify",
+          arguments: { project: second }
+        });
+        assert.partialDeepStrictEqual(replaced.structuredContent, {
+          status: "invalid_input"
+        });
+      }
+    );
+    await context.test(
+      "interleaves same-name files across approved roots and keeps the startup default",
+      { skip: proofSkip },
+      async () => {
+        await using isolated = new AsyncDisposableStack();
+        const session = await connect(isolated, {
+          cwd: project,
+          allowSelection: "1",
+          toolchain: LEAN_SYSROOT
+        });
+        const diagnose = async (selected?: string) =>
+          await session.callTool(
+            {
+              name: "lean_diagnostics",
+              arguments: { file: "Fixture.lean", project: selected }
+            },
+            { timeout: 180_000 }
+          );
+        const [first, other, denied] = await Promise.all([
+          diagnose(project),
+          diagnose(sorryProject),
+          diagnose(consumer)
+        ]);
+        const canonical = await realpath(project);
+        assert.partialDeepStrictEqual(first.structuredContent, {
+          project: canonical,
+          status: "passed",
+          diagnostics: []
+        });
+        assert.partialDeepStrictEqual(other.structuredContent, {
+          project: await realpath(sorryProject),
+          status: "passed"
+        });
+        assert.match(
+          JSON.stringify(
+            z.object({ diagnostics }).parse(other.structuredContent).diagnostics
+          ),
+          /sorry/u
+        );
+        assert.partialDeepStrictEqual(denied.structuredContent, {
+          status: "invalid_input"
+        });
+        const again = await diagnose();
+        assert.deepEqual(again.structuredContent, first.structuredContent);
+      }
+    );
     const invalid = await checkTool(client, "../outside.lean");
     assert.equal(invalid.status, "invalid_input");
     await context.test(
@@ -435,7 +648,7 @@ await test(
           {
             await using isolated = new AsyncDisposableStack();
             const sorryClient = await connect(isolated, {
-              directory: sorryProject,
+              cwd: sorryProject,
               toolchain: LEAN_SYSROOT,
               onStderr(chunk) {
                 sorryTrace += String(chunk);

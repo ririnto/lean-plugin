@@ -59,7 +59,10 @@ syncBuiltinESMExports();
 `
     )
   ]);
-  const files = Object.entries(inputs).map(([file, body]) => ({
+  const files = Object.entries({
+    "lakefile.toml": 'name = "Fixture"\n',
+    ...inputs
+  }).map(([file, body]) => ({
     file: path.join(project, file),
     body
   }));

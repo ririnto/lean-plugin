@@ -125,6 +125,7 @@ esac
     } else {
       const result = await diagnostics("Control.lean", 12_000);
       assert.deepEqual(result.structuredContent, {
+        project: fixture.project,
         status: "passed",
         diagnostics: [],
         diagnosticsTruncated: false,
@@ -223,12 +224,14 @@ const runTimeout = async (
     response.structuredContent,
     seconds === 0
       ? {
+          project: fixture.project,
           status: "passed",
           diagnostics: [],
           diagnosticsTruncated: false,
           output: "diagnostics completed"
         }
       : {
+          project: fixture.project,
           status: "unavailable",
           output: `${phase} timed out after ${seconds} seconds.`
         }

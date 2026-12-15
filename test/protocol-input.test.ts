@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtempDisposable } from "node:fs/promises";
+import { mkdir, mkdtempDisposable, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -96,7 +96,7 @@ const malformedCalls = async (request: Request) => {
     {
       params: {
         name: "lean_diagnostics",
-        arguments: { file: "Fixture.lean", project: "other" }
+        arguments: { file: "Fixture.lean", project: 42 }
       },
       outcome: "unexpected-key"
     },
@@ -163,6 +163,7 @@ await test(
       mkdir(project),
       writeToolchain(toolchain, "#!/bin/sh\nexit 66\n", "#!/bin/sh\nexit 65\n")
     ]);
+    await writeFile(path.join(project, "lakefile.toml"), 'name = "Fixture"\n');
     const environment = {
       LEAN_PLUGIN_PROJECT: project,
       LEAN_SYSROOT: toolchain

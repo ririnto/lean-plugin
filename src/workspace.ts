@@ -10,7 +10,16 @@ import {
   rm,
   stat
 } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
+
+const defaultProject = process.env.LEAN_PLUGIN_PROJECT ?? process.cwd();
+const allowSelection =
+  process.env.LEAN_PLUGIN_PROJECT === undefined &&
+  process.env.LEAN_PLUGIN_ALLOW_PROJECT_SELECTION === "1";
+const original = path.isAbsolute(defaultProject)
+  ? stat(defaultProject).catch(() => null)
+  : null;
 
 const nestedPath = (root: string, descendant: string) => {
   const child = path.relative(root, descendant);
@@ -65,6 +74,60 @@ export const canonicalSource = async (project: string, file: string) => {
     return null;
   }
   return null;
+};
+
+export const selectProject = async (requested?: string) => {
+  const selected = requested ?? defaultProject;
+  if (!path.isAbsolute(selected) || selected.split(path.sep).includes("..")) {
+    return null;
+  }
+  const project = await realpath(selected);
+  if (project === "/") {
+    return null;
+  }
+  const current = await lstat(path.resolve(selected));
+  if (!current.isDirectory()) {
+    return null;
+  }
+  if (requested === undefined || !allowSelection) {
+    const initial = await original;
+    if (
+      !initial ||
+      current.dev !== initial.dev ||
+      current.ino !== initial.ino ||
+      project !== (await realpath(defaultProject))
+    ) {
+      return null;
+    }
+  }
+  const home = homedir();
+  if (project === (await realpath(home).catch(() => home))) {
+    return null;
+  }
+  if (process.env.PLUGIN_ROOT !== undefined) {
+    const plugin = await realpath(process.env.PLUGIN_ROOT);
+    if (project === plugin || nestedPath(plugin, project)) {
+      return null;
+    }
+  }
+  const configs = await Promise.all(
+    ["lakefile.lean", "lakefile.toml"].map(async (name) => {
+      try {
+        const entry = await lstat(path.join(project, name));
+        return entry.isFile();
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "ENOENT"
+        ) {
+          return null;
+        }
+        throw error;
+      }
+    })
+  );
+  return configs.includes(true) && !configs.includes(false) ? project : null;
 };
 
 export const approvedToolchain = async (
