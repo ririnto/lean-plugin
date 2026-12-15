@@ -18,6 +18,7 @@ import { test } from "node:test";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import { z } from "zod/v4";
 
+import { leanVersion } from "../src/lean-version.ts";
 import { finishAll, installPackage, runCommand } from "./support/install.ts";
 import { checkTool, connectSpawnedClient } from "./support/mcp.ts";
 import { sandboxSkip } from "./support/sandbox.ts";
@@ -110,7 +111,7 @@ await test(
         directory,
         pluginRoot,
         allowSelection,
-        toolchain = "",
+        toolchain,
         homeDirectory,
         onStderr
       }: {
@@ -222,7 +223,7 @@ await test(
             await using isolated = new AsyncDisposableStack();
             const connection = await connect(isolated, {
               directory,
-              toolchain: input,
+              toolchain: input ?? "",
               onStderr(chunk) {
                 projectTrace += String(chunk);
               }
@@ -344,7 +345,7 @@ await test(
       "reports missing Lean configuration for a separate project",
       async () => {
         await checkProject(
-          { directory: project, homeDirectory: homeAlias },
+          { directory: project, homeDirectory: homeAlias, toolchain: "" },
           {
             status: "unavailable",
             output:
@@ -372,6 +373,64 @@ await test(
       }
     );
 
+    await context.test(
+      "uses only the pinned managed Lean release when no override is set",
+      { skip: process.platform === "linux" && noSandbox },
+      async () => {
+        const homeDirectory = path.join(consumer, "managed home");
+        const releases = path.join(homeDirectory, ".local/share/lean-plugin");
+        const managed = path.join(
+          releases,
+          `lean-${leanVersion}-${process.platform}${process.arch === "arm64" ? "_aarch64" : ""}`
+        );
+        const lake = "#!/bin/sh\nprintf 'managed check\\n'\n";
+        const diagnose = async (override?: string) => {
+          await using isolated = new AsyncDisposableStack();
+          const session = await connect(isolated, {
+            cwd: project,
+            homeDirectory,
+            toolchain: override
+          });
+          return await checkTool(session, "Fixture.lean", 10_000);
+        };
+        await writeToolchain(path.join(releases, "lean-4.37.0-linux"), lake);
+        const missing = await diagnose();
+        assert.equal(missing.status, "unavailable");
+        assert.ok(missing.output.includes(leanVersion));
+        await writeToolchain(
+          managed,
+          lake,
+          "#!/bin/sh\nprintf 'Lean (version 4.37.0, stub)\\n'\n"
+        );
+        const incompatible = await diagnose();
+        assert.equal(incompatible.status, "unavailable");
+        assert.ok(incompatible.output.includes(leanVersion));
+        await writeToolchain(managed, lake);
+        const automatic = await diagnose();
+        assert.equal(automatic.status, "passed", automatic.output);
+        assert.equal(automatic.output, "managed check");
+        const explicit = await diagnose(
+          await writeToolchain(
+            path.join(consumer, "explicit"),
+            "#!/bin/sh\nprintf 'explicit check\\n'\n"
+          )
+        );
+        assert.equal(explicit.status, "passed", explicit.output);
+        assert.equal(explicit.output, "explicit check");
+        await finishAll(
+          ["", "relative", path.join(consumer, "absent"), project].map(
+            async (override) => {
+              const result = await diagnose(override);
+              assert.equal(result.status, "unavailable", override);
+            }
+          )
+        );
+        await rename(managed, path.join(releases, "other"));
+        await symlink("other", managed, "dir");
+        const linked = await diagnose();
+        assert.equal(linked.status, "unavailable");
+      }
+    );
     const sorryProject = path.join(consumer, "rejected-proof");
     if (proofSkip === false) {
       await cp(project, sorryProject, { recursive: true });
