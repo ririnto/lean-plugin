@@ -11,6 +11,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import metadata from "../package.json" with { type: "json" };
+import { packMain } from "../scripts/pack-main.ts";
 import { leanVersion } from "../src/lean-version.ts";
 import { installPackage } from "./support/install.ts";
 import { checkTool, withInstalledClient } from "./support/mcp.ts";
@@ -25,7 +26,11 @@ await test(
       path.join(tmpdir(), "lean-runtime-")
     );
     const root = directory.path;
-    const command = await installPackage(root);
+    const command = await installPackage(
+      root,
+      60_000,
+      await packMain(path.join(root, "lean-mcp.tgz"))
+    );
     const home = path.join(root, "empty home");
     const project = path.join(root, "assets", "Proof α");
     await mkdir(home);
@@ -39,10 +44,6 @@ await test(
     const linux = process.platform === "linux";
     const name = `${metadata.name}-${process.platform}-${process.arch}${linux ? "-gnu" : ""}`;
     const modules = path.join(root, "node_modules");
-    await writeFile(
-      path.join(modules, metadata.name, "package.json"),
-      JSON.stringify({ ...metadata, optionalDependencies: { [name]: version } })
-    );
     const runtime = await writeToolchain(
       path.join(root, "store", name),
       "#!/bin/sh\nprintf 'bundled %s\\n' \"$1\"\n"

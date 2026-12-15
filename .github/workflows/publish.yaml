@@ -100,7 +100,7 @@ jobs:
         shell: sh
         run: |-
           pnpm install --frozen-lockfile --ignore-scripts
-          pnpm pack --out "$RUNNER_TEMP/reference.tgz"
+          node scripts/pack-main.ts "$RUNNER_TEMP/reference.tgz"
           cmp "$RUNNER_TEMP/reference.tgz" lean-mcp-lean-mcp.tgz
 
   publish:

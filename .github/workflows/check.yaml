@@ -82,7 +82,7 @@ jobs:
           pnpm exec run-p 'check:!(test)'
           node scripts/check-linux-proof.ts
       - name: Pack the npm distribution
-        run: pnpm pack --out "$RUNNER_TEMP/lean-mcp-lean-mcp.tgz"
+        run: node scripts/pack-main.ts "$RUNNER_TEMP/lean-mcp-lean-mcp.tgz"
       - name: Install and exercise the exact distribution over MCP
         env:
           LEAN_PLUGIN_TEST_ARCHIVE: ${{ runner.temp }}/lean-mcp-lean-mcp.tgz

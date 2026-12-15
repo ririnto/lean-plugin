@@ -17,3 +17,7 @@ export const leanPlatforms = [
 export const hostPlatform = leanPlatforms.find(
   ({ os, cpu }) => os === process.platform && cpu === process.arch
 );
+
+export const runtimeDependencies = Object.fromEntries(
+  leanPlatforms.map(({ name }) => [name, runtimeVersion])
+);
