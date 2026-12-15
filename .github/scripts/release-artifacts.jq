@@ -25,7 +25,7 @@ inventory("jobs") as $jobs
       or (.workflow_run.id | tostring) != $id or .workflow_run.head_sha != $commit
       or .workflow_run.head_branch != $tag
       or (.digest | type != "string" or (test("\\Asha256:[0-9a-f]{64}\\z") | not)))
-  then error("Unexpected release artifact metadata") end
+  then error("Unexpected release artifact metadata") else . end
 | map(
     (.created_at | fromdateiso8601) as $time
     | [$linux[] | select(.status == "completed" and
