@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import timers from "node:timers/promises";
 
 import {
+  checkArtifacts,
   checkProvenance,
   checkRegistry,
-  submissionAttempt
+  submissionAttempt,
+  waitFor
 } from "../.github/scripts/release-state.ts";
 import { releaseVersion } from "../scripts/release-version.ts";
 import { leanBaseVersion } from "../src/lean-version.ts";
@@ -12,6 +15,7 @@ import { leanBaseVersion } from "../src/lean-version.ts";
 const name = "@lean-mcp/lean-mcp";
 const tag = "2026.12.14-10";
 const { version, toolsTag } = releaseVersion(tag);
+const predicateType = "https://slsa.dev/provenance/v1";
 const holding = `holding-${version}`;
 const integrity = "sha512-matched";
 const bootstrap = "2026.12.15-1";
@@ -144,7 +148,6 @@ await test("rerunning a failed job never repeats a submission that may have reac
 });
 
 await test("verified provenance binds the exact archive to the submitting run, attempt, ref and commit", () => {
-  const predicateType = "https://slsa.dev/provenance/v1";
   const repository = "https://github.com/ririnto/lean-plugin";
   const ref = `refs/tags/${tag}`;
   const statement = {
@@ -233,4 +236,105 @@ await test("verified provenance binds the exact archive to the submitting run, a
       "1"
     );
   });
+});
+
+const tarball = `https://registry.npmjs.org/${name}/-/lean-mcp-${version}.tgz`;
+const url = `https://registry.npmjs.org/-/npm/v1/attestations/@lean-mcp%2flean-mcp@${version}`;
+const metadata = { url, provenance: { predicateType } };
+const bytes = Buffer.from("archive");
+const proof = { predicateType, bundle: { dsseEnvelope: { payload: "e30=" } } };
+const ready = () =>
+  Response.json({
+    attestations: [{ ...proof, predicateType: "publish" }, proof]
+  });
+const missing = () => new Response(null, { status: 404 });
+
+await test("holding waits for the exact provenance bundle after the tarball", async (context) => {
+  const cases = [
+    ["available", [ready()], true],
+    ["delayed", [missing(), ready()], true],
+    ["still missing", [missing(), missing()], false],
+    ["registry error", [new Response(null, { status: 503 })], false],
+    ["redirect", [new Response(null, { status: 302 })], false],
+    ["invalid JSON", [new Response("invalid")], false],
+    ["empty", [Response.json({ attestations: [] })], false],
+    [
+      "duplicate provenance",
+      [Response.json({ attestations: [proof, proof] })],
+      false
+    ],
+    [
+      "wrong type",
+      [Response.json({ attestations: [{ ...proof, predicateType: "other" }] })],
+      false
+    ],
+    [
+      "missing bundle",
+      [Response.json({ attestations: [proof, { predicateType: "publish" }] })],
+      false
+    ],
+    [
+      "empty payload",
+      [
+        Response.json({
+          attestations: [
+            { predicateType, bundle: { dsseEnvelope: { payload: "" } } }
+          ]
+        })
+      ],
+      false
+    ]
+  ] as const;
+  await Promise.all(
+    cases.map(async ([label, responses, available]) => {
+      await context.test(label, async (subtest) => {
+        const pause = subtest.mock.method(timers, "setTimeout", async () => {});
+        let reads = 0;
+        subtest.mock.method(
+          globalThis,
+          "fetch",
+          (endpoint: string, options: RequestInit) => {
+            assert.equal(options.redirect, "error");
+            assert.equal(options.cache, "no-store");
+            assert.ok(options.signal);
+            if (endpoint === tarball) {
+              return new Response(bytes);
+            }
+            assert.equal(endpoint, url);
+            reads += 1;
+            return responses[reads - 1];
+          }
+        );
+        const result = waitFor(
+          name,
+          async () => await checkArtifacts(version, metadata, tarball, bytes),
+          2
+        );
+        if (available) {
+          assert.ok(await result);
+        } else if (responses.length === 2) {
+          await assert.rejects(result, /Reconcile npm/u);
+        } else {
+          await assert.rejects(result);
+        }
+        assert.equal(reads, responses.length);
+        assert.equal(pause.mock.callCount(), responses.length - 1);
+      });
+    })
+  );
+});
+
+await test("rejects another version's attestation URL before downloading", async (context) => {
+  const request = context.mock.method(globalThis, "fetch", () => {
+    throw new Error("unexpected download");
+  });
+  await assert.rejects(
+    checkArtifacts(
+      version,
+      { ...metadata, url: `${url}-other` },
+      tarball,
+      bytes
+    )
+  );
+  assert.equal(request.mock.callCount(), 0);
 });
