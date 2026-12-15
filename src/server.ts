@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { readFile } from "node:fs/promises";
 import { constants } from "node:os";
 
 import { McpServer } from "@modelcontextprotocol/server";
@@ -7,17 +6,12 @@ import {
   serveStdio,
   StdioServerTransport
 } from "@modelcontextprotocol/server/stdio";
-import { z } from "zod/v4";
 
+import { packageInfo } from "./lean-runtime.ts";
 import { registerLeanTools } from "./mcp-tools.ts";
 import { runLean } from "./verifier.js";
 
-const metadata: unknown = JSON.parse(
-  await readFile(new URL("../package.json", import.meta.url), "utf-8")
-);
-const serverInfo = z
-  .object({ name: z.string(), version: z.string() })
-  .parse(metadata);
+const { name, version } = packageInfo;
 const shutdown = new AbortController();
 const activeChecks = new Set<ReturnType<typeof runLean>>();
 const runCheck = async (
@@ -49,7 +43,7 @@ process.on("SIGTERM", stopping.resolve);
 
 serveStdio(
   () => {
-    const server = new McpServer(serverInfo);
+    const server = new McpServer({ name, version });
     registerLeanTools(server, runCheck);
     return server;
   },

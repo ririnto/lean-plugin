@@ -1,17 +1,14 @@
 import { realpath } from "node:fs/promises";
-import { homedir } from "node:os";
-import path from "node:path";
 
 import type { Diagnostics } from "./diagnostics.ts";
 import type { Phase } from "./lean-process.ts";
 import { runPhase } from "./lean-process.ts";
+import { selectToolchain } from "./lean-runtime.ts";
 import { leanVersion } from "./lean-version.ts";
 import { runMacPhase, verifyMacPackage } from "./macos-sandbox.ts";
 import {
-  approvedToolchain,
   canonicalSource,
   eligibleRequest,
-  pluginData,
   selectProject,
   withStagedWorkspace
 } from "./workspace.ts";
@@ -306,25 +303,6 @@ export const invalidProject = (requested?: string): Result => ({
     "Choose an absolute, host-approved Lake project with a regular lakefile.lean or lakefile.toml. Supply project when the server has no usable default. Home, root and plugin directories cannot serve as defaults."
 });
 
-const managedToolchain = async () => {
-  const base = pluginData ?? homedir();
-  if (
-    !path.isAbsolute(base) ||
-    !["darwin", "linux"].includes(process.platform) ||
-    !["x64", "arm64"].includes(process.arch)
-  ) {
-    return null;
-  }
-  const root = await realpath(base).catch(() => null);
-  return root === null ||
-    (pluginData !== undefined && (root === "/" || root !== pluginData))
-    ? null
-    : path.join(
-        pluginData ?? path.join(root, ".local/share/lean-plugin"),
-        `lean-${leanVersion}-${process.platform}${process.arch === "arm64" ? "_aarch64" : ""}`
-      );
-};
-
 export const runLean = async (
   operation: Operation,
   signal: AbortSignal
@@ -346,30 +324,10 @@ export const runLean = async (
   if (operation.kind === "diagnostics" && source === null) {
     return invalidSource;
   }
-  const { LEAN_SYSROOT } = process.env;
-  const directory = LEAN_SYSROOT ?? (await managedToolchain());
-  if (directory === null) {
-    return {
-      status: "unavailable",
-      output:
-        "Managed Lean requires an accessible absolute home directory or canonical PLUGIN_DATA directory on Linux or macOS (x64 or arm64)."
-    };
-  }
-  const toolchain = path.isAbsolute(directory)
-    ? await approvedToolchain(project, directory).catch(() => null)
-    : null;
+  const toolchain = await selectToolchain(project);
   signal.throwIfAborted();
-  if (
-    toolchain === null ||
-    (LEAN_SYSROOT === undefined && toolchain !== directory)
-  ) {
-    return {
-      status: "unavailable",
-      output:
-        LEAN_SYSROOT === undefined
-          ? `Install the official ${path.basename(directory)} release under ${pluginData === undefined ? "~/.local/share/lean-plugin" : "PLUGIN_DATA"} or set LEAN_SYSROOT to its absolute unpacked path outside the project.`
-          : "Set LEAN_SYSROOT to the absolute path of the unpacked Lean toolchain."
-    };
+  if (typeof toolchain !== "string") {
+    return toolchain;
   }
   try {
     const result = await checkApproved(project, toolchain, source, signal);
