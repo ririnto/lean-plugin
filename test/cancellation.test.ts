@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  writeFile
+} from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -146,7 +152,7 @@ esac
 
     const control = await diagnostics("Control.lean", 10_000);
     assert.deepEqual(control.structuredContent, {
-      project,
+      project: await realpath(project),
       status: "passed",
       diagnostics: [],
       diagnosticsTruncated: false,

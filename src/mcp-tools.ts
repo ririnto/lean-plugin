@@ -14,7 +14,7 @@ const projectInput = z
   .min(1)
   .optional()
   .describe(
-    "Absolute path of a Lake project approved by the host for this call. Omit to use the host default. Ask for permission before running project code."
+    "Absolute path of a Lake project approved by the host for this call. Omit to use the host default. Run project code only under a user grant enforced by the host."
   );
 const resultSchema = z.object({
   project: z.string().optional(),
@@ -74,6 +74,7 @@ export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
       description:
         "Elaborate one project-relative Lean source file in the approved Lake workspace. Diagnostics use project-relative files, one-based lines and zero-based Unicode code point columns. Check diagnosticsTruncated before treating the list as complete. A successful result is not proof verification. The Lake diagnostics phase has a fixed 120-second limit. Set the client timeout to also cover workspace copying and the Lean version probe.",
       title: "Check Lean file diagnostics",
+      annotations: { readOnlyHint: false },
       inputSchema: z.strictObject({
         project: projectInput,
         file: z
@@ -136,6 +137,7 @@ export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
     "lean_verify",
     {
       title: "Verify the Lean package",
+      annotations: { readOnlyHint: false },
       description:
         "Check the approved Lake package's default targets and report the results of sandboxed kernel replay and standard-axiom checks. The Lake check phase defaults to 240 seconds and can be set to 240–600 seconds at server startup with LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS. Set the client timeout above the selected limit plus 25 seconds for sandbox probes, and allow additional time for workspace copying.",
       inputSchema: z.strictObject({ project: projectInput }),

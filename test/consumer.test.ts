@@ -109,7 +109,7 @@ await test(
         cwd,
         directory,
         pluginRoot,
-        projects,
+        allowSelection,
         toolchain = "",
         homeDirectory,
         onStderr
@@ -117,7 +117,7 @@ await test(
         cwd?: string;
         directory?: string;
         pluginRoot?: string;
-        projects?: string[];
+        allowSelection?: string;
         toolchain?: string;
         homeDirectory?: string;
         onStderr?: (chunk: Buffer) => void;
@@ -132,7 +132,7 @@ await test(
             ...(homeDirectory === undefined ? {} : { HOME: homeDirectory }),
             NODE_USE_SYSTEM_CA: "1",
             PLUGIN_ROOT: pluginRoot,
-            LEAN_PLUGIN_PROJECTS: JSON.stringify(projects),
+            LEAN_PLUGIN_ALLOW_PROJECT_SELECTION: allowSelection,
             LEAN_PLUGIN_PROJECT: directory,
             LEAN_SYSROOT: toolchain,
             LEAN_PLUGIN_TRACE: onStderr === undefined ? "0" : "1"
@@ -398,13 +398,19 @@ await test(
         const plugin = await connect(isolated, {
           cwd: toolchain,
           pluginRoot: toolchain,
-          projects: [project, second],
+          allowSelection: "1",
           toolchain
         });
         const pinned = await connect(isolated, {
           cwd: second,
           directory: project,
-          projects: [second],
+          allowSelection: "1",
+          toolchain
+        });
+        const confined = await connect(isolated, {
+          cwd: project,
+          directory: "",
+          allowSelection: "1",
           toolchain
         });
         for (const tool of tools) {
@@ -424,11 +430,13 @@ await test(
         await finishAll(
           (
             [
+              [client, second],
               [plugin, "."],
               [plugin, ""],
               [plugin, "/"],
               [plugin, consumer],
               [plugin, path.join(project, "nested")],
+              [confined, second],
               [pinned, second]
             ] as const
           ).map(async ([server, target]) => {
@@ -454,8 +462,9 @@ await test(
         assert.equal(missing.status, "unavailable");
         if (noSandbox === false) {
           const session = await connect(isolated, {
-            cwd: project,
-            projects: [second],
+            cwd: toolchain,
+            pluginRoot: toolchain,
+            allowSelection: "1",
             toolchain: await writeToolchain(
               path.join(consumer, "select-toolchain"),
               "#!/bin/sh\ncat /project/Fixture.lean\n"
@@ -470,11 +479,8 @@ await test(
             status: "passed",
             output: "example : False := sorry"
           });
-          assert.deepEqual(await checkTool(session), {
-            project: await realpath(project),
-            status: "passed",
-            output: validProof.trimEnd()
-          });
+          const noDefault = await checkTool(session);
+          assert.equal(noDefault.status, "unavailable");
         }
         await rename(second, path.join(consumer, "moved"));
         await symlink(project, second, "dir");
@@ -494,7 +500,7 @@ await test(
         await using isolated = new AsyncDisposableStack();
         const session = await connect(isolated, {
           cwd: project,
-          projects: [sorryProject],
+          allowSelection: "1",
           toolchain: LEAN_SYSROOT
         });
         const diagnose = async (selected?: string) =>

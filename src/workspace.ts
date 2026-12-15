@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { constants, realpathSync, statSync } from "node:fs";
+import { constants } from "node:fs";
 import {
   access,
   cp,
@@ -13,30 +13,13 @@ import {
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { z } from "zod/v4";
-
-const pin = process.env.LEAN_PLUGIN_PROJECT;
-const startup = process.cwd();
-const additional =
-  pin === undefined
-    ? z
-        .array(z.string().refine((entry) => path.isAbsolute(entry)))
-        .parse(JSON.parse(process.env.LEAN_PLUGIN_PROJECTS ?? "[]"))
-    : [];
-const approved = [pin ?? startup, ...additional].flatMap((input) => {
-  if (path.isAbsolute(input)) {
-    try {
-      const project = realpathSync(input);
-      const info = statSync(project);
-      if (info.isDirectory() && project !== "/") {
-        return [{ input, project, info }];
-      }
-    } catch {
-      return [];
-    }
-  }
-  return [];
-});
+const defaultProject = process.env.LEAN_PLUGIN_PROJECT ?? process.cwd();
+const allowSelection =
+  process.env.LEAN_PLUGIN_PROJECT === undefined &&
+  process.env.LEAN_PLUGIN_ALLOW_PROJECT_SELECTION === "1";
+const original = path.isAbsolute(defaultProject)
+  ? stat(defaultProject).catch(() => null)
+  : null;
 
 const nestedPath = (root: string, descendant: string) => {
   const child = path.relative(root, descendant);
@@ -94,22 +77,28 @@ export const canonicalSource = async (project: string, file: string) => {
 };
 
 export const selectProject = async (requested?: string) => {
-  const selected = requested ?? pin ?? startup;
-  const root = approved.find(
-    ({ input, project }) => input === selected || project === selected
-  );
-  if (!root) {
+  const selected = requested ?? defaultProject;
+  if (!path.isAbsolute(selected) || selected.split(path.sep).includes("..")) {
     return null;
   }
-  const { project, info } = root;
-  const current = await stat(project);
-  if (
-    info.dev !== current.dev ||
-    info.ino !== current.ino ||
-    (await realpath(project)) !== project ||
-    (await realpath(root.input)) !== project
-  ) {
+  const project = await realpath(selected);
+  if (project === "/") {
     return null;
+  }
+  const current = await lstat(path.resolve(selected));
+  if (!current.isDirectory()) {
+    return null;
+  }
+  if (requested === undefined || !allowSelection) {
+    const initial = await original;
+    if (
+      !initial ||
+      current.dev !== initial.dev ||
+      current.ino !== initial.ino ||
+      project !== (await realpath(defaultProject))
+    ) {
+      return null;
+    }
   }
   const home = homedir();
   if (project === (await realpath(home).catch(() => home))) {

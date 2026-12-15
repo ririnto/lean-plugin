@@ -52,7 +52,7 @@ For one project, leave caller selection restricted to that directory.
 Some [Agent Plugin hosts][plugin-cwd] launch stdio servers in `PLUGIN_ROOT`.
 The server rejects that directory and its children as projects.
 If the host cannot set the working directory, pin an approved path with
-`LEAN_PLUGIN_PROJECT` or allow specific projects as shown below.
+`LEAN_PLUGIN_PROJECT` or enable caller selection as shown below.
 
 ### Select a project for one call
 
@@ -68,23 +68,27 @@ for a file check and a package check in the same workspace.
 { "project": "/srv/lean/A" }
 ```
 
-The host controls which directories are eligible. A pinned
-`LEAN_PLUGIN_PROJECT` takes precedence over all other choices, including
-in a VM. Without a pin, the host can approve additional exact roots at
-startup by setting this MCP environment variable to a JSON array string.
+By default the caller can only select the server's startup project.
+A host that authorizes the user's choice of project can enable selection
+once in its MCP server environment. This also works when the server starts
+outside a Lake project.
 
 ```json
-{ "LEAN_PLUGIN_PROJECTS": "[\"/srv/lean/A\",\"/srv/lean/B\"]" }
+{ "LEAN_PLUGIN_ALLOW_PROJECT_SELECTION": "1" }
 ```
 
-The list never selects a default. When the server starts outside a Lake
-project, pass `project` on every check. An invalid selection fails the call.
-Restart the server after replacing a project directory or changing approvals.
+Pass `project` on each call that needs a different directory. No project
+list is needed. Omission uses the startup default. An invalid selection
+fails the call. Use an ordinary directory with a regular Lake configuration.
+The server rejects project symlinks, home, root and plugin directories.
+A host pin (`LEAN_PLUGIN_PROJECT`) always confines calls to that project,
+including in a VM, even with selection enabled.
 
-Lake can execute project code. Review the project and obtain user consent
-before each run. Supplying a path does not grant permission. Keep tool
-confirmations enabled, including when using a project list. Never use a
-global auto-approval setting for these tools.
+Lake can execute project code. Enable selection only when the host enforces
+tool permissions. A path selects the target. The host must confirm execution
+with the user unless an existing grant covers the requested tool and project.
+The server does not add a second prompt or enable automatic approval.
+Leave selection disabled if the host approves arbitrary tool calls globally.
 
 ## Connect with the MCP TypeScript SDK
 
