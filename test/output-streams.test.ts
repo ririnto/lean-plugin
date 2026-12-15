@@ -107,6 +107,7 @@ await test(
     const bin = path.join(toolchain, "bin");
     const broken = path.join(fixture, "broken-toolchain");
     await mkdir(project);
+    await writeFile(path.join(project, "lakefile.toml"), 'name = "Fixture"\n');
     await mkdir(path.join(broken, "bin"), { recursive: true });
     await finishAll(
       cases.map(async ({ file }) => {
@@ -171,8 +172,9 @@ esac
                 assert.deepEqual(
                   result.structuredContent,
                   status === "unavailable"
-                    ? { status, output }
+                    ? { project, status, output }
                     : {
+                        project,
                         status,
                         output,
                         diagnostics: [],
@@ -199,10 +201,6 @@ esac
         await writeFile(
           path.join(project, "lean-toolchain"),
           "leanprover/lean4:nightly-2026-12-09\n"
-        );
-        await writeFile(
-          path.join(project, "lakefile.toml"),
-          'name = "Fixture"\n'
         );
         await writeFile(
           path.join(project, "lake-manifest.json"),

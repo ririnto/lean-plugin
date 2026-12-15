@@ -119,6 +119,7 @@ cat "$2"
       const result = await request.result;
       assert.equal(result.isError, false);
       assert.deepEqual(result.structuredContent, {
+        project: fixture.project,
         status: "passed",
         diagnostics: [],
         diagnosticsTruncated: false,
@@ -157,7 +158,10 @@ cat "$2"
     }
     await fixture.assertStagesEmpty();
     const files = await readdir(fixture.project);
-    assert.deepEqual(files.toSorted(), Object.keys(sources));
+    assert.deepEqual(files.toSorted(), [
+      ...Object.keys(sources),
+      "lakefile.toml"
+    ]);
     await fixture.assertSources();
   } finally {
     first.controller.abort();

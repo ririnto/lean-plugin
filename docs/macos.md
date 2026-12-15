@@ -3,8 +3,12 @@
 ## Native file diagnostics and package verification
 
 Run the installed `lean-mcp` executable directly on the Mac.
-Set `LEAN_PLUGIN_PROJECT` to a dedicated, approved Lake project on the Mac and
-`LEAN_SYSROOT` to the unpacked official macOS `nightly-2026-12-09`.
+Set the server working directory to a dedicated, approved Lake project.
+In the [MCP server environment](../README.md#configure-the-server), set
+`NODE_USE_SYSTEM_CA` to `"1"` for Node.js 24.6.0 or later and `LEAN_SYSROOT`
+to the unpacked official macOS `nightly-2026-12-09`.
+If the host cannot set the working directory, use an absolute
+`LEAN_PLUGIN_PROJECT` override.
 For Apple silicon, use `lean-4.38.0-nightly-2026-12-09-darwin_aarch64.tar.zst`.
 Use absolute paths; an elan shim is not an unpacked toolchain. If upgrading,
 use `LEAN_SYSROOT` in place of the previous plugin-specific toolchain setting
@@ -40,7 +44,7 @@ Reading the packaged skill resources does not require either toolchain.
    This example uses Apple virtualization and Debian 12.
    It does not mount host folders or forward the SSH agent or application ports.
 
-2. In the guest, install Node.js 24 or later, Git, Bubblewrap, and the unpacked
+2. In the guest, install Node.js 24.6.0 or later, Git, Bubblewrap, and the unpacked
    official Linux `nightly-2026-12-09` matching the **guest** architecture.
    For Apple silicon, use `lean-4.38.0-nightly-2026-12-09-linux_aarch64.tar.zst`.
    Unpack the release to `/opt/lean/nightly-2026-12-09` for this example.
@@ -73,7 +77,7 @@ inherit your shell's `PATH`.
       "command": "limactl",
       "args": [
         "shell", "--workdir", "/", "--preserve-env=false", "lean-mcp", "--",
-        "env", "LEAN_PLUGIN_PROJECT=/srv/lean/example",
+        "env", "NODE_USE_SYSTEM_CA=1", "LEAN_PLUGIN_PROJECT=/srv/lean/example",
         "LEAN_SYSROOT=/opt/lean/nightly-2026-12-09",
         "/opt/lean-mcp/node_modules/.bin/lean-mcp"
       ]

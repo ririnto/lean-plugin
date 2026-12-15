@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, realpathSync, statSync } from "node:fs";
 import {
   access,
   cp,
@@ -10,7 +10,33 @@ import {
   rm,
   stat
 } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
+
+import { z } from "zod/v4";
+
+const pin = process.env.LEAN_PLUGIN_PROJECT;
+const startup = process.cwd();
+const additional =
+  pin === undefined
+    ? z
+        .array(z.string().refine((entry) => path.isAbsolute(entry)))
+        .parse(JSON.parse(process.env.LEAN_PLUGIN_PROJECTS ?? "[]"))
+    : [];
+const approved = [pin ?? startup, ...additional].flatMap((input) => {
+  if (path.isAbsolute(input)) {
+    try {
+      const project = realpathSync(input);
+      const info = statSync(project);
+      if (info.isDirectory() && project !== "/") {
+        return [{ input, project, info }];
+      }
+    } catch {
+      return [];
+    }
+  }
+  return [];
+});
 
 const nestedPath = (root: string, descendant: string) => {
   const child = path.relative(root, descendant);
@@ -65,6 +91,54 @@ export const canonicalSource = async (project: string, file: string) => {
     return null;
   }
   return null;
+};
+
+export const selectProject = async (requested?: string) => {
+  const selected = requested ?? pin ?? startup;
+  const root = approved.find(
+    ({ input, project }) => input === selected || project === selected
+  );
+  if (!root) {
+    return null;
+  }
+  const { project, info } = root;
+  const current = await stat(project);
+  if (
+    info.dev !== current.dev ||
+    info.ino !== current.ino ||
+    (await realpath(project)) !== project ||
+    (await realpath(root.input)) !== project
+  ) {
+    return null;
+  }
+  const home = homedir();
+  if (project === (await realpath(home).catch(() => home))) {
+    return null;
+  }
+  if (process.env.PLUGIN_ROOT !== undefined) {
+    const plugin = await realpath(process.env.PLUGIN_ROOT);
+    if (project === plugin || nestedPath(plugin, project)) {
+      return null;
+    }
+  }
+  const configs = await Promise.all(
+    ["lakefile.lean", "lakefile.toml"].map(async (name) => {
+      try {
+        const entry = await lstat(path.join(project, name));
+        return entry.isFile();
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "ENOENT"
+        ) {
+          return null;
+        }
+        throw error;
+      }
+    })
+  );
+  return configs.includes(true) && !configs.includes(false) ? project : null;
 };
 
 export const approvedToolchain = async (

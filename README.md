@@ -35,11 +35,56 @@ For example, `2026.1.2-1` gives npm and MCP version `4.38.0-2026.1.2.1`.
 3. With Node.js 24 or later, run `npm install @lean-mcp/lean-mcp` outside the Lake
    workspace. Set your MCP client's command to the absolute path of
    `node_modules/.bin/lean-mcp`.
-   Set `LEAN_PLUGIN_PROJECT` to the absolute workspace path and `LEAN_SYSROOT`
-   to the absolute release path. Keep the two directories separate, with
-   neither inside the other. If upgrading, replace the
-   previous plugin-specific toolchain setting with `LEAN_SYSROOT` without
-   changing its path.
+   Set the server's working directory to the approved Lake project root and
+   `LEAN_SYSROOT` to the absolute path of the unpacked toolchain. Keep the
+   two directories separate, with neither inside the other.
+4. Set `NODE_USE_SYSTEM_CA` to `"1"` in the MCP server environment before
+   launching Node or npx. [Node.js 24.6.0 or later][system-ca] adds system
+   certificates to its trusted roots for that process. This also covers
+   package downloads when npx launches the server.
+
+The server uses its startup working directory unless the host sets
+`LEAN_PLUGIN_PROJECT` to an absolute path. Remove old overrides when switching
+to working-directory selection. Empty and relative overrides fail. The server
+never searches parent directories or reuses another project's path.
+For one project, leave caller selection restricted to that directory.
+
+Some [Agent Plugin hosts][plugin-cwd] launch stdio servers in `PLUGIN_ROOT`.
+The server rejects that directory and its children as projects.
+If the host cannot set the working directory, pin an approved path with
+`LEAN_PLUGIN_PROJECT` or allow specific projects as shown below.
+
+### Select a project for one call
+
+`lean_diagnostics`, `lean_verify` and `lean_open_verification` accept an optional
+absolute `project` path on the server machine. For example, these are arguments
+for a file check and a package check in the same workspace.
+
+```json
+{ "project": "/srv/lean/A", "file": "Example.lean" }
+```
+
+```json
+{ "project": "/srv/lean/A" }
+```
+
+The host controls which directories are eligible. A pinned
+`LEAN_PLUGIN_PROJECT` takes precedence over all other choices, including
+in a VM. Without a pin, the host can approve additional exact roots at
+startup by setting this MCP environment variable to a JSON array string.
+
+```json
+{ "LEAN_PLUGIN_PROJECTS": "[\"/srv/lean/A\",\"/srv/lean/B\"]" }
+```
+
+The list never selects a default. When the server starts outside a Lake
+project, pass `project` on every check. An invalid selection fails the call.
+Restart the server after replacing a project directory or changing approvals.
+
+Lake can execute project code. Review the project and obtain user consent
+before each run. Supplying a path does not grant permission. Keep tool
+confirmations enabled, including when using a project list. Never use a
+global auto-approval setting for these tools.
 
 ## Connect with the MCP TypeScript SDK
 
@@ -65,8 +110,9 @@ try {
   await client.connect(
     new StdioClientTransport({
       command: "lean-mcp",
+      cwd: "<approved Lake workspace root>",
       env: {
-        LEAN_PLUGIN_PROJECT: "<approved Lake workspace root>",
+        NODE_USE_SYSTEM_CA: "1",
         LEAN_SYSROOT: "<unpacked Lean nightly root>"
       }
     })
@@ -121,6 +167,7 @@ the kernel and check their axioms.
 See `tools/list` for schemas. Read `structuredContent.status` to distinguish a
 Lean rejection (`failed`) from a verifier that could not check (`unavailable`).
 MCP clients without structured output can read the same result as JSON text.
+Checks that reach the toolchain report the canonical `project` path.
 Use `output` to investigate the result; it may contain local paths. For
 `invalid_input`, retry with an existing project-relative file without symlink
 components.
@@ -172,7 +219,11 @@ On Linux or macOS, open **Lean verification** in a thread to see the report.
 The MCP Apps host must support thread entrypoints.
 Its initialization response must include the `serverTools` capability.
 Select **Verify** to run `lean_verify` and see its status and output in that tab.
-The report starts idle.
+The report starts idle. The host can forward the project via
+`ui/notifications/tool-input` or `ui/notifications/tool-result`.
+Check the displayed project before selecting
+**Verify**. If the host does not forward the selection, use a direct
+`lean_verify` call with the approved path.
 
 Select **Stop waiting** to stop the report from waiting for a response.
 The server check may continue running.
@@ -182,8 +233,8 @@ Reopen the report to run verification again.
 ## Check the plugin from source
 
 From the repository root, run `pnpm run check` for Markdownlint, TypeScript,
-Ultracite, and tests. The tests set `LEAN_PLUGIN_PROJECT` to a temporary
-Lake workspace. To verify your own package, use [`lean_verify`](#tools).
+Ultracite, and tests. The tests run in temporary Lake workspaces.
+To verify your own package, use [`lean_verify`](#tools).
 
 Proof tests skip if `LEAN_SYSROOT` is unset or Linux cannot start Bubblewrap.
 The suite can still pass. For the host checks in `.github/workflows/check.yaml`,
@@ -199,7 +250,9 @@ set `LEAN_SYSROOT` to the absolute path of the
   `rejects a proof with sorry` both passed rather than skipped.
 
 [editor]: https://marketplace.visualstudio.com/items?itemName=leanprover.lean4
+[plugin-cwd]: https://github.com/openai/codex/blob/753549cc325cec9b21b912e761f3fb96505b57e9/codex-rs/codex-mcp/src/agent_plugin_config.rs#L217-L230
 [release]: https://github.com/leanprover/lean4-nightly/releases/tag/nightly-2026-12-09
 [seatbelt]: https://github.com/leanprover/lean4/pull/16739
 [skills]: https://github.com/leanprover/skills/tree/7d3da0282e7b724b07620e45cf212f2e05e19334
 [stable-check]: https://github.com/leanprover/lean4/blob/v4.37.0/src/lake/Lake/CLI/Check.lean#L898-L915
+[system-ca]: https://nodejs.org/docs/latest-v24.x/api/cli.html#node_use_system_ca1

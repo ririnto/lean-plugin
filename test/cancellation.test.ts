@@ -146,6 +146,7 @@ esac
 
     const control = await diagnostics("Control.lean", 10_000);
     assert.deepEqual(control.structuredContent, {
+      project,
       status: "passed",
       diagnostics: [],
       diagnosticsTruncated: false,

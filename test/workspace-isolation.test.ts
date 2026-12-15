@@ -70,6 +70,7 @@ printf 'mounted file read\\noutside file unavailable\\noutside link unavailable\
       cleanExit: true
     });
     assert.deepEqual(await checkTool(client, undefined, 45_000), {
+      project,
       status: "passed",
       output:
         "mounted file read\noutside file unavailable\noutside link unavailable\ninside link read\ncopy marker written"
@@ -78,7 +79,10 @@ printf 'mounted file read\\noutside file unavailable\\noutside link unavailable\
     const expected = rows
       .filter(([, file]) => file !== outside)
       .map(([, file]) => path.basename(file));
-    assert.deepEqual(entries.toSorted(), expected.toSorted());
+    assert.deepEqual(
+      entries.toSorted(),
+      [...expected, "lakefile.toml"].toSorted()
+    );
     await finishAll(
       rows.map(async ([kind, file, value]) => {
         const observed =

@@ -4,10 +4,20 @@ import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 
 import { diagnosticFields } from "./diagnostics.ts";
+import { invalidProject } from "./verifier.ts";
 import type { runLean } from "./verifier.ts";
+import { selectProject } from "./workspace.ts";
 
 const verificationResourceUri = "ui://lean-plugin/verification";
+const projectInput = z
+  .string()
+  .min(1)
+  .optional()
+  .describe(
+    "Absolute path of a Lake project approved by the host for this call. Omit to use the host default. Ask for permission before running project code."
+  );
 const resultSchema = z.object({
+  project: z.string().optional(),
   status: z.enum(["failed", "invalid_input", "passed", "unavailable"]),
   output: z.string()
 });
@@ -65,6 +75,7 @@ export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
         "Elaborate one project-relative Lean source file in the approved Lake workspace. Diagnostics use project-relative files, one-based lines and zero-based Unicode code point columns. Check diagnosticsTruncated before treating the list as complete. A successful result is not proof verification. The Lake diagnostics phase has a fixed 120-second limit. Set the client timeout to also cover workspace copying and the Lean version probe.",
       title: "Check Lean file diagnostics",
       inputSchema: z.strictObject({
+        project: projectInput,
         file: z
           .string()
           .min(1)
@@ -74,8 +85,10 @@ export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
       }),
       outputSchema: resultSchema.extend(diagnosticFields.partial().shape)
     },
-    async ({ file }, { mcpReq }) =>
-      toolResult(await check({ kind: "diagnostics", file }, mcpReq.signal))
+    async ({ file, project }, { mcpReq }) =>
+      toolResult(
+        await check({ kind: "diagnostics", file, project }, mcpReq.signal)
+      )
   );
   registerDocument(
     server,
@@ -90,7 +103,7 @@ export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
       title: "Lean verification",
       description:
         "Open a per-thread report for manually running Lean package verification.",
-      inputSchema: z.strictObject({}),
+      inputSchema: z.strictObject({ project: projectInput }),
       _meta: {
         ui: {
           resourceUri: verificationResourceUri,
@@ -101,14 +114,23 @@ export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
         }
       }
     },
-    () => ({
-      content: [
-        {
-          type: "text",
-          text: "Lean verification report opened. Select Verify in the app to run the sandboxed package check."
-        }
-      ]
-    })
+    async ({ project }) => {
+      if (
+        project !== undefined &&
+        (await selectProject(project).catch(() => null)) === null
+      ) {
+        return toolResult(invalidProject(project));
+      }
+      return {
+        content: [
+          {
+            type: "text",
+            text: "Lean verification report opened. Select Verify in the app to run the sandboxed package check."
+          }
+        ],
+        structuredContent: project === undefined ? {} : { project }
+      };
+    }
   );
   server.registerTool(
     "lean_verify",
@@ -116,10 +138,10 @@ export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
       title: "Verify the Lean package",
       description:
         "Check the approved Lake package's default targets and report the results of sandboxed kernel replay and standard-axiom checks. The Lake check phase defaults to 240 seconds and can be set to 240–600 seconds at server startup with LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS. Set the client timeout above the selected limit plus 25 seconds for sandbox probes, and allow additional time for workspace copying.",
-      inputSchema: z.strictObject({}),
+      inputSchema: z.strictObject({ project: projectInput }),
       outputSchema: resultSchema
     },
-    async (_, { mcpReq }) =>
-      toolResult(await check({ kind: "verify" }, mcpReq.signal))
+    async ({ project }, { mcpReq }) =>
+      toolResult(await check({ kind: "verify", project }, mcpReq.signal))
   );
 };
