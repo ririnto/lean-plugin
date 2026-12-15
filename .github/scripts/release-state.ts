@@ -93,16 +93,14 @@ export const checkRegistry = (
   integrity?: string
 ) => {
   const { version, toolsTag } = releaseVersion(tag);
-  const holding = `holding-${version}`;
   const pkg = record(metadata);
   const versions = record(pkg.versions);
   assert.equal(pkg.name, name);
   assert.deepEqual(tags, pkg["dist-tags"], "Inconsistent npm dist-tags");
   if (integrity === undefined) {
     assert.ok(!Object.hasOwn(versions, version), "Version already exists");
-    assert.ok(!Object.hasOwn(tags, holding), "Holding tag already exists");
   } else {
-    assert.equal(tags[holding], version);
+    assert.equal(tags[toolsTag], version, "Expected the permanent Lean tag");
     assert.partialDeepStrictEqual(versions[version], {
       name,
       version,
@@ -118,24 +116,15 @@ export const checkRegistry = (
     lean === undefined ||
       (typeof lean === "string" && Object.hasOwn(versions, lean))
   );
-  if (tags.latest === version) {
-    assert.equal(lean, version, "latest moved before the Lean tag");
+  if (
+    integrity === undefined &&
+    (lean !== undefined || tags.latest.startsWith(`${leanBaseVersion}-`))
+  ) {
+    assert.equal(lean, tags.latest, "Incomplete prior Lean release");
   }
   for (const [prior, info] of Object.entries(versions)) {
     assert.partialDeepStrictEqual(info, { name, version: prior });
     if (prior === version) {
-      continue;
-    }
-    if (prior === "0.0.0-stage") {
-      assert.notEqual(tags.latest, prior);
-      assert.notEqual(lean, prior);
-      continue;
-    }
-    if (prior === "2026.12.15-1") {
-      assert.notEqual(lean, prior);
-      assert.partialDeepStrictEqual(info, {
-        dist: { shasum: "bebfb447536e7662f4563321aaa632e0ac566236" }
-      });
       continue;
     }
     const match =
@@ -228,7 +217,8 @@ export const checkProvenance = (
     1,
     "Expected one verified npm provenance attestation"
   );
-  const { payload } = record(record(proofs[0].bundle).dsseEnvelope);
+  const bundle = record(proofs[0].bundle);
+  const { payload } = record(bundle.dsseEnvelope);
   assert.ok(typeof payload === "string");
   const statement = record(
     JSON.parse(Buffer.from(payload, "base64").toString())
@@ -240,9 +230,11 @@ export const checkProvenance = (
     }
   ]);
   assert.partialDeepStrictEqual(statement, {
+    _type: "https://in-toto.io/Statement/v1",
     predicateType,
     predicate: {
       buildDefinition: {
+        internalParameters: { github: { event_name: "push" } },
         externalParameters: {
           workflow: {
             repository,
@@ -264,4 +256,7 @@ export const checkProvenance = (
       }
     }
   });
+  const { rawBytes } = record(record(bundle.verificationMaterial).certificate);
+  assert.ok(typeof rawBytes === "string");
+  return Buffer.from(rawBytes, "base64");
 };

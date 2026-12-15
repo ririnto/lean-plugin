@@ -16,47 +16,10 @@ const name = "@lean-mcp/lean-mcp";
 const tag = "2026.12.14-10";
 const { version, toolsTag } = releaseVersion(tag);
 const predicateType = "https://slsa.dev/provenance/v1";
-const holding = `holding-${version}`;
+const previous = `${leanBaseVersion}-2026.12.14.9`;
 const integrity = "sha512-matched";
-const bootstrap = "2026.12.15-1";
-const original = {
-  name,
-  version: bootstrap,
-  dist: { shasum: "bebfb447536e7662f4563321aaa632e0ac566236" }
-};
-const held = { name, version, dist: { integrity } };
-
-await test("only the original bootstrap release can precede a lower Lean-based version", () => {
-  const tags = { latest: bootstrap };
-  const pkg = { name, "dist-tags": tags, versions: { [bootstrap]: original } };
-  assert.deepEqual(checkRegistry(tag, pkg, tags), tags);
-  assert.throws(() =>
-    checkRegistry(
-      tag,
-      {
-        ...pkg,
-        versions: { [bootstrap]: { ...original, dist: { shasum: "wrong" } } }
-      },
-      tags
-    )
-  );
-  assert.throws(
-    () =>
-      checkRegistry(
-        tag,
-        { ...pkg, versions: { ...pkg.versions, [version]: held } },
-        tags
-      ),
-    /already exists/u
-  );
-  assert.throws(
-    () => checkRegistry(tag, pkg, { latest: version }),
-    /Inconsistent/u
-  );
-});
 
 await test("an unknown or newer version blocks publication even before promotion", () => {
-  const previous = `${leanBaseVersion}-2026.12.14.9`;
   const tags = { latest: previous, [toolsTag]: previous };
   const pkg = {
     name,
@@ -64,6 +27,34 @@ await test("an unknown or newer version blocks publication even before promotion
     versions: { [previous]: { name, version: previous } }
   };
   assert.deepEqual(checkRegistry(tag, pkg, tags), tags);
+  assert.throws(
+    () => checkRegistry(tag, pkg, { latest: version }),
+    /Inconsistent/u
+  );
+  assert.throws(
+    () =>
+      checkRegistry(
+        tag,
+        { ...pkg, "dist-tags": { latest: previous } },
+        { latest: previous }
+      ),
+    /Incomplete/u
+  );
+  const latest = "4.37.0-2026.12.13.1";
+  const interrupted = { ...tags, latest };
+  assert.throws(
+    () =>
+      checkRegistry(
+        tag,
+        {
+          name,
+          "dist-tags": interrupted,
+          versions: { ...pkg.versions, [latest]: { name, version: latest } }
+        },
+        interrupted
+      ),
+    /Incomplete/u
+  );
   for (const prior of [
     "unknown",
     "2026.12.16-1",
@@ -85,23 +76,23 @@ await test("an unknown or newer version blocks publication even before promotion
   }
 });
 
-await test("recovery requires matching integrity and allows only ordered partial promotion", () => {
-  const versions = { [bootstrap]: original, [version]: held };
-  for (const tags of [
-    { latest: bootstrap, [holding]: version },
-    { latest: bootstrap, [holding]: version, [toolsTag]: version },
-    { latest: version, [holding]: version, [toolsTag]: version }
-  ]) {
+await test("retry accepts the exact release on its permanent Lean tag before and after latest", () => {
+  const versions = {
+    [previous]: { name, version: previous },
+    [version]: { name, version, dist: { integrity } }
+  };
+  for (const latest of [previous, version]) {
+    const tags = { latest, [toolsTag]: version, other: previous };
     const pkg = { name, versions, "dist-tags": tags };
     assert.deepEqual(checkRegistry(tag, pkg, tags, integrity), tags);
     assert.throws(() => checkRegistry(tag, pkg, tags, "sha512-wrong"));
-    assert.throws(() => checkRegistry(tag, pkg, tags));
+    assert.throws(() => checkRegistry(tag, pkg, tags), /already exists/u);
   }
   for (const tags of [
-    { latest: bootstrap },
-    { latest: bootstrap, [holding]: bootstrap },
-    { latest: version, [holding]: version },
-    { latest: "unknown", [holding]: version }
+    { latest: previous },
+    { latest: previous, [toolsTag]: previous },
+    { latest: version, [toolsTag]: previous },
+    { latest: "unknown", [toolsTag]: version }
   ]) {
     assert.throws(() =>
       checkRegistry(tag, { name, versions, "dist-tags": tags }, tags, integrity)
@@ -151,6 +142,7 @@ await test("verified provenance binds the exact archive to the submitting run, a
   const repository = "https://github.com/ririnto/lean-plugin";
   const ref = `refs/tags/${tag}`;
   const statement = {
+    _type: "https://in-toto.io/Statement/v1",
     predicateType,
     subject: [
       {
@@ -160,6 +152,7 @@ await test("verified provenance binds the exact archive to the submitting run, a
     ],
     predicate: {
       buildDefinition: {
+        internalParameters: { github: { event_name: "push" } },
         externalParameters: {
           workflow: {
             repository,
@@ -191,6 +184,7 @@ await test("verified provenance binds the exact archive to the submitting run, a
           {
             predicateType,
             bundle: {
+              verificationMaterial: { certificate: { rawBytes: "YWJj" } },
               dsseEnvelope: {
                 payload: Buffer.from(JSON.stringify(statement)).toString(
                   "base64"
@@ -202,7 +196,10 @@ await test("verified provenance binds the exact archive to the submitting run, a
       }
     ]
   };
-  checkProvenance(audit, tag, "abc", "commit", "123", "1");
+  assert.deepEqual(
+    checkProvenance(audit, tag, "abc", "commit", "123", "1"),
+    Buffer.from("abc")
+  );
   for (const [digest, commit, run, attempt] of [
     ["wrong", "commit", "123", "1"],
     ["abc", "wrong", "123", "1"],
@@ -249,7 +246,7 @@ const ready = () =>
   });
 const missing = () => new Response(null, { status: 404 });
 
-await test("holding waits for the exact provenance bundle after the tarball", async (context) => {
+await test("verification waits for the exact provenance bundle after the tarball", async (context) => {
   const cases = [
     ["available", [ready()], true],
     ["delayed", [missing(), ready()], true],
