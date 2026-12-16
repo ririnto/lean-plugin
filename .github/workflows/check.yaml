@@ -84,13 +84,13 @@ jobs:
         run: node .github/scripts/runtime-release.ts verify
       - name: Pack the npm distribution
         if: env.MODE != 'docs'
-        run: node scripts/pack-main.ts "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz"
+        run: node scripts/pack-main.ts "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz" "$RUNNER_TEMP/lean-plugin.tgz"
       - name: Pack the platform runtime and shared Lean modules
         if: env.MODE == 'runtime'
         run: node scripts/pack-runtime.ts "$RUNNER_TEMP/lean" "$RUNNER_TEMP/runtime"
-      - name: Check both client tarballs and request sizes
+      - name: Check client tarballs and request sizes
         if: env.MODE != 'docs'
-        run: node .github/scripts/npm-payload.ts "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz"
+        run: node .github/scripts/npm-payload.ts "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz" "$RUNNER_TEMP/lean-plugin.tgz"
       - name: Reinstall offline and verify standalone, CLI and MCP consumers
         if: env.MODE != 'docs'
         env:
@@ -100,8 +100,8 @@ jobs:
           if [ "$MODE" = runtime ]; then
             set -- "$RUNNER_TEMP"/runtime/*.tgz
           fi
-          node scripts/check-bundled.ts npm "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz" "$@"
-          node scripts/check-bundled.ts pnpm "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz" "$@"
+          node scripts/check-bundled.ts npm "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz" "$RUNNER_TEMP/lean-plugin.tgz" "$@"
+          node scripts/check-bundled.ts pnpm "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz" "$RUNNER_TEMP/lean-plugin.tgz" "$@"
       - name: Check the exact distribution and skill resources
         if: env.MODE != 'docs' && matrix.job == 'linux-proof'
         env:
@@ -118,6 +118,7 @@ jobs:
           path: |
             ${{ runner.temp }}/lean-plugin-cli.tgz
             ${{ runner.temp }}/lean-plugin-mcp.tgz
+            ${{ env.MODE != 'runtime' && format('{0}/lean-plugin.tgz', runner.temp) || '' }}
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         if: env.MODE == 'runtime'

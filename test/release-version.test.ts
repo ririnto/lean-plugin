@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 
 import metadata from "../package.json" with { type: "json" };
-import { cliVersion } from "../scripts/cli-version.ts";
+import { cliVersion, pluginVersion } from "../scripts/cli-version.ts";
 import { leanBaseVersion } from "../src/lean-version.ts";
 
 const preview = (tag: string, previous = "") =>
@@ -76,9 +76,10 @@ await test("release tags reject invalid dates and sequences", () => {
   }
 });
 
-const plan = (tag: string, input = "") =>
+const plan = (tag: string, input = "", trusted?: string) =>
   execFileSync(process.execPath, [".github/scripts/client-package.ts", tag], {
     input,
+    env: { ...process.env, LEAN_PLUGIN_TRUSTED_PUBLISHER: trusted },
     encoding: "utf-8",
     stdio: "pipe"
   });
@@ -90,9 +91,23 @@ await test("a tag selects only clients with that release version", () => {
       .replace(/\.(?=\d+$)/u, "-");
     assert.equal(
       plan(tag),
-      `version=${version}\nlean_tag=lean-${leanBaseVersion}\ncli=${version === cliVersion}\nmcp=${version === metadata.version}\n`
+      `version=${version}\nlean_tag=lean-${leanBaseVersion}\ncli=${version === cliVersion}\nmcp=${version === metadata.version}\nplugin=false\n`
     );
     assert.throws(() => plan(tag, tag), /must be newer/u);
   }
   assert.throws(() => plan("2000.1.1-1"), /No client version matches/u);
+});
+
+await test("lean-plugin needs explicit trusted publishing and a separate version", () => {
+  const tag = pluginVersion
+    .slice(leanBaseVersion.length + 1)
+    .replace(/\.(?=\d+$)/u, "-");
+  for (const trusted of [undefined, "false", "1"]) {
+    assert.throws(() => plan(tag, "", trusted), /Confirm trusted publishing/u);
+  }
+  assert.equal(
+    plan(tag, "", "true"),
+    `version=${pluginVersion}\nlean_tag=lean-${leanBaseVersion}\ncli=false\nmcp=false\nplugin=true\n`
+  );
+  assert.throws(() => plan(tag, tag, "true"), /must be newer/u);
 });

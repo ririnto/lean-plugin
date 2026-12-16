@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   cp,
   lstat,
@@ -19,6 +19,7 @@ import { verifyInstalledRuntime } from "../.github/scripts/runtime-release.ts";
 import metadata from "../package.json" with { type: "json" };
 import {
   hostPlatform,
+  leanVersion,
   nativeFiles,
   runtimeDependencies,
   runtimeVersion
@@ -33,6 +34,7 @@ import {
   runtimes,
   writeProof
 } from "./check-consumer.ts";
+import { pluginVersion } from "./cli-version.ts";
 
 const inventory = async (base: string) => {
   const files = await readdir(path.join(base, "lib/lean"), { recursive: true });
@@ -103,6 +105,62 @@ if (process.env.PLATFORM !== undefined) {
 }
 await checkClients();
 await checkCli();
+if (runtimes.length === 0) {
+  await using combined = await mkdtempDisposable(
+    path.join(tmpdir(), "lean-plugin-install-")
+  );
+  await install(combined.path, ["plugin"]);
+  const command = path.join(combined.path, "node_modules/.bin/lean");
+  const cwd = path.join(combined.path, "Approved project α");
+  await writeProof(cwd);
+  const env = {
+    HOME: path.join(combined.path, "home"),
+    PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`
+  };
+  await mkdir(env.HOME);
+  assert.match(
+    execFileSync(command, ["--help"], { cwd, env, encoding: "utf-8" }),
+    /lean mcp/u
+  );
+  const invalid = spawnSync(command, ["mcp", "verify"], {
+    cwd,
+    env,
+    encoding: "utf-8",
+    timeout: 10_000
+  });
+  assert.equal(invalid.status, 2);
+  assert.equal(invalid.stdout, "");
+  assert.match(invalid.stderr, /Usage: lean mcp/u);
+  assert.ok(
+    execFileSync(command, ["lake", "--version"], {
+      cwd,
+      env,
+      encoding: "utf-8",
+      timeout: 300_000
+    }).includes(leanVersion)
+  );
+  await withInstalledClient(
+    {
+      name: "lean-plugin-consumer",
+      transport: { command, args: ["mcp"], cwd, env }
+    },
+    async (client) => {
+      assert.deepEqual(client.getServerVersion(), {
+        name: "lean-plugin",
+        version: pluginVersion
+      });
+      const { tools } = await client.listTools();
+      assert.deepEqual(tools.map(({ name }) => name).toSorted(), [
+        "lean_diagnostics",
+        "lean_open_verification",
+        "lean_verify"
+      ]);
+      const result = await checkTool(client, "Example.lean");
+      assert.equal(result.status, "passed", result.output);
+      assert.equal(result.project, await realpath(cwd));
+    }
+  );
+}
 await using directory = await mkdtempDisposable(
   path.join(tmpdir(), "lean-mcp-install-")
 );

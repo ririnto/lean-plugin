@@ -2,14 +2,18 @@ import assert from "node:assert/strict";
 import timers from "node:timers/promises";
 
 import packageInfo from "../../package.json" with { type: "json" };
-import { cliVersion } from "../../scripts/cli-version.ts";
+import { cliVersion, pluginVersion } from "../../scripts/cli-version.ts";
 import { assertNewer, releaseVersion } from "../../scripts/release-version.ts";
 import { leanBaseVersion } from "../../src/lean-version.ts";
 
-export const clients = ["@lean-plugin/cli", "@lean-plugin/mcp"] as const;
+export const scopedClients = ["@lean-plugin/cli", "@lean-plugin/mcp"] as const;
+export const clients = [...scopedClients, "lean-plugin"] as const;
 export const clientVersion = (name: string) => {
   assert.equal(packageInfo.name, "@lean-plugin/mcp");
   assert.ok(clients.some((client) => client === name));
+  if (name === "lean-plugin") {
+    return pluginVersion;
+  }
   return name === packageInfo.name ? packageInfo.version : cliVersion;
 };
 export const repository = "https://github.com/ririnto/lean-plugin";

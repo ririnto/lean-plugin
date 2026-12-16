@@ -30,7 +30,7 @@ import { clientFilename, inspectClient } from "./client-package.ts";
 import { installForAudit } from "./npm-install.ts";
 import { checkPayloadSize } from "./npm-payload.ts";
 import {
-  clients,
+  scopedClients,
   clientVersion,
   get,
   provenanceStatement,
@@ -778,11 +778,11 @@ if (import.meta.main) {
         const files = await readdir(folder);
         assert.deepEqual(
           files.toSorted(),
-          clients.map(clientFilename).toSorted()
+          scopedClients.map(clientFilename).toSorted()
         );
         subjects.push(
           ...(await Promise.all(
-            clients.map(async (name) => {
+            scopedClients.map(async (name) => {
               const file = path.join(folder, clientFilename(name));
               inspectClient(file);
               return subject(
