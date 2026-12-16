@@ -21,6 +21,7 @@ import {
   registry,
   repository,
   submissionAttempt,
+  tagWaitMs,
   waitFor
 } from "./release-state.ts";
 
@@ -60,14 +61,24 @@ const readTags = async () => {
 
 const registryState = async (fresh = false) =>
   await waitFor(
-    "matching registry metadata",
+    `${name}@${version}`,
     async () => {
       const response = await get(`${registry}/${encoded}`);
       assert.equal(response.status, 200);
       const metadata = record(await response.json());
+      assert.equal(metadata.name, name);
       const tags = await readTags();
-      if (!fresh && !isDeepStrictEqual(metadata["dist-tags"], tags)) {
-        return false;
+      if (!fresh) {
+        const versions = record(metadata.versions);
+        if (!Object.hasOwn(versions, version)) {
+          return "version missing from package metadata";
+        }
+        assert.partialDeepStrictEqual(versions[version], {
+          dist: { integrity }
+        });
+        if (!isDeepStrictEqual(metadata["dist-tags"], tags)) {
+          return "package metadata and dist-tags disagree";
+        }
       }
       return checkRegistry(
         tag,
@@ -77,8 +88,19 @@ const registryState = async (fresh = false) =>
         name
       );
     },
-    30
+    tagWaitMs
   );
+
+const unpublished = async () => {
+  const previous = await registryState(true);
+  const exact = await get(`${url}/${version}`);
+  assert.equal(exact.status, 404, "Expected an unpublished version");
+  assert.ok(
+    (await exact.json()) === `version not found: ${version}`,
+    "Unrecognized npm response. Reconcile npm before retrying."
+  );
+  return previous;
+};
 
 const plan = async () => {
   const current = Number(GITHUB_RUN_ATTEMPT);
@@ -88,10 +110,7 @@ const plan = async () => {
     current
   );
   if (attempt === current) {
-    const previous = await registryState(true);
-    const exact = await get(`${url}/${version}`);
-    assert.equal(exact.status, 404, "Expected an unpublished version");
-    assert.equal(await exact.json(), `version not found: ${version}`);
+    const previous = await unpublished();
     console.log(`previous=${JSON.stringify(previous)}`);
   }
   console.log(`attempt=${attempt}`);
@@ -113,7 +132,7 @@ const verify = async () => {
   await waitFor(`${name}@${version}`, async () => {
     const exact = await get(`${url}/${version}`);
     if (exact.status === 404) {
-      return false;
+      return "version returned 404";
     }
     assert.equal(exact.status, 200);
     const published = record(await exact.json());
@@ -148,19 +167,25 @@ const verify = async () => {
     assert.deepEqual(published.bin, manifest.bin);
     assert.deepEqual(published.engines, manifest.engines);
     const { attestations } = record(published.dist);
-    const tags = await readTags();
-    if (tags[toolsTag] !== version) {
-      if (previous !== undefined) {
-        assert.deepEqual(tags, previous, "Unexpected concurrent tag change");
-      }
-      return false;
-    }
     if (attestations === undefined) {
-      return false;
+      return "missing provenance metadata";
     }
     return await checkArtifacts(version, attestations, tarball, bytes, name);
   });
-  const aliases = initial ? await readTags() : await registryState();
+  const aliases = await waitFor(
+    `${name}@${toolsTag}`,
+    async () => {
+      const tags = await readTags();
+      if (tags[toolsTag] === version) {
+        return tags;
+      }
+      if (previous !== undefined) {
+        assert.deepEqual(tags, previous, "Unexpected concurrent tag change");
+      }
+      return "waiting for Lean tag";
+    },
+    tagWaitMs
+  );
   if (initial) {
     assert.ok(
       aliases.latest === undefined ||
@@ -171,6 +196,8 @@ const verify = async () => {
       [toolsTag]: version,
       ...(aliases.latest !== undefined && { latest: aliases.latest })
     });
+  } else {
+    assert.deepEqual(await registryState(), aliases);
   }
   if (previous !== undefined) {
     assert.deepEqual(aliases, { ...previous, [toolsTag]: version });
@@ -226,16 +253,16 @@ const verify = async () => {
 
 const confirmAlias = async (alias: string, tags: Record<string, unknown>) => {
   await waitFor(
-    alias,
+    `${name}@${alias}`,
     async () => {
       const current = await readTags();
       if (!isDeepStrictEqual(current, { ...tags, [alias]: version })) {
         assert.deepEqual(current, tags, "Unexpected concurrent tag change");
-        return false;
+        return "dist-tag not updated";
       }
       const response = await get(`${url}/${alias}`);
       if (response.status === 404) {
-        return false;
+        return "tag returned 404";
       }
       assert.equal(response.status, 200);
       const published = record(await response.json());
@@ -243,12 +270,12 @@ const confirmAlias = async (alias: string, tags: Record<string, unknown>) => {
         if (tags[alias] !== version) {
           assert.equal(published.version, tags[alias]);
         }
-        return false;
+        return "tag still resolves to the previous version";
       }
       assert.partialDeepStrictEqual(published, { name, dist: { integrity } });
-      return true;
+      return true as const;
     },
-    30
+    tagWaitMs
   );
   console.log(`Confirmed ${alias} → ${name}@${version}`);
 };
@@ -256,6 +283,13 @@ const confirmAlias = async (alias: string, tags: Record<string, unknown>) => {
 switch (process.argv[2]) {
   case "plan": {
     await plan();
+    break;
+  }
+  case "recheck": {
+    assert.deepEqual(
+      await unpublished(),
+      JSON.parse(process.env.PREVIOUS_TAGS ?? "")
+    );
     break;
   }
   case "verify-initial":
@@ -287,6 +321,6 @@ switch (process.argv[2]) {
     break;
   }
   default: {
-    throw new Error("Expected plan, verify or promote");
+    throw new Error("Expected plan, recheck, verify or promote");
   }
 }

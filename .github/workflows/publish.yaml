@@ -44,7 +44,7 @@ jobs:
       !cancelled() && github.event_name == 'workflow_dispatch' && github.repository == 'ririnto/lean-plugin' && github.ref == 'refs/heads/main' && (needs.runtime-build.result == 'success' ||
         (inputs.checked_run != '' && needs.runtime-build.result == 'skipped'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 300
     permissions:
       actions: read
       contents: read
@@ -251,7 +251,7 @@ jobs:
   publish:
     needs: [release, check, preflight]
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 135
     permissions:
       actions: read
       contents: read
@@ -325,6 +325,7 @@ jobs:
           TARBALL: lean-plugin-mcp.tgz
           SUBMIT_STEP: ${{ env.MCP_STEP }}
         run: node .github/scripts/npm-release.ts plan < "$RUNNER_TEMP/jobs.json" >> "$GITHUB_OUTPUT"
+      - *check-refs
       - name: ${{ env.CLI_STEP }}
         if: steps.plan-cli.outputs.attempt == github.run_attempt
         shell: sh
@@ -339,6 +340,14 @@ jobs:
           PREVIOUS_TAGS: ${{ steps.plan-cli.outputs.previous }}
           SUBMIT_ATTEMPT: ${{ steps.plan-cli.outputs.attempt }}
         run: node .github/scripts/npm-release.ts verify
+      - name: Recheck the MCP version after verifying the CLI
+        if: steps.plan-mcp.outputs.attempt == github.run_attempt
+        shell: sh
+        env:
+          TARBALL: lean-plugin-mcp.tgz
+          PREVIOUS_TAGS: ${{ steps.plan-mcp.outputs.previous }}
+        run: node .github/scripts/npm-release.ts recheck
+      - *check-refs
       - name: ${{ env.MCP_STEP }}
         if: steps.plan-mcp.outputs.attempt == github.run_attempt
         shell: sh
@@ -360,6 +369,7 @@ jobs:
           TARBALL: lean-plugin-cli.tgz
           VERIFIED_TAGS: ${{ steps.verify-cli.outputs.tags }}
         run: node .github/scripts/npm-release.ts promote
+      - *check-refs
       - name: Confirm the Lean tag and promote MCP to latest
         shell: sh
         env:

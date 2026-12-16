@@ -29,23 +29,42 @@ export const get = async (endpoint: string) =>
     signal: AbortSignal.timeout(15_000)
   });
 
-export const waitFor = async <T>(
+export const tagWaitMs = 5 * 60_000;
+
+export const waitFor = async <T extends object | true>(
   description: string,
-  read: () => Promise<T | false>,
-  remaining = 60
+  read: () => Promise<T | string>,
+  timeoutMs = 20 * 60_000
 ): Promise<T> => {
-  const result = await read();
-  if (result !== false) {
-    return result;
-  }
-  if (remaining === 1) {
-    throw new Error(
-      `Could not confirm ${description}. Reconcile npm before retrying.`
-    );
-  }
-  console.error(`Waiting for ${description} on npm`);
-  await timers.setTimeout(10_000);
-  return await waitFor(description, read, remaining - 1);
+  const start = performance.now();
+  const deadline = start + timeoutMs;
+  const elapsed = () => Math.floor((performance.now() - start) / 1000);
+  const poll = async (previous?: string): Promise<T> => {
+    const result = await read();
+    const remaining = deadline - performance.now();
+    if (typeof result !== "string" && remaining >= 0) {
+      return result;
+    }
+    const reason =
+      typeof result === "string"
+        ? result
+        : (previous ?? "read exceeded deadline");
+    if (remaining > 0) {
+      if (reason !== previous) {
+        console.error(
+          `Waiting for ${description} after ${elapsed()}s (${reason})`
+        );
+      }
+      await timers.setTimeout(Math.min(10_000, remaining));
+    }
+    if (performance.now() >= deadline) {
+      throw new Error(
+        `Could not confirm ${description} after ${elapsed()}s (${reason}). Reconcile npm before retrying.`
+      );
+    }
+    return await poll(reason);
+  };
+  return await poll();
 };
 
 export const checkArtifacts = async (
@@ -62,7 +81,7 @@ export const checkArtifacts = async (
   });
   const download = await get(tarball);
   if (download.status === 404) {
-    return false;
+    return "tarball returned 404";
   }
   assert.equal(download.status, 200);
   assert.ok(
@@ -71,7 +90,7 @@ export const checkArtifacts = async (
   );
   const response = await get(url);
   if (response.status === 404) {
-    return false;
+    return "provenance returned 404";
   }
   assert.equal(response.status, 200);
   const proofs = records(record(await response.json()).attestations);
@@ -85,7 +104,7 @@ export const checkArtifacts = async (
     1,
     "Expected one npm provenance attestation"
   );
-  return true;
+  return true as const;
 };
 
 export const previewVersion = "4.38.0-0.alpha.20261209.1";
