@@ -290,7 +290,10 @@ export const checkRuntime = async (root: string) => {
       encoding: "utf-8",
       timeout: 300_000
     }).trim();
-  const check = path.join(root, "check-runtime-api.mts");
+  const fixture = path.join(root, "runtime-api");
+  await mkdir(fixture);
+  await writeFile(path.join(fixture, "package.json"), '{"type":"module"}\n');
+  const check = path.join(fixture, "check-runtime-api.ts");
   await cp(new URL("check-runtime-api.ts", import.meta.url), check);
   const prefix = execFileSync(process.execPath, [check], {
     cwd: project,

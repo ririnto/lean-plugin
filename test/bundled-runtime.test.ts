@@ -230,7 +230,10 @@ printf 0 > modules.trace
       await readFile(path.join(repaired, "lib/lean/Std.olean"), "utf-8"),
       "fixture"
     );
-    const handles = path.join(root, "runtime-handles.mts");
+    const fixture = path.join(root, "runtime-handles");
+    await mkdir(fixture);
+    await writeFile(path.join(fixture, "package.json"), '{"type":"module"}\n');
+    const handles = path.join(fixture, "runtime-handles.ts");
     await cp(new URL("support/runtime-handles.ts", import.meta.url), handles);
     await runCommand(process.execPath, [handles], options);
     await check("passed");
