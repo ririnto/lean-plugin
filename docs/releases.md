@@ -136,10 +136,10 @@ bun scripts/pack-main.ts /tmp/lean-plugin-mcp.tgz /tmp/lean-plugin-cli.tgz /tmp/
 4. All four platform jobs verify the existing published runtime. The publisher
    checks job history as evidence and compares the three tarballs from
    `linux-proof`'s `lean-plugin-clients` artifact with a clean pack of the tag.
-   One job publishes only the matching packages under the permanent Lean tag.
-   It verifies their contents, dependencies, signatures and submitting workflow
-   before moving `latest`. It verifies both exact scoped dependencies before
-   publishing or promoting the integrated package. An unchanged dependency
+   The `publish` job submits only the matching packages under the permanent
+   Lean tag. It verifies their contents, dependencies, signatures and submitting
+   workflow before moving `latest`. It verifies both exact scoped dependencies
+   before publishing or promoting the integrated package. An unchanged dependency
    must match the tested archive and carry provenance from its earlier release.
    npm makes each version and tag update visible separately.
 
@@ -152,7 +152,7 @@ archive and resume with the first confirmed missing package. Stop on
 different bytes or ambiguous status.
 
 If only `macos-proof` failed, rerun failed jobs in the original client release.
-When macOS succeeds, the publisher checks the `linux-proof` upload from
+When macOS succeeds, the publisher still checks the `linux-proof` upload from
 its earlier successful attempt of that run. Artifacts from other runs or
 commits cannot supply that evidence.
 
