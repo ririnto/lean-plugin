@@ -8,6 +8,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { releaseVersion } from "../../scripts/release-version.ts";
+import { runtimeDependencies } from "../../src/lean-version.ts";
 import {
   checkArtifacts,
   checkProvenance,
@@ -55,6 +56,7 @@ assert.partialDeepStrictEqual(manifest, {
   type: "module"
 });
 assert.deepEqual(manifest.bin, { "lean-mcp": "dist/server.js" });
+assert.deepEqual(manifest.optionalDependencies, runtimeDependencies);
 const excludedFields = [
   "publishConfig",
   "tag",
@@ -62,7 +64,6 @@ const excludedFields = [
   "cpu",
   "libc",
   "private",
-  "optionalDependencies",
   "peerDependencies",
   "bundledDependencies",
   "bundleDependencies"
@@ -151,6 +152,7 @@ const verify = async () => {
       );
     }
     assert.deepEqual(published.dependencies, manifest.dependencies);
+    assert.deepEqual(published.optionalDependencies, runtimeDependencies);
     assert.deepEqual(published.bin, manifest.bin);
     assert.deepEqual(published.engines, manifest.engines);
     const { attestations } = record(published.dist);

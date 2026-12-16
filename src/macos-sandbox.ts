@@ -1,4 +1,4 @@
-import { lstat } from "node:fs/promises";
+import { lstat, mkdir } from "node:fs/promises";
 import path from "node:path";
 
 import { runPhase } from "./lean-process.ts";
@@ -18,8 +18,8 @@ const profile = `(version 1)
 (deny syscall-unix (syscall-number SYS_setpgid SYS_setsid))
 (allow process-fork)
 (allow process-exec (subpath (param "TOOLCHAIN")) (subpath "/bin") (subpath "/usr/bin") (subpath (param "WORK")))
-(unless (equal? (param "WORK") "/dev/null")
-  (allow file-write* (subpath (param "WORK"))))`;
+(unless (equal? (param "WRITE") "/dev/null")
+  (allow file-write* (subpath (param "WRITE"))))`;
 
 export const runMacPhase = async (
   toolchain: string,
@@ -63,6 +63,8 @@ export const runMacPhase = async (
         `TOOLCHAIN=${toolchain}`,
         "-D",
         `WORK=${task.phase === "lean version" ? "/dev/null" : cwd}`,
+        "-D",
+        `WRITE=${task.phase === "lean version" ? "/dev/null" : cwd}`,
         "-p",
         profile,
         "/bin/sh",
@@ -83,21 +85,27 @@ export const verifyMacPackage = async (
   copy: string,
   signal: AbortSignal
 ) => {
-  // Lake grants write access to the canonical .lake directory. Keep that grant
-  // inside the disposable copy, even when the approved project uses links.
-  const lakeDir = await lstat(path.join(copy, ".lake")).catch(
-    (error: unknown) => {
-      if (
-        error instanceof Error &&
-        "code" in error &&
-        error.code === "ENOENT"
-      ) {
-        return null;
-      }
-      throw error;
-    }
+  const manifest = await lstat(path.join(copy, "lake-manifest.json")).catch(
+    () => null
   );
-  if (lakeDir !== null && !lakeDir.isDirectory()) {
+  if (manifest?.isFile() !== true) {
+    return {
+      code: 2,
+      output:
+        "Provide a regular lake-manifest.json before offline verification.",
+      sandboxStartupFailed: false
+    };
+  }
+  const lakeDir = path.join(copy, ".lake");
+  const info = await lstat(lakeDir).catch((error: unknown) => {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return null;
+    }
+    throw error;
+  });
+  if (info === null) {
+    await mkdir(lakeDir);
+  } else if (!info.isDirectory()) {
     return {
       code: 2,
       output: "Use an ordinary .lake directory in the approved macOS project.",
@@ -108,8 +116,19 @@ export const verifyMacPackage = async (
   const result = await runPhase(
     {
       phase: "lake check",
-      executable: path.join(toolchain, "bin/lake"),
-      args: ["check"],
+      executable: "/bin/sh",
+      args: [
+        "-c",
+        `set -eC
+LAKE_CHECK_EXPORT=1 LEAN_ABORT_ON_PANIC=1 TMPDIR="$2/.lake" /usr/bin/sandbox-exec -D "TOOLCHAIN=$1" -D "WORK=$2" -D "WRITE=$2/.lake" -p "$3" "$1/bin/lake" check > "$4"
+test -s "$4"
+exec "$1/bin/lake" check --from-export "$4"`,
+        "lean-check",
+        toolchain,
+        copy,
+        profile,
+        path.join(scratch, "proof.export")
+      ],
       cwd: copy,
       env: {
         PATH: `${toolchain}/bin:/usr/bin:/bin`,

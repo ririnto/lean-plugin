@@ -20,6 +20,8 @@ const linux = {
   completed_at: "2026-12-15T01:10:40Z"
 };
 const macos = { ...linux, name: "check / macos-proof" };
+const arm = { ...linux, name: "check / linux-arm64-proof" };
+const intel = { ...linux, name: "check / macos-x64-proof" };
 const upload = {
   id: 16_831_690_745,
   name: "lean-mcp-lean-mcp",
@@ -86,11 +88,11 @@ await test("publishes the Linux upload from the latest successful check jobs acr
           name: "publish",
           conclusion: "in_progress"
         }),
-        total_count: 4
+        total_count: 6
       },
       {
-        ...jobsPage(macos, { ...linux, conclusion: "failure" }),
-        total_count: 4
+        ...jobsPage(macos, arm, intel, { ...linux, conclusion: "failure" }),
+        total_count: 6
       },
       { ...artifactsPage(replacement), total_count: 2 },
       { ...artifactsPage(upload), total_count: 2 }
@@ -106,6 +108,8 @@ await test("a macOS-only retry keeps the successful Linux upload", () => {
     [
       jobsPage(
         linux,
+        arm,
+        intel,
         { ...macos, conclusion: "failure" },
         { ...retry, name: macos.name }
       ),
@@ -120,7 +124,7 @@ await test("a macOS-only retry keeps the successful Linux upload", () => {
 await test("reuses a successful Linux upload when a rerun mirrors the job", () => {
   const result = gate(
     [
-      jobsPage({ ...linux, run_attempt: 2 }, macos, linux),
+      jobsPage({ ...linux, run_attempt: 2 }, macos, arm, intel, linux),
       artifactsPage(upload)
     ],
     3
@@ -130,6 +134,13 @@ await test("reuses a successful Linux upload when a rerun mirrors the job", () =
 });
 
 await test("rejects missing, stale or unsuccessful checks", () => {
+  for (const jobs of [
+    [linux, macos, arm],
+    [linux, macos, intel],
+    [linux, macos, arm, { ...intel, conclusion: "failure" }]
+  ]) {
+    assert.notEqual(gate([jobsPage(...jobs), artifactsPage(upload)]).status, 0);
+  }
   const cases = [
     ["missing Linux check", [macos]],
     ["missing macOS check", [linux]],
@@ -161,7 +172,10 @@ await test("rejects missing, stale or unsuccessful checks", () => {
     ]
   ] as const;
   for (const [label, jobs] of cases) {
-    const result = gate([jobsPage(...jobs), artifactsPage(upload)], 2);
+    const result = gate(
+      [jobsPage(...jobs, arm, intel), artifactsPage(upload)],
+      2
+    );
     assert.notEqual(result.status, 0, label);
     assert.equal(result.stdout, "", label);
   }
@@ -216,7 +230,7 @@ await test("rejects incomplete, unexpected or invalid upload inventories", () =>
     ]
   ] as const;
   for (const [label, artifacts] of cases) {
-    const result = gate([jobsPage(linux, macos), artifacts]);
+    const result = gate([jobsPage(linux, macos, arm, intel), artifacts]);
     assert.notEqual(result.status, 0, label);
     assert.equal(result.stdout, "", label);
   }

@@ -6,110 +6,118 @@ on:
     branches:
       - main
   workflow_call:
+    inputs:
+      runtime_version:
+        type: string
+        default: ""
 
 permissions:
+  attestations: read
   contents: read
 
 jobs:
-  linux-proof:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 15
+  scope:
+    runs-on: ubuntu-24.04
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+      matrix: ${{ steps.scope.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - id: scope
+        shell: sh
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          RUNTIME_VERSION: ${{ inputs.runtime_version }}
+        run: node .github/scripts/check-scope.ts >> "$GITHUB_OUTPUT"
+
+  proof:
+    needs: scope
+    name: ${{ matrix.job }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.scope.outputs.matrix) }}
+    env:
+      MODE: ${{ needs.scope.outputs.mode }}
+      PLATFORM: ${{ matrix.platform }}
+    defaults:
+      run:
+        shell: sh
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
-          node-version: "24"
+          node-version: "24.24.0"
       - uses: pnpm/action-setup@v6
         with:
           cache: true
-      - name: Install Bubblewrap and Zstandard
+      - run: pnpm install --frozen-lockfile
+      - name: Check documentation and installed resources
+        if: env.MODE == 'docs'
+        run: |-
+          pnpm run check:markdownlint-cli2
+          node --test test/installed-command.test.ts
+      - name: Install Bubblewrap
+        if: env.MODE != 'docs' && runner.os == 'Linux'
         run: |-
           sudo apt-get update
-          sudo apt-get install --yes bubblewrap zstd
-      - &install-lean
-        name: Verify and install the official Lean nightly
-        shell: bash
+          sudo apt-get install --yes bubblewrap
+      - name: Verify the official upstream asset and extract the runtime
+        if: env.MODE == 'runtime'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |-
-          case "$RUNNER_OS/$RUNNER_ARCH" in
-            Linux/X64) platform=linux ;;
-            macOS/ARM64) platform=darwin_aarch64 ;;
-            *)
-              echo "Unsupported Lean platform $RUNNER_OS/$RUNNER_ARCH" >&2
-              exit 1
-              ;;
-          esac
-
-          toolchain=$(<lean-toolchain)
-          if [[ ! "$toolchain" =~ ^leanprover/lean4:nightly-[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
-            echo "Expected a dated Lean nightly in lean-toolchain" >&2
-            exit 1
-          fi
-          tag=${toolchain#*:}
-          version=$(node --print 'require("./src/lean-version.ts").leanVersion')
-          if [[ "$version" != *"-$tag" ]]; then
-            echo "Lean $version does not match $toolchain" >&2
-            exit 1
-          fi
-          asset="lean-$version-$platform.tar.zst"
-          url="https://github.com/leanprover/lean4-nightly/releases/download/$tag/$asset"
-          digest=$(gh api "repos/leanprover/lean4-nightly/releases/tags/$tag" |
-            jq -ers --arg tag "$tag" --arg asset "$asset" --arg url "$url" '
-              (
-                select(length == 1) | .[0]
-                | select(.tag_name == $tag and .draft == false)
-                | .assets | arrays | map(select(.name == $asset))
-                | select(length == 1) | .[0]
-                | select(.state == "uploaded" and .browser_download_url == $url)
-                | .digest | strings | capture("\\Asha256:(?<hash>[0-9a-f]{64})\\z").hash
-              ) // error("Missing or invalid release metadata for \($asset)")
-            ')
-
-          cd "$RUNNER_TEMP"
-          curl --fail --silent --show-error --location --proto '=https' --retry 3 \
-            "$url" --output "$asset"
-          printf '%s  %s\n' "$digest" "$asset" | shasum -a 256 -c -
-          mkdir lean
-          zstd -dc "$asset" | tar -xf - --directory lean --strip-components=1
-      - name: Check the installed MCP package and Lean proofs
+        run: node .github/scripts/install-lean.ts
+      - name: Check the published runtime before running it
+        if: env.MODE == 'server' || env.MODE == 'release'
         env:
-          LEAN_SYSROOT: ${{ runner.temp }}/lean
-        run: |-
-          pnpm install --frozen-lockfile
-          pnpm exec run-p 'check:!(test)'
-          node scripts/check-linux-proof.ts
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/runtime-release.ts verify
       - name: Pack the npm distribution
-        run: pnpm pack --out "$RUNNER_TEMP/lean-mcp-lean-mcp.tgz"
-      - name: Install and exercise the exact distribution over MCP
+        if: env.MODE != 'docs'
+        run: node scripts/pack-main.ts "$RUNNER_TEMP/lean-mcp-lean-mcp.tgz"
+      - name: Pack the platform runtime
+        if: env.MODE == 'runtime'
+        run: node scripts/pack-runtime.ts "$RUNNER_TEMP/lean" "$RUNNER_TEMP/runtime"
+      - name: Check the main npm tarball and request size
+        if: env.MODE != 'docs'
+        run: node .github/scripts/npm-payload.ts "$RUNNER_TEMP/lean-mcp-lean-mcp.tgz"
+      - name: Install the distribution and run real checks over stdio
+        if: env.MODE != 'docs'
+        env:
+          CHECK_SOURCE: ${{ matrix.job == 'linux-proof' || matrix.job == 'macos-proof' }}
+        run: |-
+          set --
+          if [ "$MODE" = runtime ]; then
+            set -- "$RUNNER_TEMP"/runtime/*.tgz
+          fi
+          node scripts/check-bundled.ts npm "$RUNNER_TEMP/lean-mcp-lean-mcp.tgz" "$@"
+          node scripts/check-bundled.ts pnpm "$RUNNER_TEMP/lean-mcp-lean-mcp.tgz" "$@"
+      - name: Check the exact distribution and skill resources
+        if: env.MODE != 'docs' && matrix.job == 'linux-proof'
         env:
           LEAN_PLUGIN_TEST_ARCHIVE: ${{ runner.temp }}/lean-mcp-lean-mcp.tgz
         run: node --test test/installed-command.test.ts
       - uses: actions/upload-artifact@v7
+        if: env.MODE != 'docs' && matrix.job == 'linux-proof' && github.event_name != 'workflow_dispatch'
         with:
           name: lean-mcp-lean-mcp
           path: ${{ runner.temp }}/lean-mcp-lean-mcp.tgz
           if-no-files-found: error
-
-  macos-proof:
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v6
+      - uses: actions/upload-artifact@v7
+        if: env.MODE == 'runtime'
         with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: "24"
-      - uses: pnpm/action-setup@v6
-        with:
-          cache: true
-      - *install-lean
-      - name: Check installed native verification, diagnostics and skill resources
-        env:
-          LEAN_SYSROOT: ${{ runner.temp }}/lean
-        run: |-
-          pnpm install --frozen-lockfile
-          pnpm run check
+          name: runtime-${{ matrix.platform }}
+          path: ${{ runner.temp }}/runtime/*.tgz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
