@@ -8,13 +8,12 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { releaseVersion } from "../../scripts/release-version.ts";
-import { runtimeDependencies } from "../../src/lean-version.ts";
+import { inspectClient } from "./client-package.ts";
 import {
   checkArtifacts,
   checkProvenance,
   checkRegistry,
   get,
-  name,
   record,
   registry,
   repository,
@@ -33,57 +32,19 @@ const {
   TARBALL
 } = process.env;
 const { version, toolsTag } = releaseVersion(tag);
+assert.ok(TARBALL !== undefined);
+const { name, manifest } = inspectClient(TARBALL);
+const encoded = name.replace("/", "%2f");
 const url = `${registry}/${name}`;
-const tarball = `${url}/-/lean-mcp-${version}.tgz`;
+const tarball = `${url}/-/${path.basename(name)}-${version}.tgz`;
 assert.equal(process.env.GITHUB_REF, `refs/tags/${tag}`);
 assert.equal(process.env.VERSION, version);
 assert.equal(process.env.LEAN_TAG, toolsTag);
-assert.equal(TARBALL, "lean-mcp-lean-mcp.tgz");
+assert.equal(manifest.version, version);
 const bytes = readFileSync(TARBALL);
 const integrity = `sha512-${hash("sha512", bytes, "base64")}`;
-const manifest = record(
-  JSON.parse(
-    execFileSync("tar", ["-xOzf", TARBALL, "package/package.json"], {
-      encoding: "utf-8"
-    })
-  )
-);
-assert.partialDeepStrictEqual(manifest, {
-  name,
-  version,
-  repository: { type: "git", url: `git+${repository}.git` },
-  license: "MIT",
-  type: "module"
-});
-assert.deepEqual(manifest.bin, { "lean-mcp": "dist/server.js" });
-assert.deepEqual(manifest.optionalDependencies, runtimeDependencies);
-const excludedFields = [
-  "publishConfig",
-  "tag",
-  "os",
-  "cpu",
-  "libc",
-  "private",
-  "peerDependencies",
-  "bundledDependencies",
-  "bundleDependencies"
-];
-for (const key of excludedFields) {
-  assert.equal(manifest[key], undefined, `Unexpected package field ${key}`);
-}
-const dependencies = record(manifest.dependencies);
-assert.deepEqual(Object.keys(dependencies).toSorted(), [
-  "@modelcontextprotocol/server",
-  "zod"
-]);
-for (const spec of Object.values(dependencies)) {
-  assert.ok(typeof spec === "string" && /^\^\d+\.\d+\.\d+$/u.test(spec));
-}
-
 const readTags = async () => {
-  const response = await get(
-    `${registry}/-/package/@lean-mcp%2flean-mcp/dist-tags`
-  );
+  const response = await get(`${registry}/-/package/${encoded}/dist-tags`);
   assert.equal(response.status, 200);
   const tags = record(await response.json());
   assert.equal(typeof tags.latest, "string");
@@ -94,14 +55,20 @@ const registryState = async (fresh = false) =>
   await waitFor(
     "matching registry metadata",
     async () => {
-      const response = await get(`${registry}/@lean-mcp%2flean-mcp`);
+      const response = await get(`${registry}/${encoded}`);
       assert.equal(response.status, 200);
       const metadata = record(await response.json());
       const tags = await readTags();
       if (!fresh && !isDeepStrictEqual(metadata["dist-tags"], tags)) {
         return false;
       }
-      return checkRegistry(tag, metadata, tags, fresh ? undefined : integrity);
+      return checkRegistry(
+        tag,
+        metadata,
+        tags,
+        fresh ? undefined : integrity,
+        name
+      );
     },
     30
   );
@@ -144,7 +111,19 @@ const verify = async () => {
       repository: manifest.repository,
       dist: { tarball, integrity, shasum: hash("sha1", bytes) }
     });
-    for (const key of excludedFields) {
+    for (const key of [
+      "scripts",
+      "publishConfig",
+      "private",
+      "os",
+      "cpu",
+      "libc",
+      "optionalDependencies",
+      "peerDependencies",
+      "bundledDependencies",
+      "bundleDependencies",
+      "tag"
+    ]) {
       assert.equal(
         published[key],
         undefined,
@@ -152,7 +131,6 @@ const verify = async () => {
       );
     }
     assert.deepEqual(published.dependencies, manifest.dependencies);
-    assert.deepEqual(published.optionalDependencies, runtimeDependencies);
     assert.deepEqual(published.bin, manifest.bin);
     assert.deepEqual(published.engines, manifest.engines);
     const { attestations } = record(published.dist);
@@ -166,7 +144,7 @@ const verify = async () => {
     if (attestations === undefined) {
       return false;
     }
-    return await checkArtifacts(version, attestations, tarball, bytes);
+    return await checkArtifacts(version, attestations, tarball, bytes, name);
   });
   const aliases = await registryState();
   if (previous !== undefined) {
@@ -206,7 +184,8 @@ const verify = async () => {
     hash("sha512", bytes),
     GITHUB_SHA,
     GITHUB_RUN_ID,
-    SUBMIT_ATTEMPT
+    SUBMIT_ATTEMPT,
+    name
   );
   assert.equal(
     new X509Certificate(certificate).subjectAltName,

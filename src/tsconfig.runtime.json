@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "declaration": true,
+    "noEmit": false,
+    "rootDir": ".",
+    "outDir": "../dist"
+  },
+  "include": ["lean.ts", "lake.ts", "runtime.ts"]
+}

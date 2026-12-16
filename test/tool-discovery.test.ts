@@ -12,7 +12,7 @@ await test("discovering server capabilities does not start a Lean check", async 
     version: "0.0.0"
   });
   const server = new McpServer({
-    name: "@lean-mcp/lean-mcp",
+    name: "@lean-plugin/mcp",
     version: "0.0.0"
   });
   const check = context.mock.fn(() => {

@@ -12,12 +12,14 @@ const repo = fileURLToPath(new URL("..", import.meta.url));
 export const packMain = async (
   artifact: string,
   runtime: "managed" | "npm" = "npm",
-  timeout = 60_000
+  timeout = 60_000,
+  cli?: string
 ) => {
   await using stage = await mkdtempDisposable(
-    path.join(tmpdir(), "lean-mcp-pack-")
+    path.join(tmpdir(), "lean-plugin-pack-")
   );
   const source = stage.path;
+  const manifest = path.join(source, "package.json");
   await Promise.all([
     ...[
       "LICENSE",
@@ -32,27 +34,67 @@ export const packMain = async (
         recursive: true
       });
     }),
-    writeFile(
-      path.join(source, "package.json"),
-      JSON.stringify(
-        runtime === "npm"
-          ? { ...metadata, optionalDependencies: runtimeDependencies }
-          : metadata
-      )
-    ),
+    writeFile(manifest, JSON.stringify(metadata)),
     symlink(
       path.join(repo, "node_modules"),
       path.join(source, "node_modules"),
       "junction"
     )
   ]);
-  execFileSync("pnpm", ["pack", "--out", artifact], {
-    cwd: source,
-    timeout
-  });
+  const options = { cwd: source, timeout };
+  execFileSync("pnpm", ["run", "build"], options);
+  const common = {
+    version: metadata.version,
+    license: metadata.license,
+    repository: metadata.repository,
+    type: metadata.type,
+    engines: metadata.engines
+  };
+  const dependencies = runtime === "npm" ? runtimeDependencies : {};
+  await writeFile(
+    manifest,
+    JSON.stringify({
+      ...common,
+      name: metadata.name,
+      description: metadata.description,
+      bin: metadata.bin,
+      files: metadata.files,
+      dependencies: { ...metadata.dependencies, ...dependencies }
+    })
+  );
+  execFileSync("pnpm", ["pack", "--out", artifact], options);
+  if (cli !== undefined) {
+    await cp(path.join(repo, "docs/cli.md"), path.join(source, "README.md"));
+    await writeFile(
+      manifest,
+      JSON.stringify({
+        ...common,
+        name: "@lean-plugin/cli",
+        description:
+          "Check Lean files and verify Lake projects from the command line.",
+        bin: { "lean-plugin": "dist/cli.js" },
+        files: [
+          "dist/cli.js",
+          ...metadata.files.filter(
+            (file) =>
+              file.startsWith("dist/") &&
+              file.endsWith(".js") &&
+              !["dist/server.js", "dist/mcp-tools.js"].includes(file)
+          )
+        ],
+        dependencies: { ...dependencies, zod: metadata.dependencies.zod }
+      })
+    );
+    execFileSync("pnpm", ["pack", "--out", cli], options);
+  }
   return artifact;
 };
 
 if (import.meta.main) {
-  await packMain(path.resolve(process.argv[2]));
+  await packMain(
+    path.resolve(process.argv[2]),
+    "npm",
+    60_000,
+    process.argv[3] === undefined ? undefined : path.resolve(process.argv[3])
+  );
 }

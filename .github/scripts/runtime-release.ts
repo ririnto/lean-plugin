@@ -13,19 +13,23 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 
+import packageInfo from "../../package.json" with { type: "json" };
 import type { RuntimePackage } from "../../src/lean-version.ts";
 import {
   checkRuntimePackage,
   hostPlatform,
   leanBaseVersion,
   leanPlatforms,
-  leanModules,
+  runtimePackage,
+  runtimeFiles,
   nativeFiles,
   nativeLibrary,
   runtimeVersion
 } from "../../src/lean-version.ts";
+import { clientFilename, inspectClient } from "./client-package.ts";
 import { checkPayloadSize } from "./npm-payload.ts";
 import {
+  clients,
   get,
   record,
   registry,
@@ -80,7 +84,7 @@ const inspectArchive = (archive: string, target: RuntimePackage) => {
     "LICENSES",
     "NOTICE",
     "package.json",
-    ...("os" in target ? nativeFiles : ["modules.ltar"])
+    ...("os" in target ? nativeFiles : runtimeFiles)
   ];
   for (const file of required) {
     assert.ok(
@@ -204,7 +208,7 @@ export const verifyInstalledRuntime = async (
       { cwd, encoding: "utf-8", maxBuffer: 16_777_216 }
     )
   );
-  for (const { name } of [leanModules, platform]) {
+  for (const { name } of [runtimePackage, platform]) {
     const expected = checked[name];
     assert.ok(typeof expected === "string");
     assert.partialDeepStrictEqual(record(packages)[`node_modules/${name}`], {
@@ -296,27 +300,24 @@ const prepare = async (preflight: boolean) => {
   );
   assert.ok(process.env.RUNNER_TEMP !== undefined);
   const root = path.join(process.env.RUNNER_TEMP, "runtimes");
-  const shared = path.join(root, "runtime-modules");
+  const shared = path.join(root, "runtime-common");
   const folders = await readdir(root);
   assert.equal(folders.length, leanPlatforms.length + 1);
-  assert.deepEqual(await readdir(shared), [filename(leanModules)]);
+  assert.deepEqual(await readdir(shared), [filename(runtimePackage)]);
   let modules: string | undefined;
   return await Array.fromAsync(
-    [leanModules, ...leanPlatforms],
-    async (target) => {
+    [runtimePackage, ...leanPlatforms],
+    async (target: RuntimePackage) => {
       let folder = shared;
       if ("os" in target) {
-        folder = path.join(
-          root,
-          `runtime-${target.name.slice("@lean-mcp/lean-mcp-".length)}`
-        );
+        folder = path.join(root, `runtime-${target.platform}`);
         const files = await readdir(folder);
         assert.deepEqual(
           files.toSorted(),
-          [filename(target), "modules.integrity"].toSorted()
+          [filename(target), "runtime.integrity"].toSorted()
         );
         const tested = await readFile(
-          path.join(folder, "modules.integrity"),
+          path.join(folder, "runtime.integrity"),
           "utf-8"
         );
         assert.equal(
@@ -373,9 +374,6 @@ export const runtimeState = (value: unknown, { name }: RuntimePackage) => {
       assert.ok(!Object.values(tags).includes(previous));
       continue;
     }
-    if (previous === "0.0.1" && name !== leanModules.name) {
-      continue;
-    }
     assert.match(
       previous,
       /^\d+\.\d+\.\d+-nightly-\d{4}-\d{2}-\d{2}(?:\.\d+)?$/u
@@ -385,7 +383,7 @@ export const runtimeState = (value: unknown, { name }: RuntimePackage) => {
       `Refusing to roll back ${name}`
     );
   }
-  if (name === leanModules.name && tags.latest === undefined) {
+  if (tags.latest === undefined) {
     assert.deepEqual(Object.keys(tags), [tag]);
     assert.equal(tags[tag], runtimeVersion);
     assert.deepEqual(
@@ -439,7 +437,7 @@ const publish = async () => {
     }
   );
   await Array.fromAsync(
-    plan,
+    plan.toReversed(),
     async ({ target, file, expected, tags, exists }) => {
       if (!exists) {
         checkMain();
@@ -454,7 +452,7 @@ const publish = async () => {
       }
     }
   );
-  await Array.fromAsync(plan, async ({ target, tags }) => {
+  await Array.fromAsync(plan.toReversed(), async ({ target, tags }) => {
     const current = await waitFor<Record<string, unknown>>(
       `${target.name} ${tag}`,
       async () => {
@@ -494,6 +492,19 @@ const publish = async () => {
   });
 };
 
+const subject = (
+  name: string,
+  version: string,
+  file: string,
+  expected: string,
+  artifact: string
+) => ({
+  filename: path.basename(file),
+  artifact,
+  name: `pkg:npm/${name.replace("@", "%40")}@${version}`,
+  digest: `sha512:${Buffer.from(expected.slice("sha512-".length), "base64").toString("hex")}`
+});
+
 if (import.meta.main) {
   switch (process.argv[2]) {
     case "source": {
@@ -501,17 +512,46 @@ if (import.meta.main) {
       break;
     }
     case "prepare": {
-      const [modules] = await prepare(true);
-      assert.equal(modules.target.name, leanModules.name);
+      const artifacts = await prepare(true);
+      const [modules] = artifacts;
+      assert.equal(modules.target.name, runtimePackage.name);
       assert.ok(process.env.GITHUB_OUTPUT !== undefined);
-      const subject = `pkg:npm/${leanModules.name.replace("@", "%40")}@${runtimeVersion}`;
-      const digest = Buffer.from(
-        modules.expected.slice("sha512-".length),
-        "base64"
-      ).toString("hex");
+      const subjects = artifacts.map(({ target, file, expected }) =>
+        subject(
+          target.name,
+          runtimeVersion,
+          file,
+          expected,
+          path.basename(path.dirname(file))
+        )
+      );
+      if (process.env.PUBLISH_RUNTIME === "false") {
+        assert.ok(process.env.RUNNER_TEMP !== undefined);
+        const folder = path.join(process.env.RUNNER_TEMP, "clients");
+        const files = await readdir(folder);
+        assert.deepEqual(
+          files.toSorted(),
+          clients.map(clientFilename).toSorted()
+        );
+        subjects.push(
+          ...(await Promise.all(
+            clients.map(async (name) => {
+              const file = path.join(folder, clientFilename(name));
+              inspectClient(file);
+              return subject(
+                name,
+                packageInfo.version,
+                file,
+                await integrity(file),
+                "lean-plugin-clients"
+              );
+            })
+          ))
+        );
+      }
       await appendFile(
         process.env.GITHUB_OUTPUT,
-        `module_subject=${subject}\nmodule_digest=sha512:${digest}\n`
+        `subjects=${JSON.stringify(subjects)}\n`
       );
       break;
     }
@@ -521,12 +561,9 @@ if (import.meta.main) {
     }
     case "verify": {
       assert.ok(hostPlatform);
-      assert.equal(
-        hostPlatform.name,
-        `@lean-mcp/lean-mcp-${process.env.PLATFORM}`
-      );
+      assert.equal(hostPlatform.platform, process.env.PLATFORM);
       const verified: Record<string, string> = {};
-      await Array.fromAsync([leanModules, hostPlatform], async (target) => {
+      await Array.fromAsync([runtimePackage, hostPlatform], async (target) => {
         const { tags } = await readState(target);
         assert.equal(tags[tag], runtimeVersion);
         assert.equal(tags.latest, runtimeVersion);

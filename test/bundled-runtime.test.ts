@@ -3,6 +3,7 @@ import { hash } from "node:crypto";
 import {
   mkdir,
   mkdtempDisposable,
+  readFile,
   rm,
   symlink,
   writeFile
@@ -13,7 +14,13 @@ import { test } from "node:test";
 
 import metadata from "../package.json" with { type: "json" };
 import { packMain } from "../scripts/pack-main.ts";
-import { leanVersion } from "../src/lean-version.ts";
+import { packRuntimePackage } from "../scripts/pack-runtime-package.ts";
+import {
+  hostPlatform,
+  runtimePackage,
+  leanVersion,
+  runtimeManifest
+} from "../src/lean-version.ts";
 import { installPackage } from "./support/install.ts";
 import { checkTool, withInstalledClient } from "./support/mcp.ts";
 import { sandboxSkip } from "./support/sandbox.ts";
@@ -27,10 +34,27 @@ await test(
       path.join(tmpdir(), "lean-runtime-")
     );
     const root = directory.path;
+    const sources = ["Init", "Std", "Lean", "Lake"]
+      .flatMap((module) =>
+        ["olean", "olean.private", "olean.server", "ir", "ir.sig"].map(
+          (extension) => `${module}.${extension}\n`
+        )
+      )
+      .join("");
+    const source = path.join(root, "package");
+    await mkdir(source);
+    await writeFile(path.join(source, "modules.ltar"), sources);
+    await Promise.all(
+      ["LICENSE", "LICENSES"].map(async (license) => {
+        await writeFile(path.join(root, license), "fixture");
+      })
+    );
+    await packRuntimePackage(root, root, source, runtimePackage, "fixture", {});
     const command = await installPackage(
       root,
       60_000,
-      await packMain(path.join(root, "lean-mcp.tgz"))
+      await packMain(path.join(root, "lean-plugin-mcp.tgz")),
+      path.join(root, "runtime.tgz")
     );
     const home = path.join(root, "empty home");
     const project = path.join(root, "assets", "Proof α");
@@ -42,38 +66,21 @@ await test(
       path.join(project, "Proof.lean"),
       "example : True := trivial\n"
     );
-    const version = "4.38.0-nightly-2026-12-09";
-    const linux = process.platform === "linux";
-    const name = `${metadata.name}-${process.platform}-${process.arch}${linux ? "-gnu" : ""}`;
+    assert.ok(hostPlatform);
+    const { name } = hostPlatform;
     const modules = path.join(root, "node_modules");
     const runtime = await writeToolchain(
       path.join(root, "store", name),
       "#!/bin/sh\nprintf 'bundled %s\\n' \"$1\"\n"
     );
     await symlink(runtime, path.join(modules, name), "dir");
-    const moduleName = "@lean-mcp/lean-modules";
-    const shared = path.join(runtime, "node_modules", moduleName);
-    await mkdir(shared, { recursive: true });
+    const shared = path.join(modules, runtimePackage.name);
     const sharedManifest = path.join(shared, "package.json");
-    const sharedMetadata = JSON.stringify({ name: moduleName, version });
-    await writeFile(sharedManifest, sharedMetadata);
+    const sharedMetadata = await readFile(sharedManifest, "utf-8");
     const archive = path.join(shared, "modules.ltar");
-    const sources = ["Init", "Std", "Lean", "Lake"]
-      .flatMap((module) =>
-        ["olean", "olean.private", "olean.server", "ir", "ir.sig"].map(
-          (extension) => `${module}.${extension}\n`
-        )
-      )
-      .join("");
-    await writeFile(archive, sources);
     const manifest = {
-      name,
-      version,
-      os: [process.platform],
-      cpu: [process.arch],
-      dependencies: { [moduleName]: version },
-      leanModulesSha512: hash("sha512", sources),
-      ...(linux && { libc: ["glibc"] })
+      ...runtimeManifest(hostPlatform),
+      leanModulesSha512: hash("sha512", sources)
     };
     const child = path.join(runtime, "package.json");
     await writeFile(child, JSON.stringify(manifest));
@@ -140,7 +147,7 @@ printf 0 > modules.trace
     await writeFile(child, JSON.stringify(manifest));
     await writeFile(
       sharedManifest,
-      JSON.stringify({ name: moduleName, version: "0.0.1" })
+      JSON.stringify({ ...runtimeManifest(runtimePackage), version: "0.0.1" })
     );
     await check("unavailable");
     await writeFile(sharedManifest, sharedMetadata);

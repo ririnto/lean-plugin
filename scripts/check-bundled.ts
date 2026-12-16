@@ -8,10 +8,8 @@ import {
   readdir,
   readFile,
   realpath,
-  rm,
   writeFile
 } from "node:fs/promises";
-import { findPackageJSON } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -19,15 +17,22 @@ import { z } from "zod/v4";
 
 import { verifyInstalledRuntime } from "../.github/scripts/runtime-release.ts";
 import metadata from "../package.json" with { type: "json" };
-import { installedRuntime } from "../src/installed-runtime.ts";
 import {
   hostPlatform,
-  leanPlatforms,
   nativeFiles,
   runtimeDependencies,
   runtimeVersion
 } from "../src/lean-version.ts";
 import { checkTool, withInstalledClient } from "../test/support/mcp.ts";
+import {
+  checkCli,
+  checkClients,
+  checkRuntime,
+  install,
+  manager,
+  runtimes,
+  writeProof
+} from "./check-consumer.ts";
 
 const inventory = async (base: string) => {
   const files = await readdir(path.join(base, "lib/lean"), { recursive: true });
@@ -71,64 +76,40 @@ const compareWithUpstream = async (root: string) => {
   );
 };
 
-const [manager, archive, ...runtimes] = process.argv.slice(2);
-assert.ok(manager === "npm" || manager === "pnpm");
 assert.ok(hostPlatform);
 if (process.env.PLATFORM !== undefined) {
-  assert.equal(hostPlatform.name, `${metadata.name}-${process.env.PLATFORM}`);
+  assert.equal(hostPlatform.platform, process.env.PLATFORM);
 }
+{
+  await using runtime = await mkdtempDisposable(
+    path.join(tmpdir(), "lean-runtime-consumer-")
+  );
+  const toolchain = await checkRuntime(runtime.path);
+  if (manager === "npm" && runtimes.length > 0) {
+    await compareWithUpstream(toolchain);
+  }
+  if (manager === "npm" && process.env.CHECK_SOURCE === "true") {
+    const options = {
+      env: { ...process.env, LEAN_SYSROOT: toolchain },
+      stdio: "inherit"
+    } as const;
+    if (process.platform === "linux") {
+      execFileSync("pnpm", ["exec", "run-p", "check:!(test)"], options);
+      execFileSync(process.execPath, ["scripts/check-linux-proof.ts"], options);
+    } else {
+      execFileSync("pnpm", ["run", "check"], options);
+    }
+  }
+}
+await checkClients();
+await checkCli();
 await using directory = await mkdtempDisposable(
   path.join(tmpdir(), "lean-mcp-install-")
 );
 const root = directory.path;
 const home = path.join(root, "empty home");
 const project = path.join(root, "assets", "Proof α");
-const overrides = Object.fromEntries(
-  runtimes.map((file) => [
-    `@lean-mcp/${path.basename(file, ".tgz")}`,
-    `file:${path.resolve(file)}`
-  ])
-);
-await writeFile(
-  path.join(root, "package.json"),
-  JSON.stringify({
-    private: true,
-    devDependencies: { [metadata.name]: `file:${path.resolve(archive)}` },
-    ...(manager === "npm" && { overrides })
-  })
-);
-if (manager === "pnpm" && runtimes.length > 0) {
-  await writeFile(
-    path.join(root, "pnpm-workspace.yaml"),
-    JSON.stringify({ overrides })
-  );
-}
-const installOptions = {
-  cwd: root,
-  stdio: "inherit",
-  env: { ...process.env, npm_config_audit: "false", npm_config_fund: "false" }
-} as const;
-execFileSync(manager, ["install", "--ignore-scripts"], installOptions);
-const lock = path.join(
-  root,
-  manager === "npm" ? "package-lock.json" : "pnpm-lock.yaml"
-);
-const online = await readFile(lock);
-await rm(path.join(root, "node_modules"), { recursive: true });
-execFileSync(
-  manager,
-  [
-    manager === "npm" && runtimes.length === 0 ? "ci" : "install",
-    ...(manager === "pnpm" ? ["--frozen-lockfile"] : []),
-    "--offline",
-    "--ignore-scripts"
-  ],
-  installOptions
-);
-assert.ok(
-  online.equals(await readFile(lock)),
-  "Offline reinstall changed the lockfile"
-);
+await install(root, ["mcp"]);
 if (manager === "npm" && runtimes.length === 0) {
   assert.ok(process.env.RUNTIME_INTEGRITY !== undefined);
   await verifyInstalledRuntime(
@@ -138,44 +119,17 @@ if (manager === "npm" && runtimes.length === 0) {
   );
 }
 await mkdir(home);
-await mkdir(project, { recursive: true });
-const proof = path.join(project, "Proof.lean");
-await writeFile(
-  path.join(project, "lakefile.lean"),
-  "import Lake\nopen Lake DSL\npackage Proof\n@[default_target] lean_lib Proof\n"
-);
-await writeFile(
-  path.join(project, "lake-manifest.json"),
-  JSON.stringify({
-    version: "1.2.0",
-    name: "Proof",
-    packages: [],
-    packagesDir: ".lake/packages",
-    lakeDir: ".lake"
-  })
-);
-await writeFile(
-  path.join(project, "Example.lean"),
-  "module\npublic import Std\n#eval (List.range 3).length\n"
-);
-await writeFile(proof, "theorem one_add_one : 1 + 1 = 2 := rfl\n");
+const proof = await writeProof(project);
 const installed = path.join(root, "node_modules", metadata.name);
 assert.partialDeepStrictEqual(
   JSON.parse(await readFile(path.join(installed, "package.json"), "utf-8")),
   {
     name: metadata.name,
     version: metadata.version,
-    optionalDependencies: runtimeDependencies
+    dependencies: runtimeDependencies
   }
 );
 const command = await realpath(path.join(installed, metadata.bin["lean-mcp"]));
-for (const platform of leanPlatforms) {
-  if (platform !== hostPlatform) {
-    assert.throws(() => findPackageJSON(platform.name, command), {
-      code: "ERR_MODULE_NOT_FOUND"
-    });
-  }
-}
 await withInstalledClient(
   {
     name: "lean-runtime-consumer",
@@ -218,23 +172,3 @@ await withInstalledClient(
 console.log(
   `${manager} verified ${hostPlatform.name}@${runtimeVersion} through MCP`
 );
-if (
-  manager === "npm" &&
-  (runtimes.length > 0 || process.env.CHECK_SOURCE === "true")
-) {
-  await using runtime = installedRuntime(command, new AbortController().signal);
-  const toolchain = await runtime.open(await realpath(project));
-  if (runtimes.length > 0) {
-    await compareWithUpstream(toolchain);
-  }
-  const options = {
-    env: { ...process.env, LEAN_SYSROOT: toolchain },
-    stdio: "inherit"
-  } as const;
-  if (process.env.CHECK_SOURCE === "true" && process.platform === "linux") {
-    execFileSync("pnpm", ["exec", "run-p", "check:!(test)"], options);
-    execFileSync(process.execPath, ["scripts/check-linux-proof.ts"], options);
-  } else if (process.env.CHECK_SOURCE === "true") {
-    execFileSync("pnpm", ["run", "check"], options);
-  }
-}

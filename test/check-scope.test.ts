@@ -12,4 +12,8 @@ await test("only runtime inputs require the native package matrix", () => {
   assert.equal(checkScope(["src/lean-version.ts"]), "runtime");
   assert.equal(checkScope(["scripts/pack-runtime.ts"]), "runtime");
   assert.equal(checkScope(["scripts/runtime-notices.ts"]), "runtime");
+  assert.equal(checkScope(["src/runtime.ts"]), "runtime");
+  assert.equal(checkScope(["src/runtime-cache.ts"]), "runtime");
+  assert.equal(checkScope(["scripts/pack-runtime-package.ts"]), "runtime");
+  assert.equal(checkScope(["src/cli.ts"]), "server");
 });

@@ -24,7 +24,7 @@ const arm = { ...linux, name: "check / linux-arm64-proof" };
 const intel = { ...linux, name: "check / macos-x64-proof" };
 const upload = {
   id: 16_831_690_745,
-  name: "lean-mcp-lean-mcp",
+  name: "lean-plugin-clients",
   expired: false,
   created_at: "2026-12-15T01:10:38Z",
   digest: `sha256:${digest}`,

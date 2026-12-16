@@ -8,7 +8,10 @@ import path from "node:path";
 import { record } from "./release-state.ts";
 
 const provenanceReserve = 1024 * 1024;
-const requestLimit = Math.min(300 * 1024 * 1024, constants.MAX_STRING_LENGTH);
+export const requestLimit = Math.min(
+  300 * 1024 * 1024,
+  constants.MAX_STRING_LENGTH
+);
 
 export const checkPayloadSize = (bytes: number, metadata: number) => {
   assert.ok(

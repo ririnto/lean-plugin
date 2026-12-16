@@ -4,7 +4,7 @@ import timers from "node:timers/promises";
 import { assertNewer, releaseVersion } from "../../scripts/release-version.ts";
 import { leanBaseVersion } from "../../src/lean-version.ts";
 
-export const name = "@lean-mcp/lean-mcp";
+export const clients = ["@lean-plugin/cli", "@lean-plugin/mcp"] as const;
 export const repository = "https://github.com/ririnto/lean-plugin";
 export const registry = "https://registry.npmjs.org";
 const predicateType = "https://slsa.dev/provenance/v1";
@@ -51,7 +51,8 @@ export const checkArtifacts = async (
   version: string,
   metadata: unknown,
   tarball: string,
-  bytes: Buffer
+  bytes: Buffer,
+  name: string
 ) => {
   const url = `${registry}/-/npm/v1/attestations/${name.replace("/", "%2f")}@${version}`;
   assert.partialDeepStrictEqual(metadata, {
@@ -90,7 +91,8 @@ export const checkRegistry = (
   tag: string,
   metadata: unknown,
   tags: Record<string, unknown>,
-  integrity?: string
+  integrity: string | undefined,
+  name: string
 ) => {
   const { version, toolsTag } = releaseVersion(tag);
   const pkg = record(metadata);
@@ -124,6 +126,11 @@ export const checkRegistry = (
   }
   for (const [prior, info] of Object.entries(versions)) {
     assert.partialDeepStrictEqual(info, { name, version: prior });
+    if (prior === "0.0.0-stage") {
+      assert.partialDeepStrictEqual(info, { stub: true });
+      assert.ok(!Object.values(tags).includes(prior));
+      continue;
+    }
     if (prior === version) {
       continue;
     }
@@ -237,7 +244,8 @@ export const checkProvenance = (
   sha512: string,
   commit: string,
   run: string,
-  attempt: string
+  attempt: string,
+  name: string
 ) => {
   const { version } = releaseVersion(tag);
   const { statement, certificate } = verifiedProvenance(

@@ -12,7 +12,7 @@ import {
 import { releaseVersion } from "../scripts/release-version.ts";
 import { leanBaseVersion } from "../src/lean-version.ts";
 
-const name = "@lean-mcp/lean-mcp";
+const name = "@lean-plugin/mcp";
 const tag = "2026.12.14-10";
 const { version, toolsTag } = releaseVersion(tag);
 const predicateType = "https://slsa.dev/provenance/v1";
@@ -26,9 +26,9 @@ await test("an unknown or newer version blocks publication even before promotion
     "dist-tags": tags,
     versions: { [previous]: { name, version: previous } }
   };
-  assert.deepEqual(checkRegistry(tag, pkg, tags), tags);
+  assert.deepEqual(checkRegistry(tag, pkg, tags, undefined, name), tags);
   assert.throws(
-    () => checkRegistry(tag, pkg, { latest: version }),
+    () => checkRegistry(tag, pkg, { latest: version }, undefined, name),
     /Inconsistent/u
   );
   assert.throws(
@@ -36,7 +36,9 @@ await test("an unknown or newer version blocks publication even before promotion
       checkRegistry(
         tag,
         { ...pkg, "dist-tags": { latest: previous } },
-        { latest: previous }
+        { latest: previous },
+        undefined,
+        name
       ),
     /Incomplete/u
   );
@@ -51,7 +53,9 @@ await test("an unknown or newer version blocks publication even before promotion
           "dist-tags": interrupted,
           versions: { ...pkg.versions, [latest]: { name, version: latest } }
         },
-        interrupted
+        interrupted,
+        undefined,
+        name
       ),
     /Incomplete/u
   );
@@ -70,7 +74,9 @@ await test("an unknown or newer version blocks publication even before promotion
           ...pkg,
           versions: { ...pkg.versions, [prior]: { name, version: prior } }
         },
-        tags
+        tags,
+        undefined,
+        name
       )
     );
   }
@@ -84,9 +90,12 @@ await test("retry accepts the exact release on its permanent Lean tag before and
   for (const latest of [previous, version]) {
     const tags = { latest, [toolsTag]: version, other: previous };
     const pkg = { name, versions, "dist-tags": tags };
-    assert.deepEqual(checkRegistry(tag, pkg, tags, integrity), tags);
-    assert.throws(() => checkRegistry(tag, pkg, tags, "sha512-wrong"));
-    assert.throws(() => checkRegistry(tag, pkg, tags), /already exists/u);
+    assert.deepEqual(checkRegistry(tag, pkg, tags, integrity, name), tags);
+    assert.throws(() => checkRegistry(tag, pkg, tags, "sha512-wrong", name));
+    assert.throws(
+      () => checkRegistry(tag, pkg, tags, undefined, name),
+      /already exists/u
+    );
   }
   for (const tags of [
     { latest: previous },
@@ -95,7 +104,13 @@ await test("retry accepts the exact release on its permanent Lean tag before and
     { latest: "unknown", [toolsTag]: version }
   ]) {
     assert.throws(() =>
-      checkRegistry(tag, { name, versions, "dist-tags": tags }, tags, integrity)
+      checkRegistry(
+        tag,
+        { name, versions, "dist-tags": tags },
+        tags,
+        integrity,
+        name
+      )
     );
   }
 });
@@ -146,7 +161,7 @@ await test("verified provenance binds the exact archive to the submitting run, a
     predicateType,
     subject: [
       {
-        name: `pkg:npm/%40lean-mcp/lean-mcp@${version}`,
+        name: `pkg:npm/%40lean-plugin/mcp@${version}`,
         digest: { sha512: "abc" }
       }
     ],
@@ -197,7 +212,7 @@ await test("verified provenance binds the exact archive to the submitting run, a
     ]
   };
   assert.deepEqual(
-    checkProvenance(audit, tag, "abc", "commit", "123", "1"),
+    checkProvenance(audit, tag, "abc", "commit", "123", "1", name),
     Buffer.from("abc")
   );
   for (const [digest, commit, run, attempt] of [
@@ -207,7 +222,7 @@ await test("verified provenance binds the exact archive to the submitting run, a
     ["abc", "commit", "123", "2"]
   ]) {
     assert.throws(() => {
-      checkProvenance(audit, tag, digest, commit, run, attempt);
+      checkProvenance(audit, tag, digest, commit, run, attempt, name);
     });
   }
   assert.throws(() => {
@@ -217,11 +232,12 @@ await test("verified provenance binds the exact archive to the submitting run, a
       "abc",
       "commit",
       "123",
-      "1"
+      "1",
+      name
     );
   });
   assert.throws(() => {
-    checkProvenance(audit, "2026.12.14-9", "abc", "commit", "123", "1");
+    checkProvenance(audit, "2026.12.14-9", "abc", "commit", "123", "1", name);
   });
   assert.throws(() => {
     checkProvenance(
@@ -230,13 +246,14 @@ await test("verified provenance binds the exact archive to the submitting run, a
       "abc",
       "commit",
       "123",
-      "1"
+      "1",
+      name
     );
   });
 });
 
-const tarball = `https://registry.npmjs.org/${name}/-/lean-mcp-${version}.tgz`;
-const url = `https://registry.npmjs.org/-/npm/v1/attestations/@lean-mcp%2flean-mcp@${version}`;
+const tarball = `https://registry.npmjs.org/${name}/-/mcp-${version}.tgz`;
+const url = `https://registry.npmjs.org/-/npm/v1/attestations/@lean-plugin%2fmcp@${version}`;
 const metadata = { url, provenance: { predicateType } };
 const bytes = Buffer.from("archive");
 const proof = { predicateType, bundle: { dsseEnvelope: { payload: "e30=" } } };
@@ -304,7 +321,8 @@ await test("verification waits for the exact provenance bundle after the tarball
         );
         const result = waitFor(
           name,
-          async () => await checkArtifacts(version, metadata, tarball, bytes),
+          async () =>
+            await checkArtifacts(version, metadata, tarball, bytes, name),
           2
         );
         if (available) {
@@ -330,7 +348,8 @@ await test("rejects another version's attestation URL before downloading", async
       version,
       { ...metadata, url: `${url}-other` },
       tarball,
-      bytes
+      bytes,
+      name
     )
   );
   assert.equal(request.mock.callCount(), 0);

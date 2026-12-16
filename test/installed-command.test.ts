@@ -24,8 +24,8 @@ await test(
     const installed = path.join(
       consumer,
       "node_modules",
-      "@lean-mcp",
-      "lean-mcp"
+      "@lean-plugin",
+      "mcp"
     );
     const bundled = path.join(installed, "dist", "lean-skills");
     const archive = await readFile(
@@ -52,7 +52,7 @@ await test(
       },
       async (client) => {
         assert.deepEqual(client.getServerVersion(), {
-          name: "@lean-mcp/lean-mcp",
+          name: "@lean-plugin/mcp",
           version: metadata.version
         });
         if (process.platform === "linux" || process.platform === "darwin") {

@@ -9,69 +9,104 @@ export const leanPlatforms = [
   { os: "darwin", cpu: "x64" },
   { os: "linux", cpu: "arm64" },
   { os: "linux", cpu: "x64" }
-].map(({ os, cpu }) => ({
-  os,
-  cpu,
-  name: `@lean-mcp/lean-mcp-${os}-${cpu}${os === "linux" ? "-gnu" : ""}`,
-  release: `lean-${leanVersion}-${os}${cpu === "arm64" ? "_aarch64" : ""}`
-}));
+].map(({ os, cpu }) => {
+  const platform = `${os}-${cpu}${os === "linux" ? "-gnu" : ""}`;
+  return {
+    os,
+    cpu,
+    platform,
+    name: `@lean-plugin/runtime.${platform}`,
+    release: `lean-${leanVersion}-${os}${cpu === "arm64" ? "_aarch64" : ""}`
+  };
+});
 
 export const hostPlatform = leanPlatforms.find(
   ({ os, cpu }) => os === process.platform && cpu === process.arch
 );
 
-export const runtimeDependencies = Object.fromEntries(
+export const platformDependencies = Object.fromEntries(
   leanPlatforms.map(({ name }) => [name, runtimeVersion])
 );
 
-export const leanModules = { name: "@lean-mcp/lean-modules" };
+export const runtimePackage = { name: "@lean-plugin/runtime" };
+export const runtimeDependencies = { [runtimePackage.name]: runtimeVersion };
+export const runtimeFiles = [
+  "modules.ltar",
+  "README.md",
+  "RUNTIME-LICENSE",
+  "dist/runtime.js",
+  "dist/runtime.d.ts",
+  "dist/lean-version.js",
+  "dist/runtime-sandbox.js",
+  "dist/runtime-paths.js",
+  "dist/runtime-cache.js",
+  "dist/lean.js",
+  "dist/lake.js",
+  "dist/run-native.js"
+];
 
 export type RuntimePackage =
   | (typeof leanPlatforms)[number]
-  | typeof leanModules;
+  | typeof runtimePackage;
 
 export const runtimeManifest = (target: RuntimePackage) => ({
   name: target.name,
   version: runtimeVersion,
-  ...("os" in target && {
-    os: [target.os],
-    cpu: [target.cpu],
-    ...(target.os === "linux" && { libc: ["glibc"] }),
-    dependencies: { [leanModules.name]: runtimeVersion }
-  })
+  ...("os" in target
+    ? {
+        os: [target.os],
+        cpu: [target.cpu],
+        ...(target.os === "linux" && { libc: ["glibc"] })
+      }
+    : {
+        type: "module",
+        exports: {
+          ".": { types: "./dist/runtime.d.ts", default: "./dist/runtime.js" }
+        },
+        types: "./dist/runtime.d.ts",
+        bin: { lean: "dist/lean.js", lake: "dist/lake.js" },
+        engines: { node: ">=24" },
+        optionalDependencies: platformDependencies
+      })
 });
 
 export const checkRuntimePackage = (
   manifest: Record<string, unknown>,
   target: RuntimePackage
 ) => {
-  const expected = runtimeManifest(target);
-  assert.equal(manifest.name, expected.name);
-  assert.equal(manifest.version, expected.version);
-  if ("os" in target) {
-    assert.ok(typeof manifest.leanModulesSha512 === "string");
-    assert.match(manifest.leanModulesSha512, /^[0-9a-f]{128}$/u);
-  } else {
-    assert.equal(manifest.leanModulesSha512, undefined);
-  }
-  for (const field of ["os", "cpu", "libc", "dependencies"] as const) {
-    assert.deepEqual(manifest[field], expected[field]);
-  }
+  const expected: Record<string, unknown> = runtimeManifest(target);
   for (const field of [
+    "name",
+    "version",
+    "os",
+    "cpu",
+    "libc",
+    "type",
+    "types",
+    "exports",
+    "engines",
     "bin",
     "scripts",
+    "dependencies",
     "optionalDependencies",
     "peerDependencies",
     "bundledDependencies",
     "bundleDependencies",
     "publishConfig",
-    "private"
+    "private",
+    "tag"
   ]) {
-    assert.equal(
+    assert.deepEqual(
       manifest[field],
-      undefined,
+      expected[field],
       `Unexpected runtime field ${field}`
     );
+  }
+  if ("os" in target) {
+    assert.ok(typeof manifest.leanModulesSha512 === "string");
+    assert.match(manifest.leanModulesSha512, /^[0-9a-f]{128}$/u);
+  } else {
+    assert.equal(manifest.leanModulesSha512, undefined);
   }
 };
 

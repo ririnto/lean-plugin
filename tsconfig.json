@@ -3,6 +3,7 @@
   "compilerOptions": {
     "lib": ["ES2024", "ESNext.Array"],
     "noEmit": true,
+    "paths": { "@lean-plugin/runtime": ["./src/runtime.ts"] },
     "rewriteRelativeImportExtensions": true
   },
   "include": ["**/*.ts", "**/.*/**/*.ts", "**/.*.ts", "**/.*/**/.*.ts"],
