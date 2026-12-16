@@ -17,7 +17,7 @@ import path from "node:path";
 
 import { z } from "zod/v4";
 
-import metadata from "../package.json" with { type: "json" };
+import metadata from "../apps/mcp/package.json" with { type: "json" };
 import {
   commonPackages,
   hostPlatform,

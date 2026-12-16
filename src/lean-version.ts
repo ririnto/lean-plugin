@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 
-export const leanBaseVersion = "4.38.0";
-export const leanVersion = `${leanBaseVersion}-nightly-2026-12-09`;
-export const runtimeVersion = `${leanVersion}.1`;
+import { runtimeMetadata } from "./runtime-metadata.ts";
+
+export const runtimeVersion = runtimeMetadata.version;
+export const leanVersion = runtimeVersion.slice(
+  0,
+  runtimeVersion.lastIndexOf(".")
+);
+export const leanBaseVersion = leanVersion.slice(0, leanVersion.indexOf("-"));
 
 export const leanPlatforms = [
   { os: "darwin", cpu: "arm64" },
@@ -28,7 +33,7 @@ export const platformDependencies = Object.fromEntries(
   leanPlatforms.map(({ name }) => [name, runtimeVersion])
 );
 
-export const runtimePackage = { name: "@lean-plugin/runtime" };
+export const runtimePackage = { name: runtimeMetadata.name };
 export const runtimeParts = [1, 2].map((part) => ({
   name: `@lean-plugin/runtime.part${part}`,
   part
@@ -40,20 +45,6 @@ export const moduleHeader = Buffer.concat([
   Buffer.from("modules.trace\0")
 ]);
 export const runtimeDependencies = { [runtimePackage.name]: runtimeVersion };
-export const runtimeFiles = [
-  "README.md",
-  "RUNTIME-LICENSE",
-  "dist/runtime.js",
-  "dist/runtime.d.ts",
-  "dist/lean-version.js",
-  "dist/runtime-sandbox.js",
-  "dist/runtime-paths.js",
-  "dist/runtime-cache.js",
-  "dist/lean.js",
-  "dist/lake.js",
-  "dist/run-native.js"
-];
-
 export type RuntimePackage =
   | (typeof leanPlatforms)[number]
   | (typeof runtimeParts)[number]
@@ -74,13 +65,11 @@ export const runtimeManifest = (target: RuntimePackage) => {
   }
   return {
     ...identity,
-    type: "module",
-    exports: {
-      ".": { types: "./dist/runtime.d.ts", default: "./dist/runtime.js" }
-    },
-    types: "./dist/runtime.d.ts",
-    bin: { lean: "dist/lean.js", lake: "dist/lake.js" },
-    engines: { node: ">=24" },
+    type: runtimeMetadata.type,
+    exports: runtimeMetadata.exports,
+    types: runtimeMetadata.types,
+    bin: runtimeMetadata.bin,
+    engines: runtimeMetadata.engines,
     dependencies: Object.fromEntries(
       runtimeParts.map(({ name }) => [name, runtimeVersion])
     ),

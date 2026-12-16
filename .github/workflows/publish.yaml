@@ -88,7 +88,7 @@ jobs:
         if: ${{ !inputs.publish_runtime }}
         run: |-
           pnpm install --frozen-lockfile --ignore-scripts
-          node scripts/pack-main.ts "$RUNNER_TEMP/reference-mcp.tgz" "$RUNNER_TEMP/reference-cli.tgz" "$RUNNER_TEMP/reference-plugin.tgz"
+          node scripts/pack-main.ts "$RUNNER_TEMP/reference-mcp.tgz" "$RUNNER_TEMP/reference-cli.tgz"
           cmp "$RUNNER_TEMP/reference-mcp.tgz" "$RUNNER_TEMP/clients/lean-plugin-mcp.tgz"
           cmp "$RUNNER_TEMP/reference-cli.tgz" "$RUNNER_TEMP/clients/lean-plugin-cli.tgz"
       - name: Verify runtime archives and preflight the pnpm publisher

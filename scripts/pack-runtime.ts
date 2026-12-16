@@ -27,6 +27,7 @@ import {
 } from "../src/lean-version.ts";
 import { packRuntimePackage, sha512 } from "./pack-runtime-package.ts";
 import { runtimeNotices } from "./runtime-notices.ts";
+import { stageWorkspace } from "./stage-workspace.ts";
 
 const source = await realpath(process.argv[2]);
 const destination = path.resolve(process.argv[3]);
@@ -34,10 +35,10 @@ await mkdir(destination, { recursive: true });
 await using stage = await mkdtempDisposable(path.join(destination, "build-"));
 
 assert.ok(hostPlatform);
-const { os, cpu } = hostPlatform;
 const notices = await runtimeNotices(source, hostPlatform);
-const shared = path.join(stage.path, "shared");
-await mkdir(shared);
+const workspace = path.join(stage.path, "workspace");
+await stageWorkspace(workspace);
+const packages = path.join(workspace, "packages");
 const entries = await readdir(path.join(source, "lib/lean"), {
   recursive: true
 });
@@ -78,13 +79,9 @@ const integrities: Record<string, string> = {
   [runtimePackage.name]: await packRuntimePackage(
     source,
     destination,
-    shared,
+    path.join(packages, path.basename(runtimePackage.name)),
     runtimePackage,
-    notices.modules,
-    {
-      description:
-        "Lean and Lake executables and a Node.js API for the official Lean runtime."
-    }
+    notices.modules
   )
 };
 const modulesArchive = await readFile(archive);
@@ -96,8 +93,7 @@ assert.ok(
     offset === modulesArchive.lastIndexOf(boundary)
 );
 await Array.fromAsync(runtimeParts, async (target) => {
-  const root = path.join(stage.path, path.basename(target.name));
-  await mkdir(root);
+  const root = path.join(packages, path.basename(target.name));
   const first = target.part === 1;
   await writeFile(
     path.join(root, "modules.ltar"),
@@ -110,12 +106,7 @@ await Array.fromAsync(runtimeParts, async (target) => {
     destination,
     root,
     target,
-    notices.modules,
-    {
-      description: first
-        ? "Init, Lake, Lean compiler and elaboration modules for @lean-plugin/runtime."
-        : "Lean environment, metaprogramming, parser, server, export and Std modules for @lean-plugin/runtime."
-    }
+    notices.modules
   );
 });
 await writeFile(
@@ -123,7 +114,7 @@ await writeFile(
   JSON.stringify(integrities)
 );
 
-const native = path.join(stage.path, "native");
+const native = path.join(packages, path.basename(hostPlatform.name));
 await cp(source, native, {
   recursive: true,
   dereference: true,
@@ -153,8 +144,5 @@ await packRuntimePackage(
   native,
   hostPlatform,
   notices.native,
-  {
-    description: `Lean, Lake, and the Lean kernel checker for ${os} ${cpu}.`,
-    leanModulesSha512
-  }
+  leanModulesSha512
 );

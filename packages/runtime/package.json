@@ -1,0 +1,50 @@
+{
+  "name": "@lean-plugin/runtime",
+  "version": "4.38.0-nightly-2026-12-09.1",
+  "description": "Lean and Lake executables and a Node.js API for the official Lean runtime.",
+  "license": "SEE LICENSE IN LICENSES",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ririnto/lean-plugin.git"
+  },
+  "bin": {
+    "lake": "dist/lake.js",
+    "lean": "dist/lean.js"
+  },
+  "files": [
+    "LICENSES",
+    "NOTICE",
+    "RUNTIME-LICENSE",
+    "dist/runtime.js",
+    "dist/runtime.d.ts",
+    "dist/runtime-metadata.js",
+    "dist/lean-version.js",
+    "dist/runtime-sandbox.js",
+    "dist/runtime-paths.js",
+    "dist/runtime-cache.js",
+    "dist/lean.js",
+    "dist/lake.js",
+    "dist/run-native.js"
+  ],
+  "type": "module",
+  "types": "./dist/runtime.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/runtime.d.ts",
+      "default": "./dist/runtime.js"
+    }
+  },
+  "dependencies": {
+    "@lean-plugin/runtime.part1": "workspace:*",
+    "@lean-plugin/runtime.part2": "workspace:*"
+  },
+  "optionalDependencies": {
+    "@lean-plugin/runtime.darwin-arm64": "workspace:*",
+    "@lean-plugin/runtime.darwin-x64": "workspace:*",
+    "@lean-plugin/runtime.linux-arm64-gnu": "workspace:*",
+    "@lean-plugin/runtime.linux-x64-gnu": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

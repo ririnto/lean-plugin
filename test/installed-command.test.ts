@@ -8,7 +8,7 @@ import { gunzipSync } from "node:zlib";
 
 import { z } from "zod/v4";
 
-import metadata from "../package.json" with { type: "json" };
+import metadata from "../apps/mcp/package.json" with { type: "json" };
 import { installPackage } from "./support/install.ts";
 import { withInstalledClient } from "./support/mcp.ts";
 

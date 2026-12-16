@@ -17,9 +17,10 @@ import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import metadata from "../package.json" with { type: "json" };
+import metadata from "../apps/mcp/package.json" with { type: "json" };
 import { packMain } from "../scripts/pack-main.ts";
 import { packRuntimePackage } from "../scripts/pack-runtime-package.ts";
+import { stageWorkspace } from "../scripts/stage-workspace.ts";
 import {
   hostPlatform,
   moduleHeader,
@@ -52,8 +53,8 @@ await test(
         )
       )
       .join("");
-    const source = path.join(root, "package");
-    await mkdir(source);
+    const workspace = path.join(root, "workspace");
+    await stageWorkspace(workspace);
     const boundary = sources.indexOf("Lean.olean\n");
     const first = sources.slice(0, boundary);
     const second = sources.slice(boundary);
@@ -62,17 +63,20 @@ await test(
         await writeFile(path.join(root, license), "fixture");
       })
     );
-    await packRuntimePackage(root, root, source, runtimePackage, "fixture", {});
+    await packRuntimePackage(
+      root,
+      root,
+      path.join(workspace, "packages/runtime"),
+      runtimePackage,
+      "fixture"
+    );
     await Array.fromAsync(runtimeParts, async (target) => {
-      const part = path.join(root, path.basename(target.name));
-      await mkdir(part);
+      const part = path.join(workspace, "packages", path.basename(target.name));
       await writeFile(
         path.join(part, "modules.ltar"),
         archiveBytes(target.part === 1 ? first : second)
       );
-      await packRuntimePackage(root, root, part, target, "fixture", {
-        description: "Compiled modules."
-      });
+      await packRuntimePackage(root, root, part, target, "fixture");
     });
     const command = await installPackage(
       root,

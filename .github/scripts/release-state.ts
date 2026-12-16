@@ -1,21 +1,25 @@
 import assert from "node:assert/strict";
 import timers from "node:timers/promises";
 
-import packageInfo from "../../package.json" with { type: "json" };
-import { cliVersion, pluginVersion } from "../../scripts/cli-version.ts";
+import cli from "../../apps/cli/package.json" with { type: "json" };
+import mcp from "../../apps/mcp/package.json" with { type: "json" };
+import plugin from "../../package.json" with { type: "json" };
 import { assertNewer, releaseVersion } from "../../scripts/release-version.ts";
 import { leanBaseVersion } from "../../src/lean-version.ts";
 
-export const scopedClients = ["@lean-plugin/cli", "@lean-plugin/mcp"] as const;
-export const clients = [...scopedClients, "lean-plugin"] as const;
-export const clientVersion = (name: string) => {
-  assert.equal(packageInfo.name, "@lean-plugin/mcp");
-  assert.ok(clients.some((client) => client === name));
-  if (name === "lean-plugin") {
-    return pluginVersion;
-  }
-  return name === packageInfo.name ? packageInfo.version : cliVersion;
+const workspaceClients = [cli, mcp, plugin];
+assert.deepEqual(
+  workspaceClients.map(({ name }) => name),
+  ["@lean-plugin/cli", "@lean-plugin/mcp", "lean-plugin"]
+);
+export const clients = workspaceClients.map(({ name }) => name);
+export const scopedClients = [cli.name, mcp.name];
+export const clientManifest = (name: string) => {
+  const manifest = workspaceClients.find((entry) => entry.name === name);
+  assert.ok(manifest !== undefined, `Unknown client package ${name}`);
+  return manifest;
 };
+export const clientVersion = (name: string) => clientManifest(name).version;
 export const repository = "https://github.com/ririnto/lean-plugin";
 export const registry = "https://registry.npmjs.org";
 const predicateType = "https://slsa.dev/provenance/v1";

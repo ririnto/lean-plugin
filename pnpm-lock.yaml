@@ -236,6 +236,9 @@ importers:
       '@modelcontextprotocol/server':
         specifier: 'catalog:'
         version: 2.5.0
+      lean-plugin-runtime:
+        specifier: workspace:@lean-plugin/runtime@*
+        version: link:packages/runtime
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -279,6 +282,61 @@ importers:
       ultracite:
         specifier: 'catalog:'
         version: 8.3.2(oxfmt@0.82.0)(oxlint@1.97.0(oxlint-tsgolint@7.0.2009))
+
+  apps/cli:
+    dependencies:
+      '@lean-plugin/runtime':
+        specifier: workspace:*
+        version: link:../../packages/runtime
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+
+  apps/mcp:
+    dependencies:
+      '@lean-plugin/runtime':
+        specifier: workspace:*
+        version: link:../../packages/runtime
+      '@modelcontextprotocol/server':
+        specifier: 'catalog:'
+        version: 2.5.0
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+
+  packages/runtime:
+    dependencies:
+      '@lean-plugin/runtime.part1':
+        specifier: workspace:*
+        version: link:../runtime.part1
+      '@lean-plugin/runtime.part2':
+        specifier: workspace:*
+        version: link:../runtime.part2
+    optionalDependencies:
+      '@lean-plugin/runtime.darwin-arm64':
+        specifier: workspace:*
+        version: link:../runtime.darwin-arm64
+      '@lean-plugin/runtime.darwin-x64':
+        specifier: workspace:*
+        version: link:../runtime.darwin-x64
+      '@lean-plugin/runtime.linux-arm64-gnu':
+        specifier: workspace:*
+        version: link:../runtime.linux-arm64-gnu
+      '@lean-plugin/runtime.linux-x64-gnu':
+        specifier: workspace:*
+        version: link:../runtime.linux-x64-gnu
+
+  packages/runtime.darwin-arm64: {}
+
+  packages/runtime.darwin-x64: {}
+
+  packages/runtime.linux-arm64-gnu: {}
+
+  packages/runtime.linux-x64-gnu: {}
+
+  packages/runtime.part1: {}
+
+  packages/runtime.part2: {}
 
 packages:
 

@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 
+import runtime from "../../packages/runtime/package.json" with { type: "json" };
 import type { RuntimePackage } from "../../src/lean-version.ts";
 import {
   checkRuntimePackage,
@@ -21,7 +22,6 @@ import {
   leanBaseVersion,
   leanPlatforms,
   runtimePackage,
-  runtimeFiles,
   nativeFiles,
   nativeLibrary,
   runtimeVersion
@@ -77,7 +77,11 @@ const integrity = async (file: string) => {
   return `sha512-${digest.digest("base64")}`;
 };
 
-const inspectArchive = (archive: string, target: RuntimePackage) => {
+const inspectArchive = (
+  archive: string,
+  target: RuntimePackage,
+  source: "built" | "published"
+) => {
   const entries = execFileSync("tar", ["-tzf", archive], {
     encoding: "utf-8",
     maxBuffer: 8 * 1024 * 1024
@@ -92,7 +96,16 @@ const inspectArchive = (archive: string, target: RuntimePackage) => {
   } else if ("part" in target) {
     required.push("README.md", "modules.ltar");
   } else {
-    required.push(...runtimeFiles);
+    for (const file of ["README.md", ...runtime.files]) {
+      if (
+        !required.includes(file) &&
+        (source === "built" ||
+          file !== "dist/runtime-metadata.js" ||
+          inventory.has(`package/${file}`))
+      ) {
+        required.push(file);
+      }
+    }
   }
   for (const file of required) {
     assert.ok(
@@ -298,7 +311,7 @@ const signedRuntime = async (target: RuntimePackage, expected?: string) => {
     ],
     { stdio: "inherit" }
   );
-  inspectArchive(file, target);
+  inspectArchive(file, target, expected === undefined ? "published" : "built");
   await using auditDirectory = await mkdtempDisposable(
     path.join(tmpdir(), "lean-runtime-audit-")
   );
@@ -483,7 +496,7 @@ const prepare = async (preflight: boolean) => {
         modules[target.name] = expected;
       }
       if (preflight) {
-        checkPayloadSize(size, inspectArchive(file, target));
+        checkPayloadSize(size, inspectArchive(file, target, "built"));
         const summary = record(
           JSON.parse(
             execFileSync(

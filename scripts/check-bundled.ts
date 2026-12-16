@@ -16,7 +16,8 @@ import path from "node:path";
 import { z } from "zod/v4";
 
 import { verifyInstalledRuntime } from "../.github/scripts/runtime-release.ts";
-import metadata from "../package.json" with { type: "json" };
+import metadata from "../apps/mcp/package.json" with { type: "json" };
+import plugin from "../package.json" with { type: "json" };
 import {
   hostPlatform,
   leanVersion,
@@ -34,7 +35,6 @@ import {
   runtimes,
   writeProof
 } from "./check-consumer.ts";
-import { pluginVersion } from "./cli-version.ts";
 
 const inventory = async (base: string) => {
   const files = await readdir(path.join(base, "lib/lean"), { recursive: true });
@@ -147,7 +147,7 @@ if (runtimes.length === 0) {
     async (client) => {
       assert.deepEqual(client.getServerVersion(), {
         name: "lean-plugin",
-        version: pluginVersion
+        version: plugin.version
       });
       const { tools } = await client.listTools();
       assert.deepEqual(tools.map(({ name }) => name).toSorted(), [

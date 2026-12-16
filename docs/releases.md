@@ -63,7 +63,8 @@ signed upload before promoting it.
 
 Keep the early runtime, module and client previews and first native builds
 intact. The signed packages use the dates in
-`package.json` and the exact runtime revision from `src/lean-version.ts`.
+the client manifests and the exact runtime revision from
+`packages/runtime/package.json`.
 An existing preview on an npm tag cannot verify a signed archive.
 
 For each client signed on main, set the source commit, Publish run ID and
@@ -90,8 +91,9 @@ Subsequent releases use GitHub Actions OIDC.
 
 ## Update the runtime
 
-Keep the full upstream nightly date in `runtimeVersion`. To correct a
-published package without changing Lean, give the set a new revision
+Keep the full upstream nightly date in the runtime manifests under `packages/`.
+To correct a published package without changing Lean, give the set a new
+revision
 such as `4.38.0-nightly-2026-12-09.1`.
 
 Set `checked_run` to the successful Check run on the current main commit,
@@ -104,14 +106,25 @@ If npm has only a registration stub under `latest`, the workflow accepts
 that initial state. npm may replace the stub on the first direct publish
 or keep it until promotion. The workflow leaves pending submissions alone.
 
+## Pack the clients locally
+
+Run these commands from the workspace root after installing Node.js and pnpm.
+The pack command builds the shared sources and invokes pnpm for each package.
+The manifests in the root, `apps/cli`, and `apps/mcp` define the three packages.
+
+```sh
+pnpm install --frozen-lockfile
+node scripts/pack-main.ts /tmp/lean-plugin-mcp.tgz /tmp/lean-plugin-cli.tgz /tmp/lean-plugin.tgz
+```
+
 ## Update the CLI and MCP server
 
 1. Choose a UTC tag in `YYYY.M.D-seq` format with a positive daily sequence
    and no leading zeroes. Check the version with
    `node scripts/release-version.ts "$tag" --json`.
 2. Update only the packages you plan to release.
-   Set `cliVersion` for `@lean-plugin/cli` or `pluginVersion` for `lean-plugin`
-   in `scripts/cli-version.ts`. Set the MCP version in `package.json`.
+   The root manifest controls `lean-plugin`.
+   The manifests in `apps/cli` and `apps/mcp` control the scoped packages.
    Use a separate release tag for `lean-plugin`.
    Before that release, confirm that npm trusts this repository's
    `publish.yaml` for the package and set the repository variable

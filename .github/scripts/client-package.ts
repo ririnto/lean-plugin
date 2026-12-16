@@ -3,10 +3,15 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import metadata from "../../package.json" with { type: "json" };
 import { releaseVersion } from "../../scripts/release-version.ts";
 import { runtimePackage, runtimeVersion } from "../../src/lean-version.ts";
-import { clients, clientVersion, record, repository } from "./release-state.ts";
+import {
+  clientManifest,
+  clients,
+  clientVersion,
+  record,
+  repository
+} from "./release-state.ts";
 
 export const clientFilename = (name: string) =>
   name === "lean-plugin"
@@ -19,7 +24,8 @@ export const inspectClient = (file: string) => {
   );
   assert.ok(name !== undefined);
   const plugin = name === "lean-plugin";
-  const mcp = name === metadata.name;
+  const mcp = name === "@lean-plugin/mcp";
+  const metadata = clientManifest(name);
   const manifest = record(
     JSON.parse(
       execFileSync("tar", ["-xOzf", file, "package/package.json"], {
@@ -29,18 +35,13 @@ export const inspectClient = (file: string) => {
   );
   assert.partialDeepStrictEqual(manifest, {
     name,
-    version: clientVersion(name),
+    version: metadata.version,
     repository: { type: "git", url: `git+${repository}.git` },
     type: "module",
     license: "MIT",
     engines: metadata.engines
   });
-  assert.deepEqual(
-    manifest.bin,
-    mcp
-      ? { "lean-mcp": "dist/server.js" }
-      : { lean: plugin ? "dist/plugin.js" : "dist/cli.js" }
-  );
+  assert.deepEqual(manifest.bin, metadata.bin);
   for (const key of [
     "scripts",
     "tag",

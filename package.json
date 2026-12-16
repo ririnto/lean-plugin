@@ -1,16 +1,18 @@
 {
-  "name": "@lean-plugin/mcp",
-  "version": "4.38.0-2026.12.16.1",
-  "description": "Run Lean diagnostics and package proof checks over MCP stdio.",
+  "name": "lean-plugin",
+  "version": "4.38.0-2026.12.16.3",
+  "description": "Run Lean, Lake, isolated project checks and the Lean MCP server.",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ririnto/lean-plugin.git"
   },
   "bin": {
-    "lean-mcp": "dist/server.js"
+    "lean": "dist/plugin.js"
   },
   "files": [
+    "dist/plugin.js",
+    "dist/cli.js",
     "dist/server.js",
     "dist/mcp-tools.js",
     "dist/lean-skills/",
@@ -27,14 +29,12 @@
     "dist/runtime-sandbox.js",
     "dist/verification-output.js",
     "dist/verifier.js",
-    "dist/workspace.js"
+    "dist/workspace.js",
+    "dist/runtime-metadata.js"
   ],
   "type": "module",
   "scripts": {
-    "build": "run-s --npm-path npm build:typescript build:clean-skills \"build:skills -- {@}\" --",
-    "build:typescript": "tsc -p src/tsconfig.build.json",
-    "build:clean-skills": "rm -rf dist/lean-skills",
-    "build:skills": "tar -xzf assets/lean-skills.tar.gz -C dist",
+    "build": "node scripts/build.ts",
     "check": "run-p check:*",
     "check:markdownlint-cli2": "markdownlint-cli2",
     "check:test": "node --test --test-global-setup=./test/support/install.ts '**/*.test.ts'",
@@ -48,6 +48,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "catalog:",
+    "lean-plugin-runtime": "workspace:@lean-plugin/runtime@*",
     "zod": "catalog:"
   },
   "devDependencies": {

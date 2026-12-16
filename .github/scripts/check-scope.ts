@@ -10,6 +10,9 @@ export const checkScope = (files: readonly string[]) => {
   const inputs = new Set([
     "lean-toolchain",
     "src/lean-version.ts",
+    "src/runtime-metadata.ts",
+    "scripts/build.ts",
+    "scripts/stage-workspace.ts",
     "src/lean.ts",
     "src/lake.ts",
     "src/run-native.ts",
@@ -23,7 +26,11 @@ export const checkScope = (files: readonly string[]) => {
     "scripts/runtime-notices.ts",
     ".github/scripts/install-lean.ts"
   ]);
-  return files.some((file) => inputs.has(file)) ? "runtime" : "server";
+  return files.some(
+    (file) => inputs.has(file) || file.startsWith("packages/runtime")
+  )
+    ? "runtime"
+    : "server";
 };
 
 const scope = () => {
