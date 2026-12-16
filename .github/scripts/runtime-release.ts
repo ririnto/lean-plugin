@@ -97,10 +97,10 @@ const inspectArchive = (file: string, target: Platform) => {
     assert.ok(!entry.split("/").includes(".."));
     assert.match(
       entry,
-      /^package\/(?:package\.json|LICENSES?|bin\/(?:lean|lake|leanir|leanexport|leanchecker|cadical|leantar)|lib\/.+\.(?:ir(?:\.sig)?|olean(?:\.server|\.private)?|dylib|so(?:\.\d+)*))$/u
+      /^package\/(?:package\.json|LICENSES?|NOTICE|bin\/(?:lean|lake|leanir|leanexport|leanchecker|cadical|leantar)|lib\/.+\.(?:ir(?:\.sig)?|olean(?:\.server|\.private)?|dylib|so(?:\.\d+)*))$/u
     );
   }
-  for (const entry of ["LICENSE", "LICENSES", ...runtimeFiles]) {
+  for (const entry of ["LICENSE", "LICENSES", "NOTICE", ...runtimeFiles]) {
     assert.ok(
       inventory.has(`package/${entry}`),
       `Missing runtime file ${entry}`

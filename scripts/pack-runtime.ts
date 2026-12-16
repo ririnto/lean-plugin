@@ -20,6 +20,7 @@ import {
   runtimeFiles,
   runtimeVersion
 } from "../src/lean-version.ts";
+import { runtimeNotices } from "./runtime-notices.ts";
 
 assert.ok(hostPlatform);
 const { name, os, cpu } = hostPlatform;
@@ -70,6 +71,10 @@ await Promise.all(
     const info = await stat(path.join(root, file));
     assert.ok(info.isFile() && info.size > 0, file);
   })
+);
+await writeFile(
+  path.join(root, "NOTICE"),
+  await runtimeNotices(source, hostPlatform)
 );
 await writeFile(
   path.join(root, "package.json"),

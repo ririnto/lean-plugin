@@ -11,6 +11,7 @@ export const checkScope = (files: readonly string[]) => {
     "lean-toolchain",
     "src/lean-version.ts",
     "scripts/pack-runtime.ts",
+    "scripts/runtime-notices.ts",
     ".github/scripts/install-lean.ts"
   ]);
   return files.some((file) => inputs.has(file)) ? "runtime" : "server";
