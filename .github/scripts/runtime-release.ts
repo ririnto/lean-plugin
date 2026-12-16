@@ -42,6 +42,7 @@ import {
 
 const repo = "ririnto/lean-plugin";
 const tag = `lean-${leanBaseVersion}`;
+const stubVersion = "0.0.0-stage";
 const filename = ({ name }: RuntimePackage) => `${path.basename(name)}.tgz`;
 const publishArgs = (file: string) => [
   "publish",
@@ -410,7 +411,11 @@ const prepare = async (preflight: boolean) => {
   );
 };
 
-export const runtimeState = (value: unknown, target: RuntimePackage) => {
+export const runtimeState = (
+  value: unknown,
+  target: RuntimePackage,
+  before?: Record<string, unknown>
+) => {
   const { name } = target;
   const preview =
     "os" in target ? "4.38.0-nightly-2026-12-09" : "4.38.0-alpha.20261209.1";
@@ -418,14 +423,24 @@ export const runtimeState = (value: unknown, target: RuntimePackage) => {
   assert.equal(metadata.name, name);
   const versions = record(metadata.versions);
   const tags = record(metadata["dist-tags"]);
+  const exists = Object.hasOwn(versions, runtimeVersion);
   for (const [previous, entry] of Object.entries(versions)) {
-    if (previous === "0.0.0-stage") {
+    if (previous === stubVersion) {
       assert.partialDeepStrictEqual(entry, {
         name,
         version: previous,
         stub: true
       });
-      assert.ok(!Object.values(tags).includes(previous));
+      if (Object.values(tags).includes(previous)) {
+        assert.deepEqual(
+          Object.keys(versions).toSorted(),
+          exists ? [stubVersion, runtimeVersion] : [stubVersion]
+        );
+        assert.deepEqual(tags, {
+          latest: stubVersion,
+          ...(exists && { [tag]: runtimeVersion })
+        });
+      }
       continue;
     }
     if (previous === preview) {
@@ -446,7 +461,7 @@ export const runtimeState = (value: unknown, target: RuntimePackage) => {
       typeof tags[tag] === "string" && Object.hasOwn(versions, tags[tag])
     );
     for (const previous of Object.keys(versions)) {
-      assert.ok(["0.0.0-stage", runtimeVersion, preview].includes(previous));
+      assert.ok([stubVersion, runtimeVersion, preview].includes(previous));
     }
   } else {
     assert.ok(
@@ -457,13 +472,26 @@ export const runtimeState = (value: unknown, target: RuntimePackage) => {
     const current = tags[tag];
     assert.ok(typeof current === "string" && Object.hasOwn(versions, current));
   }
-  return { tags, exists: Object.hasOwn(versions, runtimeVersion) };
+  if (before !== undefined) {
+    const expected = { ...before };
+    if (tags[tag] === runtimeVersion) {
+      expected[tag] = runtimeVersion;
+      if (before.latest === stubVersion && tags.latest === runtimeVersion) {
+        expected.latest = runtimeVersion;
+      }
+    }
+    assert.deepEqual(tags, expected, "Unexpected concurrent tag change");
+  }
+  return { tags, exists };
 };
 
-const readState = async (target: RuntimePackage) => {
+const readState = async (
+  target: RuntimePackage,
+  before?: Record<string, unknown>
+) => {
   const response = await get(`${registry}/${target.name.replace("/", "%2f")}`);
   assert.equal(response.status, 200, `Missing public package ${target.name}`);
-  return runtimeState(await response.json(), target);
+  return runtimeState(await response.json(), target, before);
 };
 
 const publish = async () => {
@@ -494,8 +522,11 @@ const publish = async () => {
       return { target, file, expected, tags, exists };
     }
   );
+  const [integration, ...dependencies] = plan;
+  assert.equal(integration.target.name, runtimePackage.name);
+  const ordered = [...dependencies, integration];
   await Array.fromAsync(
-    plan.toReversed(),
+    ordered,
     async ({ target, file, expected, tags, exists }) => {
       if (!exists) {
         checkMain();
@@ -510,17 +541,12 @@ const publish = async () => {
       }
     }
   );
-  await Array.fromAsync(plan.toReversed(), async ({ target, tags }) => {
+  await Array.fromAsync(ordered, async ({ target, tags }) => {
     const current = await waitFor<Record<string, unknown>>(
       `${target.name} ${tag}`,
       async () => {
-        const { tags: updated } = await readState(target);
-        if (updated[tag] !== runtimeVersion) {
-          assert.deepEqual(updated, tags);
-          return false;
-        }
-        assert.deepEqual(updated, { ...tags, [tag]: runtimeVersion });
-        return updated;
+        const { tags: updated } = await readState(target, tags);
+        return updated[tag] === runtimeVersion ? updated : false;
       }
     );
     if (current.latest !== runtimeVersion) {

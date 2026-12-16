@@ -1,10 +1,13 @@
 # Publish Lean packages
 
-The [Publish workflow](../.github/workflows/publish.yaml) signs the tested
-archives on `main`. After the first release, use a manual run to update the
-runtime and a Git tag to update the CLI and MCP server independently of Lean.
+Use the [Publish workflow](../.github/workflows/publish.yaml) for packages
+with a trusted publisher. [Update the runtime](#update-the-runtime) with a
+manual run, then [release the clients](#update-the-cli-and-mcp-server) with
+a Git tag. Each job publishes directly to npm using GitHub Actions OIDC.
 
-## Build and sign the first release
+## Prepare a new package name
+
+Use this signing path only for names that still need registration.
 
 1. Merge the reviewed inputs. Wait for Check on that exact main commit.
    Each of the four macOS and Linux runners verifies the official asset
@@ -91,10 +94,15 @@ Keep the full upstream nightly date in `runtimeVersion`. To correct a
 published package without changing Lean, give the set a new revision
 such as `4.38.0-nightly-2026-12-09.1`.
 
-Use the successful main Check run with the new `runtime_version` and
-select `publish_runtime`. A single job checks the complete set, publishes
-missing native versions, both module packages and the runtime in sequence,
-then verifies their public bytes and provenance before promoting `latest`.
+Set `checked_run` to the successful Check run on the current main commit,
+enter the exact `runtime_version` and select `publish_runtime`. A single
+job checks the complete set, publishes both module packages, the four
+native packages and the runtime in sequence, then verifies their public
+bytes and provenance before promoting `latest`.
+
+If npm has only a registration stub under `latest`, the workflow accepts
+that initial state. npm may replace the stub on the first direct publish
+or keep it until promotion. The workflow leaves pending submissions alone.
 
 ## Update the CLI and MCP server
 

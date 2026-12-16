@@ -230,6 +230,77 @@ await test("runtime release distinguishes the initial target check, a partial pr
   );
 });
 
+await test("the first direct publish can replace npm's sole stub or wait for latest promotion", () => {
+  const tag = `lean-${leanBaseVersion}`;
+  for (const target of [...commonPackages, ...leanPlatforms]) {
+    const { name } = target;
+    const stub = { name, version: "0.0.0-stage", stub: true };
+    const before = { latest: stub.version };
+    const start = {
+      name,
+      versions: { [stub.version]: stub },
+      "dist-tags": before
+    };
+    assert.deepEqual(runtimeState(start, target), {
+      tags: before,
+      exists: false
+    });
+    assert.deepEqual(runtimeState(start, target, before), {
+      tags: before,
+      exists: false
+    });
+    const versions = {
+      ...start.versions,
+      [runtimeVersion]: { name, version: runtimeVersion }
+    };
+    for (const latest of [stub.version, runtimeVersion]) {
+      const tags = { latest, [tag]: runtimeVersion };
+      const published = { name, versions, "dist-tags": tags };
+      assert.deepEqual(runtimeState(published, target, before), {
+        tags,
+        exists: true
+      });
+      assert.deepEqual(runtimeState(published, target, tags), {
+        tags,
+        exists: true
+      });
+      assert.throws(() =>
+        runtimeState(
+          {
+            ...published,
+            "dist-tags": { ...tags, other: runtimeVersion }
+          },
+          target,
+          before
+        )
+      );
+    }
+    for (const change of [
+      { versions: { [stub.version]: { ...stub, stub: false } } },
+      { versions: { ...start.versions, "4.37.0-nightly-2026-11-12": {} } },
+      { "dist-tags": { ...before, [tag]: stub.version } },
+      { "dist-tags": { ...before, next: stub.version } },
+      { versions, "dist-tags": { latest: runtimeVersion } }
+    ]) {
+      assert.throws(() =>
+        runtimeState({ ...start, ...change }, target, before)
+      );
+    }
+    const prior = "4.37.0-nightly-2026-11-12";
+    assert.throws(() =>
+      runtimeState(
+        {
+          name,
+          versions: { ...versions, [prior]: {} },
+          "dist-tags": { latest: runtimeVersion, [tag]: runtimeVersion }
+        },
+        target,
+        { latest: prior }
+      )
+    );
+  }
+});
+
 await test("all first runtime publications can await latest only under the permanent Lean tag", () => {
   const tag = `lean-${leanBaseVersion}`;
   const tags = { [tag]: runtimeVersion };

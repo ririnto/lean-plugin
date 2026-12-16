@@ -52,9 +52,10 @@ archives and verifies the original SHA-512 digest from the native package
 before extracting any files. The prefix stays available
 after a command exits. Concurrent commands wait for one extraction.
 If extraction stops early, the next command cleans up the interrupted
-copy and starts again. A missing or changed cached file triggers a fresh
-extraction. Later commands check both data packages without rewriting
-the archive. Remove the cached version only when no command uses it.
+copy and starts again. If a cached file changes, the next command extracts
+a fresh copy at a different path. Existing handles keep their original
+directory. Later commands check both data packages without rewriting
+the archive. Remove old copies only when no command uses them.
 
 Extraction uses the bundled `leantar` with `/usr/bin/sandbox-exec` on macOS
 or `/usr/bin/bwrap` on Linux. Use a host that permits the sandbox. The

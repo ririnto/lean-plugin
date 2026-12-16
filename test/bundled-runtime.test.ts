@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { hash } from "node:crypto";
 import { once } from "node:events";
 import {
+  cp,
   mkdir,
   mkdtempDisposable,
   readFile,
@@ -189,7 +190,7 @@ printf 0 > modules.trace
     };
     await writeFile(
       leantar,
-      "#!/bin/sh\nprintf started > extracting\nexec /bin/sleep 2\n"
+      "#!/bin/sh\nprintf partial > .lean-cache.ready\nprintf started > extracting\nexec /bin/sleep 2\n"
     );
     const interrupted = spawn(process.execPath, args, options);
     const exited = once(interrupted, "exit");
@@ -215,6 +216,7 @@ printf 0 > modules.trace
     assert.equal(await prefix(), initial);
     const files = await readdir(key, { recursive: true });
     assert.ok(!files.some((file) => file.endsWith("/extracting")));
+    assert.ok(!files.some((file) => file.endsWith("/.lean-cache.ready")));
     await rm(path.join(initial, "bin/cadical"));
     const [fixed, duplicate] = await Promise.all([prefix(), prefix()]);
     assert.equal(fixed, duplicate);
@@ -228,6 +230,9 @@ printf 0 > modules.trace
       await readFile(path.join(repaired, "lib/lean/Std.olean"), "utf-8"),
       "fixture"
     );
+    const handles = path.join(root, "runtime-handles.mts");
+    await cp(new URL("support/runtime-handles.ts", import.meta.url), handles);
+    await runCommand(process.execPath, [handles], options);
     await check("passed");
     await check("unavailable", "relative");
     await writeFile(

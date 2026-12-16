@@ -94,8 +94,8 @@ const available = async (directory: string) => {
     if (owner !== identity) {
       return null;
     }
-    if (entry.name.startsWith("sysroot-") && expected === inventory(root)) {
-      return root;
+    if (entry.name.startsWith("sysroot-")) {
+      return expected === inventory(root) ? root : null;
     }
     await rm(root, { recursive: true });
     return null;
@@ -150,7 +150,12 @@ export const cachedRoot = async (
     await writeFile(marker, identity, { flag: "wx", mode: 0o600 });
     await restore(stage);
     signal.throwIfAborted();
-    await writeFile(marker, `${identity}\n${inventory(stage)}`);
+    const receipt = path.join(stage, ".lean-cache.ready");
+    await writeFile(receipt, `${identity}\n${inventory(stage)}`, {
+      flag: "wx",
+      mode: 0o600
+    });
+    await rename(receipt, marker);
     const ready = path.join(
       directory,
       `sysroot-${path.basename(stage).slice("extract-".length)}`
