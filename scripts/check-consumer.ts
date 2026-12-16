@@ -28,7 +28,7 @@ import {
   runtimeVersion
 } from "../src/lean-version.ts";
 
-export const [manager, mcpArchive, cliArchive, ...runtimes] =
+export const [manager, mcpArchive, cliArchive, pluginArchive, ...runtimes] =
   process.argv.slice(2);
 assert.ok(manager === "npm" || manager === "pnpm");
 assert.ok(hostPlatform);
@@ -45,6 +45,7 @@ if (runtimes.length > 0) {
   );
 }
 const clients = {
+  plugin: { name: "lean-plugin", spec: `file:${path.resolve(pluginArchive)}` },
   mcp: { name: metadata.name, spec: `file:${path.resolve(mcpArchive)}` },
   cli: { name: "@lean-plugin/cli", spec: `file:${path.resolve(cliArchive)}` },
   runtime: {
@@ -114,7 +115,10 @@ export const install = async (
       const pkg =
         key === "runtime"
           ? manifest
-          : findPackageJSON(runtimePackage.name, manifest);
+          : findPackageJSON(
+              key === "plugin" ? "lean-plugin-runtime" : runtimePackage.name,
+              manifest
+            );
       assert.ok(pkg !== undefined);
       return await realpath(pkg);
     })

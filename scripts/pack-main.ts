@@ -11,8 +11,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import metadata from "../package.json" with { type: "json" };
-import { runtimeDependencies } from "../src/lean-version.ts";
-import { cliVersion } from "./cli-version.ts";
+import {
+  runtimeDependencies,
+  runtimePackage,
+  runtimeVersion
+} from "../src/lean-version.ts";
+import { cliVersion, pluginVersion } from "./cli-version.ts";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 
@@ -20,7 +24,8 @@ export const packMain = async (
   artifact: string,
   runtime: "managed" | "npm" = "npm",
   timeout = 60_000,
-  cli?: string
+  cli?: string,
+  plugin?: string
 ) => {
   await using stage = await mkdtempDisposable(
     path.join(tmpdir(), "lean-plugin-pack-")
@@ -71,6 +76,29 @@ export const packMain = async (
     })
   );
   execFileSync("pnpm", ["pack", "--out", artifact], options);
+  if (plugin !== undefined) {
+    await cp(
+      path.join(repo, "docs/lean-plugin.md"),
+      path.join(source, "README.md")
+    );
+    await writeFile(
+      manifest,
+      JSON.stringify({
+        ...common,
+        name: "lean-plugin",
+        version: pluginVersion,
+        description:
+          "Run Lean, Lake, isolated project checks and the Lean MCP server.",
+        bin: { lean: "dist/plugin.js" },
+        files: ["dist/plugin.js", "dist/cli.js", ...metadata.files],
+        dependencies: {
+          ...metadata.dependencies,
+          "lean-plugin-runtime": `npm:${runtimePackage.name}@${runtimeVersion}`
+        }
+      })
+    );
+    execFileSync("pnpm", ["pack", "--out", plugin], options);
+  }
   if (cli !== undefined) {
     await cp(path.join(repo, "docs/cli.md"), path.join(source, "README.md"));
     await writeFile(
@@ -103,6 +131,7 @@ if (import.meta.main) {
     path.resolve(process.argv[2]),
     "npm",
     60_000,
-    process.argv[3] === undefined ? undefined : path.resolve(process.argv[3])
+    process.argv[3] === undefined ? undefined : path.resolve(process.argv[3]),
+    process.argv[4] === undefined ? undefined : path.resolve(process.argv[4])
   );
 }

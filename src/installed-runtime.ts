@@ -1,10 +1,12 @@
 import type { LeanRuntime } from "@lean-plugin/runtime";
 
+import { loadRuntime } from "./lean-runtime.ts";
+
 export const installedRuntime = (signal: AbortSignal) => {
   let preparation: Promise<LeanRuntime> | undefined;
   return {
     async open(project: string) {
-      preparation ??= import("@lean-plugin/runtime").then(
+      preparation ??= loadRuntime().then(
         async ({ openRuntime }) => await openRuntime({ project, signal })
       );
       const pending = preparation;

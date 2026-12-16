@@ -3,8 +3,6 @@ import { constants } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
-import { installedRuntime } from "./installed-runtime.ts";
-
 const usage = `lean [options] [file.lean]
 lean lake [args...]
 lean verify [--project <absolute Lake root>]
@@ -20,7 +18,8 @@ const main = async (signal: AbortSignal) => {
     return;
   }
   if (kind !== "verify" && kind !== "diagnostics") {
-    const { openRuntime } = await import("@lean-plugin/runtime");
+    const { loadRuntime } = await import("./lean-runtime.ts");
+    const { openRuntime } = await loadRuntime();
     await using runtime = await openRuntime({ cache: true, signal });
     signal.throwIfAborted();
     if (runtime.sysroot.includes(path.delimiter) || !process.execve) {
@@ -69,6 +68,7 @@ const main = async (signal: AbortSignal) => {
     process.exitCode = 2;
     return;
   }
+  const { installedRuntime } = await import("./installed-runtime.ts");
   await using runtime = installedRuntime(signal);
   const { runLean } = await import("./verifier.ts");
   const result = await runLean(

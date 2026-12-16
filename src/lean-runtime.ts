@@ -25,6 +25,14 @@ export const packageInfo = z
     )
   );
 
+const combined = packageInfo.name === "lean-plugin";
+const runtimeName = combined ? "lean-plugin-runtime" : runtimePackage.name;
+
+export const loadRuntime = async () =>
+  combined
+    ? await import("lean-plugin-runtime")
+    : await import("@lean-plugin/runtime");
+
 const managedToolchain = async () => {
   const base = pluginData ?? homedir();
   if (!path.isAbsolute(base) || !hostPlatform) {
@@ -47,14 +55,17 @@ export const selectToolchain = async (
   const { LEAN_SYSROOT } = process.env;
   const bundled =
     LEAN_SYSROOT === undefined &&
-    packageInfo.dependencies?.[runtimePackage.name] !== undefined;
+    (combined || packageInfo.dependencies?.[runtimeName] !== undefined);
   let directory: string | null;
   if (LEAN_SYSROOT !== undefined) {
     directory = LEAN_SYSROOT;
   } else if (bundled) {
     directory =
       hostPlatform &&
-      packageInfo.dependencies?.[runtimePackage.name] === runtimeVersion
+      packageInfo.dependencies?.[runtimeName] ===
+        (combined
+          ? `npm:${runtimePackage.name}@${runtimeVersion}`
+          : runtimeVersion)
         ? await runtime.open(project).catch(() => null)
         : null;
   } else {
