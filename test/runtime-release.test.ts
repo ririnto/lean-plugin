@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { hash } from "node:crypto";
+import { mkdtempDisposable, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
+import { zstdCompressSync } from "node:zlib";
 
 import { repository } from "../.github/scripts/release-state.ts";
 import {
@@ -8,11 +14,88 @@ import {
   runtimeState
 } from "../.github/scripts/runtime-release.ts";
 import {
+  commonPackages,
+  hostPlatform,
   leanBaseVersion,
   leanPlatforms,
-  leanModules,
+  runtimePackage,
+  runtimeParts,
+  runtimeManifest,
+  platformDependencies,
   runtimeVersion
 } from "../src/lean-version.ts";
+
+await test(
+  "the nightly installer drains padded GNU tar input and rejects truncated Zstd",
+  { skip: process.platform !== "linux" },
+  async () => {
+    assert.ok(hostPlatform);
+    const name = `${hostPlatform.release}.tar.zst`;
+    const pin = await readFile("lean-toolchain", "utf-8");
+    const [, tag] = pin.trim().split(":");
+    await using fixture = await mkdtempDisposable(
+      path.join(tmpdir(), "lean-asset-")
+    );
+    const root = fixture.path;
+    await writeFile(
+      path.join(root, "gh"),
+      '#!/bin/sh\nprintf "%s\\n" "$RELEASE"\n',
+      { mode: 0o755 }
+    );
+    await writeFile(
+      path.join(root, "curl"),
+      '#!/bin/sh\ncp "$INPUT" "$RUNNER_TEMP/$ASSET"\n',
+      { mode: 0o755 }
+    );
+    const tar = execFileSync("tar", ["-cf", "-", "src/lean-version.ts"]);
+    const padded = zstdCompressSync(
+      Buffer.concat([tar, Buffer.alloc(1024 * 1024)])
+    );
+    const install = async (data: Buffer) => {
+      await using directory = await mkdtempDisposable(
+        path.join(root, "runner-")
+      );
+      const input = path.join(directory.path, "input");
+      await writeFile(input, data);
+      const asset = {
+        name,
+        state: "uploaded",
+        size: data.length,
+        digest: `sha256:${hash("sha256", data)}`,
+        browser_download_url: `https://github.com/leanprover/lean4-nightly/releases/download/${tag}/${name}`
+      };
+      const result = spawnSync(
+        process.execPath,
+        [".github/scripts/install-lean.ts"],
+        {
+          encoding: "utf-8",
+          timeout: 10_000,
+          env: {
+            PATH: `${root}:/usr/bin:/bin`,
+            RUNNER_TEMP: directory.path,
+            ASSET: name,
+            INPUT: input,
+            RELEASE: JSON.stringify({
+              tag_name: tag,
+              draft: false,
+              assets: [asset]
+            })
+          }
+        }
+      );
+      assert.ifError(result.error);
+      if (result.status === 0) {
+        assert.deepEqual(
+          await readFile(path.join(directory.path, "lean/lean-version.ts")),
+          await readFile("src/lean-version.ts")
+        );
+      }
+      return result.status;
+    };
+    assert.equal(await install(padded), 0);
+    assert.equal(await install(padded.subarray(0, -1)), 1);
+  }
+);
 
 await test("only successful main builds of the exact revision can supply release artifacts", () => {
   const commit = "c".repeat(40);
@@ -41,14 +124,13 @@ await test("only successful main builds of the exact revision can supply release
   }
 });
 
-await test("runtime packages accept only the exact shared dependencies for each platform", () => {
+await test("native packages identify their target and module archive without dependencies", () => {
   for (const target of leanPlatforms) {
     const manifest = {
       name: target.name,
       version: runtimeVersion,
       os: [target.os],
       cpu: [target.cpu],
-      dependencies: { "@lean-mcp/lean-modules": runtimeVersion },
       leanModulesSha512: "a".repeat(128),
       ...(target.os === "linux" && { libc: ["glibc"] }),
       license: "SEE LICENSE IN LICENSES",
@@ -56,7 +138,7 @@ await test("runtime packages accept only the exact shared dependencies for each 
     };
     checkRuntimeManifest(manifest, target);
     for (const change of [
-      { name: "@lean-mcp/lean-mcp" },
+      { name: "@lean-plugin/mcp" },
       { version: "0.0.1" },
       { os: [] },
       { cpu: [] },
@@ -68,13 +150,7 @@ await test("runtime packages accept only the exact shared dependencies for each 
       { dependencies: {} },
       { leanModulesSha512: undefined },
       { leanModulesSha512: "invalid" },
-      { dependencies: { ...manifest.dependencies, unknown: runtimeVersion } },
-      {
-        dependencies: {
-          ...manifest.dependencies,
-          [leanModules.name]: `^${runtimeVersion}`
-        }
-      },
+      { dependencies: { [runtimePackage.name]: runtimeVersion } },
       { optionalDependencies: {} },
       { publishConfig: {} }
     ]) {
@@ -85,14 +161,18 @@ await test("runtime packages accept only the exact shared dependencies for each 
   }
 });
 
-await test("shared modules have no platform restrictions, scripts or dependencies", () => {
+await test("the runtime requires both module packages and selects the native package by platform", () => {
   const manifest = {
-    name: leanModules.name,
-    version: runtimeVersion,
+    ...runtimeManifest(runtimePackage),
     license: "SEE LICENSE IN LICENSES",
     repository: { type: "git", url: `git+${repository}.git` }
   };
-  checkRuntimeManifest(manifest, leanModules);
+  checkRuntimeManifest(manifest, runtimePackage);
+  assert.ok("dependencies" in manifest);
+  assert.deepEqual(manifest.dependencies, {
+    "@lean-plugin/runtime.part1": runtimeVersion,
+    "@lean-plugin/runtime.part2": runtimeVersion
+  });
   for (const change of [
     { name: leanPlatforms[0].name },
     { version: "0.0.1" },
@@ -100,12 +180,53 @@ await test("shared modules have no platform restrictions, scripts or dependencie
     { cpu: ["arm64"] },
     { libc: ["glibc"] },
     { scripts: { install: "exit 0" } },
+    { dependencies: undefined },
+    { dependencies: { [runtimeParts[0].name]: runtimeVersion } },
+    {
+      dependencies: {
+        ...manifest.dependencies,
+        [runtimeParts[1].name]: `^${runtimeVersion}`
+      }
+    },
     { dependencies: { other: runtimeVersion } },
+    { bin: { lean: "dist/other.js" } },
+    {
+      optionalDependencies: {
+        ...platformDependencies,
+        [leanPlatforms[0].name]: `^${runtimeVersion}`
+      }
+    },
     { optionalDependencies: {} }
   ]) {
     assert.throws(() => {
-      checkRuntimeManifest({ ...manifest, ...change }, leanModules);
+      checkRuntimeManifest({ ...manifest, ...change }, runtimePackage);
     });
+  }
+});
+
+await test("module archives carry data without scripts, commands or dependencies", () => {
+  for (const target of runtimeParts) {
+    const manifest = {
+      name: target.name,
+      version: runtimeVersion,
+      license: "SEE LICENSE IN LICENSES",
+      repository: { type: "git", url: `git+${repository}.git` }
+    };
+    checkRuntimeManifest(manifest, target);
+    for (const change of [
+      { name: runtimePackage.name },
+      { version: "0.0.1" },
+      { scripts: { install: "exit 0" } },
+      { bin: { lean: "bin/lean" } },
+      { dependencies: { [runtimePackage.name]: runtimeVersion } },
+      { optionalDependencies: platformDependencies },
+      { os: ["linux"] },
+      { leanModulesSha512: "a".repeat(128) }
+    ]) {
+      assert.throws(() => {
+        checkRuntimeManifest({ ...manifest, ...change }, target);
+      });
+    }
   }
 });
 
@@ -115,8 +236,8 @@ await test("runtime release distinguishes the initial target check, a partial pr
   const stub = { name: target.name, version: "0.0.0-stage", stub: true };
   const start = {
     name: target.name,
-    versions: { [stub.version]: stub, "0.0.1": {} },
-    "dist-tags": { latest: "0.0.1" }
+    versions: { [stub.version]: stub, "4.37.0-nightly-2026-11-12": {} },
+    "dist-tags": { latest: "4.37.0-nightly-2026-11-12" }
   };
   assert.deepEqual(runtimeState(start, target), {
     tags: start["dist-tags"],
@@ -125,7 +246,7 @@ await test("runtime release distinguishes the initial target check, a partial pr
   for (const change of [
     { stub: false },
     { name: leanPlatforms[1].name },
-    { version: "0.0.1" }
+    { version: "4.37.0-nightly-2026-11-12" }
   ]) {
     assert.throws(() =>
       runtimeState(
@@ -143,12 +264,18 @@ await test("runtime release distinguishes the initial target check, a partial pr
   for (const key of ["latest", tag, "other"]) {
     assert.throws(() =>
       runtimeState(
-        { ...start, "dist-tags": { latest: "0.0.1", [key]: stub.version } },
+        {
+          ...start,
+          "dist-tags": {
+            latest: "4.37.0-nightly-2026-11-12",
+            [key]: stub.version
+          }
+        },
         target
       )
     );
   }
-  for (const latest of ["0.0.1", runtimeVersion]) {
+  for (const latest of ["4.37.0-nightly-2026-11-12", runtimeVersion]) {
     const tags = { latest, [tag]: runtimeVersion };
     assert.deepEqual(
       runtimeState(
@@ -182,23 +309,113 @@ await test("runtime release distinguishes the initial target check, a partial pr
   );
 });
 
-await test("the first signed modules can await latest only under their permanent Lean tag", () => {
+await test("the first direct publish can replace npm's sole stub or wait for latest promotion", () => {
+  const tag = `lean-${leanBaseVersion}`;
+  for (const target of [...commonPackages, ...leanPlatforms]) {
+    const { name } = target;
+    const stub = { name, version: "0.0.0-stage", stub: true };
+    const before = { latest: stub.version };
+    const start = {
+      name,
+      versions: { [stub.version]: stub },
+      "dist-tags": before
+    };
+    assert.deepEqual(runtimeState(start, target), {
+      tags: before,
+      exists: false
+    });
+    assert.deepEqual(runtimeState(start, target, before), {
+      tags: before,
+      exists: false
+    });
+    const versions = {
+      ...start.versions,
+      [runtimeVersion]: { name, version: runtimeVersion }
+    };
+    for (const latest of [stub.version, runtimeVersion]) {
+      const tags = { latest, [tag]: runtimeVersion };
+      const published = { name, versions, "dist-tags": tags };
+      assert.deepEqual(runtimeState(published, target, before), {
+        tags,
+        exists: true
+      });
+      assert.deepEqual(runtimeState(published, target, tags), {
+        tags,
+        exists: true
+      });
+      assert.throws(() =>
+        runtimeState(
+          {
+            ...published,
+            "dist-tags": { ...tags, other: runtimeVersion }
+          },
+          target,
+          before
+        )
+      );
+    }
+    for (const change of [
+      { versions: { [stub.version]: { ...stub, stub: false } } },
+      { versions: { ...start.versions, "4.37.0-nightly-2026-11-12": {} } },
+      { "dist-tags": { ...before, [tag]: stub.version } },
+      { "dist-tags": { ...before, next: stub.version } },
+      { versions, "dist-tags": { latest: runtimeVersion } }
+    ]) {
+      assert.throws(() =>
+        runtimeState({ ...start, ...change }, target, before)
+      );
+    }
+    const prior = "4.37.0-nightly-2026-11-12";
+    assert.throws(() =>
+      runtimeState(
+        {
+          name,
+          versions: { ...versions, [prior]: {} },
+          "dist-tags": { latest: runtimeVersion, [tag]: runtimeVersion }
+        },
+        target,
+        { latest: prior }
+      )
+    );
+  }
+});
+
+await test("all first runtime publications can await latest only under the permanent Lean tag", () => {
   const tag = `lean-${leanBaseVersion}`;
   const tags = { [tag]: runtimeVersion };
   const first = {
-    name: leanModules.name,
+    name: runtimePackage.name,
     versions: { [runtimeVersion]: {} },
     "dist-tags": tags
   };
-  assert.deepEqual(runtimeState(first, leanModules), { tags, exists: true });
+  assert.deepEqual(runtimeState(first, runtimePackage), { tags, exists: true });
   for (const change of [
     { "dist-tags": {} },
     { "dist-tags": { ...tags, next: runtimeVersion } },
-    { versions: { ...first.versions, "0.0.1": {} } }
+    { versions: { ...first.versions, "4.37.0-nightly-2026-11-12": {} } }
   ]) {
-    assert.throws(() => runtimeState({ ...first, ...change }, leanModules));
+    assert.throws(() => runtimeState({ ...first, ...change }, runtimePackage));
   }
-  assert.throws(() =>
-    runtimeState({ ...first, name: leanPlatforms[0].name }, leanPlatforms[0])
-  );
+  for (const platform of leanPlatforms) {
+    assert.deepEqual(
+      runtimeState({ ...first, name: platform.name }, platform),
+      { tags, exists: true }
+    );
+  }
+});
+
+await test("the early runtime does not count as the signed target", () => {
+  const initial = "4.38.0-alpha.20261209.1";
+  const tags = { [`lean-${leanBaseVersion}`]: initial };
+  for (const target of commonPackages) {
+    const state = runtimeState(
+      {
+        name: target.name,
+        versions: { [initial]: {} },
+        "dist-tags": tags
+      },
+      target
+    );
+    assert.deepEqual(state, { tags, exists: false });
+  }
 });

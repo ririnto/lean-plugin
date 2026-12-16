@@ -2,31 +2,13 @@ import { lstat, mkdir } from "node:fs/promises";
 import path from "node:path";
 
 import { runPhase } from "./lean-process.ts";
-
-const profile = `(version 1)
-(deny default)
-(import "system.sb")
-(deny network*)
-(deny appleevent-send)
-(deny mach-lookup)
-(deny mach-register)
-;; /bin/sh reads the system shell selection on macOS 15.
-(allow file-read* (literal "/private/var/select/sh"))
-(allow file-read-metadata (path-ancestors (param "WORK")) (path-ancestors (param "TOOLCHAIN")))
-(allow file-read* file-map-executable (subpath "/System/Library") (subpath "/usr/lib") (subpath "/usr/bin") (subpath "/bin") (subpath (param "TOOLCHAIN")) (subpath (param "WORK")))
-;; The pinned Lean uses libuv, which needs posix_spawn on macOS.
-(deny syscall-unix (syscall-number SYS_setpgid SYS_setsid))
-(allow process-fork)
-(allow process-exec (subpath (param "TOOLCHAIN")) (subpath "/bin") (subpath "/usr/bin") (subpath (param "WORK")))
-(unless (equal? (param "WRITE") "/dev/null")
-  (allow file-write* (subpath (param "WRITE"))))`;
+import { profile } from "./runtime-sandbox.ts";
 
 export const runMacPhase = async (
   toolchain: string,
   signal: AbortSignal,
   task:
     | { phase: "lean version" }
-    | { phase: "unpack modules"; copy: string }
     | {
         phase: "lake diagnostics";
         copy: string;
@@ -37,16 +19,7 @@ export const runMacPhase = async (
   const diagnostics = task.phase === "lake diagnostics";
   const cwd = task.phase === "lean version" ? "/" : task.copy;
   let command = [path.join(toolchain, "bin/lean"), "--version"];
-  if (task.phase === "unpack modules") {
-    command = [
-      path.join(toolchain, "bin/leantar"),
-      "--jobs",
-      "1",
-      "-f",
-      "-x",
-      "modules.ltar"
-    ];
-  } else if (diagnostics) {
+  if (diagnostics) {
     command = [
       path.join(toolchain, "bin/lake"),
       "lean",

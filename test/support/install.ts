@@ -7,6 +7,7 @@ import type { CustomPromisify } from "node:util";
 import { promisify } from "node:util";
 
 import { packMain } from "../../scripts/pack-main.ts";
+import { commonPackages } from "../../src/lean-version.ts";
 
 const command: CustomPromisify<typeof execFile.__promisify__> = execFile;
 export const runCommand = promisify(command);
@@ -34,7 +35,7 @@ export const globalSetup = async () => {
   );
   try {
     process.env.LEAN_PLUGIN_TEST_ARCHIVE = await packMain(
-      path.join(packageDirectory.path, "lean-mcp-lean-mcp.tgz"),
+      path.join(packageDirectory.path, "lean-plugin-mcp.tgz"),
       "managed"
     );
   } catch (error) {
@@ -46,7 +47,7 @@ export const globalSetup = async () => {
 export const packFixture = async (directory: string, timeout = 60_000) =>
   process.env.LEAN_PLUGIN_TEST_ARCHIVE ??
   (await packMain(
-    path.join(directory, "lean-mcp-lean-mcp.tgz"),
+    path.join(directory, "lean-plugin-mcp.tgz"),
     "managed",
     timeout
   ));
@@ -54,16 +55,29 @@ export const packFixture = async (directory: string, timeout = 60_000) =>
 export const installPackage = async (
   directory: string,
   timeout = 60_000,
-  archive?: string
+  archive?: string,
+  runtime = process.env.LEAN_PLUGIN_RUNTIME_ARCHIVE
 ) => {
   const artifact = archive ?? (await packFixture(directory, timeout));
-  await writeFile(path.join(directory, "package.json"), "{}\n");
+  await writeFile(
+    path.join(directory, "package.json"),
+    JSON.stringify({
+      ...(runtime !== undefined && {
+        overrides: Object.fromEntries(
+          commonPackages.map(({ name }) => [
+            name,
+            `file:${path.join(path.dirname(runtime), path.basename(name))}.tgz`
+          ])
+        )
+      })
+    })
+  );
   await runCommand(
     "npm",
     [
       "install",
       "--prefer-offline",
-      ...(archive === undefined ? [] : ["--omit=optional"]),
+      ...(runtime === undefined ? [] : ["--omit=optional"]),
       "--ignore-scripts",
       "--no-audit",
       "--no-fund",

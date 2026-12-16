@@ -84,50 +84,59 @@ jobs:
         run: node .github/scripts/runtime-release.ts verify
       - name: Pack the npm distribution
         if: env.MODE != 'docs'
-        run: node scripts/pack-main.ts "$RUNNER_TEMP/lean-mcp-lean-mcp.tgz"
+        run: node scripts/pack-main.ts "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz"
       - name: Pack the platform runtime and shared Lean modules
         if: env.MODE == 'runtime'
         run: node scripts/pack-runtime.ts "$RUNNER_TEMP/lean" "$RUNNER_TEMP/runtime"
-      - name: Check the main npm tarball and request size
+      - name: Check both client tarballs and request sizes
         if: env.MODE != 'docs'
-        run: node .github/scripts/npm-payload.ts "$RUNNER_TEMP/lean-mcp-lean-mcp.tgz"
-      - name: Install the distribution and run real checks over stdio
+        run: node .github/scripts/npm-payload.ts "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz"
+      - name: Reinstall offline and verify standalone, CLI and MCP consumers
         if: env.MODE != 'docs'
         env:
           CHECK_SOURCE: ${{ matrix.job == 'linux-proof' || matrix.job == 'macos-proof' }}
         run: |-
           set --
           if [ "$MODE" = runtime ]; then
-            set -- "$RUNNER_TEMP"/runtime/*.tgz "$RUNNER_TEMP"/runtime/modules/*.tgz
+            set -- "$RUNNER_TEMP"/runtime/*.tgz
           fi
-          node scripts/check-bundled.ts npm "$RUNNER_TEMP/lean-mcp-lean-mcp.tgz" "$@"
-          node scripts/check-bundled.ts pnpm "$RUNNER_TEMP/lean-mcp-lean-mcp.tgz" "$@"
+          node scripts/check-bundled.ts npm "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz" "$@"
+          node scripts/check-bundled.ts pnpm "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz" "$@"
       - name: Check the exact distribution and skill resources
         if: env.MODE != 'docs' && matrix.job == 'linux-proof'
         env:
-          LEAN_PLUGIN_TEST_ARCHIVE: ${{ runner.temp }}/lean-mcp-lean-mcp.tgz
-        run: node --test test/installed-command.test.ts
+          LEAN_PLUGIN_TEST_ARCHIVE: ${{ runner.temp }}/lean-plugin-mcp.tgz
+        run: |-
+          if [ "$MODE" = runtime ]; then
+            export LEAN_PLUGIN_RUNTIME_ARCHIVE="$RUNNER_TEMP/runtime/runtime.tgz"
+          fi
+          node --test test/installed-command.test.ts
       - uses: actions/upload-artifact@v7
-        if: env.MODE != 'docs' && matrix.job == 'linux-proof' && github.event_name != 'workflow_dispatch'
+        if: env.MODE != 'docs' && matrix.job == 'linux-proof'
         with:
-          name: lean-mcp-lean-mcp
-          path: ${{ runner.temp }}/lean-mcp-lean-mcp.tgz
+          name: lean-plugin-clients
+          path: |
+            ${{ runner.temp }}/lean-plugin-cli.tgz
+            ${{ runner.temp }}/lean-plugin-mcp.tgz
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         if: env.MODE == 'runtime'
         with:
           name: runtime-${{ matrix.platform }}
           path: |
-            ${{ runner.temp }}/runtime/lean-mcp-${{ matrix.platform }}.tgz
-            ${{ runner.temp }}/runtime/modules.integrity
+            ${{ runner.temp }}/runtime/runtime.${{ matrix.platform }}.tgz
+            ${{ runner.temp }}/runtime/runtime.integrity
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
       - uses: actions/upload-artifact@v7
         if: env.MODE == 'runtime' && matrix.job == 'linux-proof'
         with:
-          name: runtime-modules
-          path: ${{ runner.temp }}/runtime/modules/*.tgz
+          name: runtime-common
+          path: |
+            ${{ runner.temp }}/runtime/runtime.tgz
+            ${{ runner.temp }}/runtime/runtime.part1.tgz
+            ${{ runner.temp }}/runtime/runtime.part2.tgz
           if-no-files-found: error
           compression-level: 0
           retention-days: 3

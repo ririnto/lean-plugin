@@ -26,7 +26,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: publish-lean-mcp
+  group: publish-lean-plugin
   cancel-in-progress: false
 
 jobs:
@@ -38,6 +38,8 @@ jobs:
 
   runtime:
     needs: runtime-build
+    outputs:
+      subjects: ${{ steps.archives.outputs.subjects }}
     if: >-
       !cancelled() && github.event_name == 'workflow_dispatch' && github.repository == 'ririnto/lean-plugin' && github.ref == 'refs/heads/main' && (needs.runtime-build.result == 'success' ||
         (inputs.checked_run != '' && needs.runtime-build.result == 'skipped'))
@@ -74,33 +76,83 @@ jobs:
           run-id: ${{ inputs.checked_run || github.run_id }}
           path: ${{ runner.temp }}/runtimes
           digest-mismatch: error
+      - uses: actions/download-artifact@v8.0.2
+        if: ${{ !inputs.publish_runtime }}
+        with:
+          name: lean-plugin-clients
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.checked_run || github.run_id }}
+          path: ${{ runner.temp }}/clients
+          digest-mismatch: error
+      - name: Compare tested clients with a clean pack from main
+        if: ${{ !inputs.publish_runtime }}
+        run: |-
+          pnpm install --frozen-lockfile --ignore-scripts
+          node scripts/pack-main.ts "$RUNNER_TEMP/reference-mcp.tgz" "$RUNNER_TEMP/reference-cli.tgz"
+          cmp "$RUNNER_TEMP/reference-mcp.tgz" "$RUNNER_TEMP/clients/lean-plugin-mcp.tgz"
+          cmp "$RUNNER_TEMP/reference-cli.tgz" "$RUNNER_TEMP/clients/lean-plugin-cli.tgz"
       - name: Verify runtime archives and preflight the pnpm publisher
         id: archives
         env:
+          PUBLISH_RUNTIME: ${{ inputs.publish_runtime }}
           GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/runtime-release.ts prepare
       - uses: actions/attest@v4
         with:
           subject-path: ${{ runner.temp }}/runtimes/runtime-*/*.tgz
-      - name: Sign the shared modules for an initial npm publication
-        if: ${{ !inputs.publish_runtime }}
-        id: modules
-        uses: actions/attest@v4
-        with:
-          subject-name: ${{ steps.archives.outputs.module_subject }}
-          subject-digest: ${{ steps.archives.outputs.module_digest }}
-      - uses: actions/upload-artifact@v7
-        if: ${{ !inputs.publish_runtime }}
-        with:
-          name: lean-modules-provenance
-          path: ${{ steps.modules.outputs.bundle-path }}
-          if-no-files-found: error
-          retention-days: 3
       - name: Publish missing runtimes and verify the complete set
         if: inputs.publish_runtime
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/runtime-release.ts publish
+
+  sign:
+    needs: runtime
+    if: ${{ !cancelled() && needs.runtime.result == 'success' && !inputs.publish_runtime }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.runtime.outputs.subjects) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "24.24.0"
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.checked_run || github.run_id }}
+          path: ${{ runner.temp }}/checked
+          digest-mismatch: error
+      - name: Sign one npm package identifier and SHA-512 digest
+        uses: actions/attest@v4
+        id: sign
+        with:
+          subject-name: ${{ matrix.name }}
+          subject-digest: ${{ matrix.digest }}
+      - name: Measure the signed npm request on loopback
+        shell: sh
+        env:
+          ARCHIVE: ${{ runner.temp }}/checked/${{ matrix.filename }}
+          BUNDLE: ${{ steps.sign.outputs.bundle-path }}
+        run: node .github/scripts/check-request.ts "$ARCHIVE" "$BUNDLE"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.filename }}-provenance
+          path: ${{ steps.sign.outputs.bundle-path }}
+          if-no-files-found: error
+          retention-days: 3
 
   release:
     if: github.event_name == 'push' && github.repository == 'ririnto/lean-plugin' && github.event.created && !github.event.deleted
@@ -123,7 +175,7 @@ jobs:
           git tag --list --merged HEAD^ '[1-9][0-9][0-9][0-9].*.*-[0-9]*' > "$RUNNER_TEMP/prior-tags"
           release=$(node scripts/release-version.ts "$GITHUB_REF_NAME" --check-order --json < "$RUNNER_TEMP/prior-tags")
           jq -e --argjson release "$release" '
-            .name == "@lean-mcp/lean-mcp" and .version == $release.version
+            .name == "@lean-plugin/mcp" and .version == $release.version
           ' package.json
           jq -nr --argjson release "$release" '$release | "version=\(.version)", "lean_tag=\(.toolsTag)"' >> "$GITHUB_OUTPUT"
 
@@ -167,7 +219,7 @@ jobs:
           skip-decompress: true
           path: ${{ runner.temp }}/tested
       - &extract
-        name: Require exactly one platform-neutral tarball
+        name: Require the tested CLI and MCP tarballs
         shell: sh
         env:
           DIGEST: ${{ steps.builds.outputs.digest }}
@@ -177,9 +229,13 @@ jobs:
           test "$#" -eq 1
           test -f "$1"
           printf '%s  %s\n' "$DIGEST" "$1" | sha256sum -c -
-          files=$(unzip -Z1 "$1")
-          test "$files" = lean-mcp-lean-mcp.tgz
-          unzip -p "$1" lean-mcp-lean-mcp.tgz > "$GITHUB_WORKSPACE/lean-mcp-lean-mcp.tgz"
+          unzip -Z1 "$1" > "$RUNNER_TEMP/files"
+          LC_ALL=C sort "$RUNNER_TEMP/files" > "$RUNNER_TEMP/sorted"
+          printf '%s\n' lean-plugin-cli.tgz lean-plugin-mcp.tgz > "$RUNNER_TEMP/expected"
+          cmp "$RUNNER_TEMP/sorted" "$RUNNER_TEMP/expected"
+          for file in lean-plugin-cli.tgz lean-plugin-mcp.tgz; do
+            unzip -p "$1" "$file" > "$GITHUB_WORKSPACE/$file"
+          done
       - uses: actions/setup-node@v6
         with:
           node-version: "24.24.0"
@@ -188,13 +244,14 @@ jobs:
         shell: sh
         run: |-
           pnpm install --frozen-lockfile --ignore-scripts
-          node scripts/pack-main.ts "$RUNNER_TEMP/reference.tgz"
-          cmp "$RUNNER_TEMP/reference.tgz" lean-mcp-lean-mcp.tgz
+          node scripts/pack-main.ts "$RUNNER_TEMP/reference-mcp.tgz" "$RUNNER_TEMP/reference-cli.tgz"
+          cmp "$RUNNER_TEMP/reference-mcp.tgz" lean-plugin-mcp.tgz
+          cmp "$RUNNER_TEMP/reference-cli.tgz" lean-plugin-cli.tgz
 
   publish:
     needs: [release, check, preflight]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       actions: read
       contents: read
@@ -202,8 +259,8 @@ jobs:
     env:
       VERSION: ${{ needs.release.outputs.version }}
       LEAN_TAG: ${{ needs.release.outputs.lean_tag }}
-      TARBALL: lean-mcp-lean-mcp.tgz
-      SUBMIT_STEP: Publish the tested tarball under the permanent Lean tag
+      CLI_STEP: Publish the verified CLI tarball
+      MCP_STEP: Publish the verified MCP tarball
     steps:
       - uses: actions/checkout@v6
         with:
@@ -239,8 +296,7 @@ jobs:
           test "$head" = "$GITHUB_SHA"
           test "$tag" = "$GITHUB_SHA"
           test "$main" = "$GITHUB_SHA"
-      - name: Check the tested package, registry and previous attempts
-        id: plan
+      - name: Check the publisher and previous attempts
         shell: sh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -255,23 +311,58 @@ jobs:
             [.[].workflow_runs[] | select(.display_title == $title) | .id | tostring] == [$id]
           ' "$RUNNER_TEMP/runs.json"
           jq -es 'map(select(has("jobs"))) | select(length > 0)' "$RUNNER_TEMP/builds.json" > "$RUNNER_TEMP/jobs.json"
-          node .github/scripts/npm-release.ts plan < "$RUNNER_TEMP/jobs.json" >> "$GITHUB_OUTPUT"
-      - name: ${{ env.SUBMIT_STEP }}
-        if: steps.plan.outputs.attempt == github.run_attempt
+      - name: Check the tested CLI package and registry
+        id: plan-cli
+        shell: sh
+        env:
+          TARBALL: lean-plugin-cli.tgz
+          SUBMIT_STEP: ${{ env.CLI_STEP }}
+        run: node .github/scripts/npm-release.ts plan < "$RUNNER_TEMP/jobs.json" >> "$GITHUB_OUTPUT"
+      - name: Check the tested MCP package and registry
+        id: plan-mcp
+        shell: sh
+        env:
+          TARBALL: lean-plugin-mcp.tgz
+          SUBMIT_STEP: ${{ env.MCP_STEP }}
+        run: node .github/scripts/npm-release.ts plan < "$RUNNER_TEMP/jobs.json" >> "$GITHUB_OUTPUT"
+      - name: ${{ env.CLI_STEP }}
+        if: steps.plan-cli.outputs.attempt == github.run_attempt
         shell: sh
         run: |-
-          npm publish "./$TARBALL" --tag "$LEAN_TAG" --access public \
+          npm publish ./lean-plugin-cli.tgz --tag "$LEAN_TAG" --access public \
             --provenance --ignore-scripts --fetch-retries=0 --registry=https://registry.npmjs.org
-      - name: Verify the public bytes, package metadata and signed provenance
-        id: verify
+      - name: Verify public CLI bytes, package metadata and provenance
+        id: verify-cli
         shell: sh
         env:
-          PREVIOUS_TAGS: ${{ steps.plan.outputs.previous }}
-          SUBMIT_ATTEMPT: ${{ steps.plan.outputs.attempt }}
+          TARBALL: lean-plugin-cli.tgz
+          PREVIOUS_TAGS: ${{ steps.plan-cli.outputs.previous }}
+          SUBMIT_ATTEMPT: ${{ steps.plan-cli.outputs.attempt }}
+        run: node .github/scripts/npm-release.ts verify
+      - name: ${{ env.MCP_STEP }}
+        if: steps.plan-mcp.outputs.attempt == github.run_attempt
+        shell: sh
+        run: |-
+          npm publish ./lean-plugin-mcp.tgz --tag "$LEAN_TAG" --access public \
+            --provenance --ignore-scripts --fetch-retries=0 --registry=https://registry.npmjs.org
+      - name: Verify public MCP bytes, package metadata and provenance
+        id: verify-mcp
+        shell: sh
+        env:
+          TARBALL: lean-plugin-mcp.tgz
+          PREVIOUS_TAGS: ${{ steps.plan-mcp.outputs.previous }}
+          SUBMIT_ATTEMPT: ${{ steps.plan-mcp.outputs.attempt }}
         run: node .github/scripts/npm-release.ts verify
       - *check-refs
-      - name: Confirm the permanent Lean tag and promote the verified release to latest
+      - name: Confirm the Lean tag and promote CLI to latest
         shell: sh
         env:
-          VERIFIED_TAGS: ${{ steps.verify.outputs.tags }}
+          TARBALL: lean-plugin-cli.tgz
+          VERIFIED_TAGS: ${{ steps.verify-cli.outputs.tags }}
+        run: node .github/scripts/npm-release.ts promote
+      - name: Confirm the Lean tag and promote MCP to latest
+        shell: sh
+        env:
+          TARBALL: lean-plugin-mcp.tgz
+          VERIFIED_TAGS: ${{ steps.verify-mcp.outputs.tags }}
         run: node .github/scripts/npm-release.ts promote

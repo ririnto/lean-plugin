@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import timers from "node:timers/promises";
 
+import packageInfo from "../../package.json" with { type: "json" };
 import { assertNewer, releaseVersion } from "../../scripts/release-version.ts";
 import { leanBaseVersion } from "../../src/lean-version.ts";
 
-export const name = "@lean-mcp/lean-mcp";
+export const clients = ["@lean-plugin/cli", "@lean-plugin/mcp"] as const;
 export const repository = "https://github.com/ririnto/lean-plugin";
 export const registry = "https://registry.npmjs.org";
 const predicateType = "https://slsa.dev/provenance/v1";
@@ -51,7 +52,8 @@ export const checkArtifacts = async (
   version: string,
   metadata: unknown,
   tarball: string,
-  bytes: Buffer
+  bytes: Buffer,
+  name: string
 ) => {
   const url = `${registry}/-/npm/v1/attestations/${name.replace("/", "%2f")}@${version}`;
   assert.partialDeepStrictEqual(metadata, {
@@ -86,11 +88,42 @@ export const checkArtifacts = async (
   return true;
 };
 
+export const previewVersion = "4.38.0-0.alpha.20261209.1";
+const checkLatest = (
+  tags: Record<string, unknown>,
+  versions: Record<string, unknown>,
+  toolsTag: string,
+  version: string,
+  integrity: string | undefined,
+  name: string
+) => {
+  if (tags.latest === undefined) {
+    assert.ok(clients.some((client) => client === name));
+    assert.deepEqual(tags, {
+      [toolsTag]: integrity === undefined ? previewVersion : version
+    });
+    assert.deepEqual(
+      Object.keys(versions)
+        .filter((item) => item !== "0.0.0-stage")
+        .toSorted(),
+      (integrity === undefined
+        ? [previewVersion]
+        : [previewVersion, version]
+      ).toSorted()
+    );
+  } else {
+    assert.ok(
+      typeof tags.latest === "string" && Object.hasOwn(versions, tags.latest)
+    );
+  }
+};
+
 export const checkRegistry = (
   tag: string,
   metadata: unknown,
   tags: Record<string, unknown>,
-  integrity?: string
+  integrity: string | undefined,
+  name: string
 ) => {
   const { version, toolsTag } = releaseVersion(tag);
   const pkg = record(metadata);
@@ -108,9 +141,7 @@ export const checkRegistry = (
     });
   }
 
-  assert.ok(
-    typeof tags.latest === "string" && Object.hasOwn(versions, tags.latest)
-  );
+  checkLatest(tags, versions, toolsTag, version, integrity, name);
   const lean = tags[toolsTag];
   assert.ok(
     lean === undefined ||
@@ -118,12 +149,23 @@ export const checkRegistry = (
   );
   if (
     integrity === undefined &&
-    (lean !== undefined || tags.latest.startsWith(`${leanBaseVersion}-`))
+    tags.latest !== undefined &&
+    (lean !== undefined ||
+      (typeof tags.latest === "string" &&
+        tags.latest.startsWith(`${leanBaseVersion}-`)))
   ) {
     assert.equal(lean, tags.latest, "Incomplete prior Lean release");
   }
   for (const [prior, info] of Object.entries(versions)) {
     assert.partialDeepStrictEqual(info, { name, version: prior });
+    if (prior === "0.0.0-stage") {
+      assert.partialDeepStrictEqual(info, { stub: true });
+      assert.ok(!Object.values(tags).includes(prior));
+      continue;
+    }
+    if (prior === previewVersion) {
+      continue;
+    }
     if (prior === version) {
       continue;
     }
@@ -237,9 +279,15 @@ export const checkProvenance = (
   sha512: string,
   commit: string,
   run: string,
-  attempt: string
+  attempt: string,
+  name: string,
+  source: "main" | "tag" = "tag"
 ) => {
-  const { version } = releaseVersion(tag);
+  assert.ok(clients.some((client) => client === name));
+  const version =
+    source === "main" ? packageInfo.version : releaseVersion(tag).version;
+  const ref = source === "main" ? "refs/heads/main" : `refs/tags/${tag}`;
+  const event = source === "main" ? "workflow_dispatch" : "push";
   const { statement, certificate } = verifiedProvenance(
     audit,
     name,
@@ -251,17 +299,17 @@ export const checkProvenance = (
     predicateType,
     predicate: {
       buildDefinition: {
-        internalParameters: { github: { event_name: "push" } },
+        internalParameters: { github: { event_name: event } },
         externalParameters: {
           workflow: {
             repository,
-            ref: `refs/tags/${tag}`,
+            ref,
             path: ".github/workflows/publish.yaml"
           }
         },
         resolvedDependencies: [
           {
-            uri: `git+${repository}@refs/tags/${tag}`,
+            uri: `git+${repository}@${ref}`,
             digest: { gitCommit: commit }
           }
         ]

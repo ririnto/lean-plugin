@@ -32,7 +32,6 @@ if (
 
 const phaseTimeout = {
   "lean version": 5000,
-  "unpack modules": 120_000,
   "bubblewrap lookup": 5000,
   "nested bubblewrap": 15_000,
   "lake diagnostics": 120_000,

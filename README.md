@@ -2,11 +2,22 @@
 
 `lean-mcp` runs [Lean 4](https://github.com/leanprover/lean4) file diagnostics
 and verifies Lake packages over MCP stdio.
-Installing `@lean-mcp/lean-mcp` also installs the matching Lean runtime on
+Installing `@lean-plugin/mcp` also installs the matching Lean runtime on
 macOS and glibc Linux, on x64 and arm64. It includes Lean, Lake, the
 kernel checker, and the core and Std libraries. No extra toolchain setup
 or install script is required. Supply your project's own dependencies,
 including Mathlib if you use it.
+
+Choose the package for your workflow.
+
+| Package | Entry point | Use |
+| --- | --- | --- |
+| `@lean-plugin/mcp` | `lean-mcp` | MCP tools and skill resources |
+| [`@lean-plugin/cli`](https://github.com/ririnto/lean-plugin/blob/main/docs/cli.md) | `lean-plugin` | Isolated diagnostics and proof checks |
+| [`@lean-plugin/runtime`](https://github.com/ririnto/lean-plugin/blob/main/docs/runtime.md) | `lean`, `lake`, `openRuntime()` | Native commands and a Node.js API |
+
+The CLI and MCP server depend on the same runtime version.
+Install the runtime alone to run trusted Lean or Lake commands directly.
 
 ## Versions
 
@@ -15,7 +26,8 @@ Use Lean `4.38.0-nightly-2026-12-09` on both Linux and macOS.
 The pinned nightly includes [Seatbelt support][seatbelt] so `lean_verify`
 can check packages on macOS with Lake's sandbox enabled.
 
-The npm tags `latest` and `lean-4.38.0` select this release.
+Use `lean-4.38.0` for the corresponding Lean series. After verification,
+the release workflow also marks the published packages as `latest`.
 The `4.38.0` prefix identifies the nightly's numeric base.
 The server checks the full Lean version, including the nightly date.
 
@@ -31,7 +43,7 @@ For example, `2026.1.2-1` gives npm and MCP version `4.38.0-2026.1.2.1`.
 2. Prepare a dedicated, approved Lake workspace with `lake-manifest.json` and
    `lakefile.toml` or `lakefile.lean`. Keep tokens, environment files, sockets,
    and unrelated source out of this workspace. Do not use your home directory.
-3. With Node.js 24 or later, run `npm install @lean-mcp/lean-mcp` outside the Lake
+3. With Node.js 24 or later, run `npm install @lean-plugin/mcp` outside the Lake
    workspace. Set your MCP client's command to the absolute path of
    `node_modules/.bin/lean-mcp`.
    Set the server's working directory to the approved Lake project root.
@@ -40,6 +52,12 @@ For example, `2026.1.2-1` gives npm and MCP version `4.38.0-2026.1.2.1`.
    launching Node or npx. [Node.js 24.6.0 or later][system-ca] adds system
    certificates to its trusted roots for that process. This also covers
    package downloads when npx launches the server.
+
+To launch from the approved project without a local package.json, run
+
+```sh
+NODE_USE_SYSTEM_CA=1 npx --yes --ignore-scripts @lean-plugin/mcp@lean-4.38.0
+```
 
 The server uses its startup working directory unless the host sets
 `LEAN_PLUGIN_PROJECT` to an absolute path. Remove old overrides when switching
@@ -55,14 +73,16 @@ If the host cannot set the working directory, pin an approved path with
 ### Choose the runtime
 
 Leave `LEAN_SYSROOT` unset for a standard npm or pnpm installation.
-The server resolves its exact platform dependency relative to the installed
-server. That package provides the native tools and depends on an exact
-version of `@lean-mcp/lean-modules`. The server checks the
+The server depends on an exact version of `@lean-plugin/runtime`.
+The runtime installs two required module packages, `runtime.part1` and
+`runtime.part2`, and selects the matching native tools through optional
+dependencies. The server checks the
 [official nightly][release] version in the sandbox.
 It never searches `PATH` for Lean, runs elan, or downloads a toolchain.
 
-On the first check, the server verifies the module archive against the
-platform package's SHA-512 digest. It runs the bundled `leantar` in the
+On the first check, the server joins the two module archives and verifies
+the result against the platform package's SHA-512 digest.
+It runs the bundled `leantar` in the
 sandbox and assembles the toolchain in a private directory under `/tmp`.
 Allow about 3 GiB of temporary space per active server, plus space for the
 project copy. Concurrent checks share the same toolchain. The server
@@ -74,12 +94,12 @@ in a directory that contains `package.json` and a child project at
 `assets/Proof`.
 
 ```sh
-pnpm add --save-dev @lean-mcp/lean-mcp
+pnpm add --save-dev @lean-plugin/mcp
 ```
 
 Launch `node_modules/.bin/lean-mcp` with `assets/Proof` as its working
 directory. Keep optional dependencies enabled. If the package manager
-omits either package or the module archive fails verification, both tools
+omits a required package or the archive fails verification, both tools
 report `unavailable`. Reinstall with optional dependencies on the target
 platform.
 
@@ -130,7 +150,7 @@ workspace. This example sets a 420-second timeout for verification.
 
 ```sh
 npm init -y
-npm install @lean-mcp/lean-mcp @modelcontextprotocol/client
+npm install @lean-plugin/mcp @modelcontextprotocol/client
 npm pkg set 'scripts.verify-lean=node lean-client.mjs'
 ```
 

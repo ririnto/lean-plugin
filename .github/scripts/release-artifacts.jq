@@ -22,7 +22,7 @@ inventory("jobs") as $jobs
 | ($jobs | successful_history("check / macos-x64-proof")) as $macos_x64
 | inventory("artifacts")
 | if (map(.id) | unique | length) != length
-    or any(.name != "lean-mcp-lean-mcp"
+    or any(.name != "lean-plugin-clients"
       or (.id | type != "number" or (tostring | test("\\A[1-9][0-9]*\\z") | not))
       or (.workflow_run.id | tostring) != $id or .workflow_run.head_sha != $commit
       or .workflow_run.head_branch != $tag

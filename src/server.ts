@@ -15,7 +15,7 @@ import type { Check } from "./verifier.ts";
 
 const { name, version } = packageInfo;
 const shutdown = new AbortController();
-await using runtime = installedRuntime(import.meta.url, shutdown.signal);
+await using runtime = installedRuntime(shutdown.signal);
 const activeChecks = new Set<ReturnType<Check>>();
 const runCheck: Check = async (operation, signal) => {
   const pending = runLean(

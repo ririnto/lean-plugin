@@ -8,9 +8,17 @@ import path from "node:path";
 import { record } from "./release-state.ts";
 
 const provenanceReserve = 1024 * 1024;
-const requestLimit = Math.min(300 * 1024 * 1024, constants.MAX_STRING_LENGTH);
+const archiveLimit = 100 * 1024 * 1024;
+export const requestLimit = Math.min(
+  300 * 1024 * 1024,
+  constants.MAX_STRING_LENGTH
+);
 
 export const checkPayloadSize = (bytes: number, metadata: number) => {
+  assert.ok(
+    bytes < archiveLimit,
+    `Keep each npm archive below 100 MiB. The archive has ${bytes} bytes.`
+  );
   assert.ok(
     4 * Math.ceil(bytes / 3) + metadata + provenanceReserve <= requestLimit,
     `A ${bytes}-byte tarball exceeds the ${requestLimit}-byte npm request budget with Base64, metadata and provenance.`

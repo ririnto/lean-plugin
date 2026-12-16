@@ -13,6 +13,8 @@ import {
 import { homedir } from "node:os";
 import path from "node:path";
 
+import { nestedPath, separateFromProject } from "./runtime-paths.ts";
+
 export const pluginData =
   process.env.PLUGIN_ROOT === undefined ? undefined : process.env.PLUGIN_DATA;
 const defaultProject = process.env.LEAN_PLUGIN_PROJECT ?? process.cwd();
@@ -22,16 +24,6 @@ const allowSelection =
 const original = path.isAbsolute(defaultProject)
   ? stat(defaultProject).catch(() => null)
   : null;
-
-const nestedPath = (root: string, descendant: string) => {
-  const child = path.relative(root, descendant);
-  return (
-    child !== "" &&
-    child !== ".." &&
-    !child.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(child)
-  );
-};
 
 export const eligibleRequest = (file: string) =>
   !path.isAbsolute(file) &&
@@ -149,19 +141,6 @@ export const selectProject = async (requested?: string) => {
     })
   );
   return configs.includes(true) && !configs.includes(false) ? project : null;
-};
-
-export const separateFromProject = (project: string, toolchain: string) => {
-  if (
-    toolchain === "/" ||
-    project === toolchain ||
-    nestedPath(project, toolchain) ||
-    nestedPath(toolchain, project)
-  ) {
-    throw new Error(
-      "Project and toolchain must be separate, dedicated directories."
-    );
-  }
 };
 
 export const approvedToolchain = async (

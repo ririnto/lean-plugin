@@ -7,7 +7,7 @@ import { z } from "zod/v4";
 import type { installedRuntime } from "./installed-runtime.ts";
 import {
   hostPlatform,
-  leanModules,
+  runtimePackage,
   leanVersion,
   runtimeVersion
 } from "./lean-version.ts";
@@ -17,7 +17,7 @@ export const packageInfo = z
   .object({
     name: z.string(),
     version: z.string(),
-    optionalDependencies: z.record(z.string(), z.string()).optional()
+    dependencies: z.record(z.string(), z.string()).optional()
   })
   .parse(
     JSON.parse(
@@ -47,14 +47,14 @@ export const selectToolchain = async (
   const { LEAN_SYSROOT } = process.env;
   const bundled =
     LEAN_SYSROOT === undefined &&
-    packageInfo.optionalDependencies !== undefined;
+    packageInfo.dependencies?.[runtimePackage.name] !== undefined;
   let directory: string | null;
   if (LEAN_SYSROOT !== undefined) {
     directory = LEAN_SYSROOT;
   } else if (bundled) {
     directory =
       hostPlatform &&
-      packageInfo.optionalDependencies?.[hostPlatform.name] === runtimeVersion
+      packageInfo.dependencies?.[runtimePackage.name] === runtimeVersion
         ? await runtime.open(project).catch(() => null)
         : null;
   } else {
@@ -72,7 +72,7 @@ export const selectToolchain = async (
       return {
         status: "unavailable",
         output: hostPlatform
-          ? `Could not prepare ${hostPlatform.name}@${runtimeVersion} with ${leanModules.name}. Check optional dependencies outside the Lake project, the OS sandbox and temporary disk space.`
+          ? `Could not prepare ${hostPlatform.name}@${runtimeVersion} with ${runtimePackage.name}. Check optional dependencies outside the Lake project, the OS sandbox and temporary disk space.`
           : "Bundled Lean requires macOS or glibc Linux on x64 or arm64."
       };
     }

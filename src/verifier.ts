@@ -3,8 +3,9 @@ import type { installedRuntime } from "./installed-runtime.ts";
 import type { runPhase } from "./lean-process.ts";
 import { selectToolchain } from "./lean-runtime.ts";
 import { leanVersion } from "./lean-version.ts";
-import { bubblewrap, namespaceArgs, runSandboxPhase } from "./linux-sandbox.ts";
+import { runSandboxPhase } from "./linux-sandbox.ts";
 import { runMacPhase, verifyMacPackage } from "./macos-sandbox.ts";
+import { bubblewrap, namespaceArgs } from "./runtime-sandbox.ts";
 import {
   canonicalSource,
   eligibleRequest,

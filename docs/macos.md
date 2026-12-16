@@ -1,6 +1,6 @@
 # Run Lean diagnostics and verification on macOS
 
-Install `@lean-mcp/lean-mcp` outside the approved Lake project.
+Install `@lean-plugin/mcp` outside the approved Lake project.
 npm or pnpm selects the macOS runtime that matches the Node.js architecture.
 Leave `LEAN_SYSROOT` unset to use it. An [explicit override](../README.md#choose-the-runtime)
 takes precedence.
