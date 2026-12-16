@@ -56,8 +56,17 @@ If the host cannot set the working directory, pin an approved path with
 
 Leave `LEAN_SYSROOT` unset for a standard npm or pnpm installation.
 The server resolves its exact platform dependency relative to the installed
-server. It checks the [official nightly][release] version in the sandbox.
+server. That package provides the native tools and depends on an exact
+version of `@lean-mcp/lean-modules`. The server checks the
+[official nightly][release] version in the sandbox.
 It never searches `PATH` for Lean, runs elan, or downloads a toolchain.
+
+On the first check, the server verifies the module archive against the
+platform package's SHA-512 digest. It runs the bundled `leantar` in the
+sandbox and assembles the toolchain in a private directory under `/tmp`.
+Allow about 3 GiB of temporary space per active server, plus space for the
+project copy. Concurrent checks share the same toolchain. The server
+removes it on clean shutdown.
 
 For a project-local installation, add the server as a development dependency
 in a parent directory of the Lake project. For example, run the following
@@ -70,8 +79,9 @@ pnpm add --save-dev @lean-mcp/lean-mcp
 
 Launch `node_modules/.bin/lean-mcp` with `assets/Proof` as its working
 directory. Keep optional dependencies enabled. If the package manager
-omits the platform package or its version is wrong, both tools report
-`unavailable`. Reinstall with optional dependencies on the target platform.
+omits either package or the module archive fails verification, both tools
+report `unavailable`. Reinstall with optional dependencies on the target
+platform.
 
 To use an existing unpacked nightly, set `LEAN_SYSROOT` to the absolute
 directory containing `bin/lean` and `bin/lake`. An explicit override always
@@ -116,7 +126,7 @@ Leave selection disabled if the host approves arbitrary tool calls globally.
 ## Connect with the MCP TypeScript SDK
 
 To try the server with the SDK, create a separate npm project outside the Lake
-workspace. This example sets a 300-second timeout for verification.
+workspace. This example sets a 420-second timeout for verification.
 
 ```sh
 npm init -y
@@ -146,7 +156,7 @@ try {
   console.log(
     await client.callTool(
       { name: "lean_verify", arguments: {} },
-      { timeout: 300_000 }
+      { timeout: 420_000 }
     )
   );
 } finally {
@@ -173,7 +183,8 @@ An invalid setting prevents the server from starting.
 This setting does not change diagnostics or sandbox probe limits.
 Add 25 seconds to the selected limit to account for sandbox probes.
 For direct tool calls, set the MCP client timeout above that sum.
-Allow extra time for copying the workspace.
+Allow extra time for copying the workspace and up to 120 seconds for
+the first module extraction per server process.
 A server-side timeout returns `unavailable`.
 
 For local editing, use elan and the [official Lean 4 extension for VS Code][editor].

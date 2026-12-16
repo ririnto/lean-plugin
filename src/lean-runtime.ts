@@ -1,15 +1,14 @@
-import { constants } from "node:fs";
-import { access, readFile, realpath, stat } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { z } from "zod/v4";
 
+import type { installedRuntime } from "./installed-runtime.ts";
 import {
   hostPlatform,
+  leanModules,
   leanVersion,
-  runtimeFiles,
   runtimeVersion
 } from "./lean-version.ts";
 import { approvedToolchain, pluginData } from "./workspace.ts";
@@ -25,44 +24,6 @@ export const packageInfo = z
       await readFile(new URL("../package.json", import.meta.url), "utf-8")
     )
   );
-
-const bundledToolchain = async () => {
-  if (
-    !hostPlatform ||
-    packageInfo.optionalDependencies?.[hostPlatform.name] !== runtimeVersion
-  ) {
-    return null;
-  }
-  const { name, os, cpu } = hostPlatform;
-  const manifest = fileURLToPath(import.meta.resolve(`${name}/package.json`));
-  z.object({
-    name: z.literal(name),
-    version: z.literal(runtimeVersion),
-    os: z.tuple([z.literal(os)]),
-    cpu: z.tuple([z.literal(cpu)]),
-    libc:
-      os === "linux" ? z.tuple([z.literal("glibc")]) : z.undefined().optional()
-  }).parse(JSON.parse(await readFile(manifest, "utf-8")));
-  const root = await realpath(path.dirname(manifest));
-  await Promise.all(
-    runtimeFiles.map(async (entry) => {
-      const file = path.join(root, entry);
-      const info = await stat(file);
-      if (
-        !info.isFile() ||
-        info.size === 0 ||
-        (await realpath(file)) !== file
-      ) {
-        throw new Error(`Invalid Lean runtime file ${entry}`);
-      }
-      await access(
-        file,
-        entry.startsWith("bin/") ? constants.X_OK : constants.R_OK
-      );
-    })
-  );
-  return root;
-};
 
 const managedToolchain = async () => {
   const base = pluginData ?? homedir();
@@ -80,17 +41,25 @@ const managedToolchain = async () => {
 };
 
 export const selectToolchain = async (
-  project: string
+  project: string,
+  runtime: ReturnType<typeof installedRuntime>
 ): Promise<string | { status: "unavailable"; output: string }> => {
   const { LEAN_SYSROOT } = process.env;
   const bundled =
     LEAN_SYSROOT === undefined &&
     packageInfo.optionalDependencies !== undefined;
-  const directory =
-    LEAN_SYSROOT ??
-    (bundled
-      ? await bundledToolchain().catch(() => null)
-      : await managedToolchain());
+  let directory: string | null;
+  if (LEAN_SYSROOT !== undefined) {
+    directory = LEAN_SYSROOT;
+  } else if (bundled) {
+    directory =
+      hostPlatform &&
+      packageInfo.optionalDependencies?.[hostPlatform.name] === runtimeVersion
+        ? await runtime.open(project).catch(() => null)
+        : null;
+  } else {
+    directory = await managedToolchain();
+  }
   const toolchain =
     directory !== null && path.isAbsolute(directory)
       ? await approvedToolchain(project, directory).catch(() => null)
@@ -103,7 +72,7 @@ export const selectToolchain = async (
       return {
         status: "unavailable",
         output: hostPlatform
-          ? `Missing or invalid ${hostPlatform.name}@${runtimeVersion}. Install ${packageInfo.name} with optional dependencies outside the Lake project.`
+          ? `Could not prepare ${hostPlatform.name}@${runtimeVersion} with ${leanModules.name}. Check optional dependencies outside the Lake project, the OS sandbox and temporary disk space.`
           : "Bundled Lean requires macOS or glibc Linux on x64 or arm64."
       };
     }

@@ -151,11 +151,7 @@ export const selectProject = async (requested?: string) => {
   return configs.includes(true) && !configs.includes(false) ? project : null;
 };
 
-export const approvedToolchain = async (
-  project: string,
-  toolchainInput: string
-) => {
-  const toolchain = await realpath(toolchainInput);
+export const separateFromProject = (project: string, toolchain: string) => {
   if (
     toolchain === "/" ||
     project === toolchain ||
@@ -166,6 +162,14 @@ export const approvedToolchain = async (
       "Project and toolchain must be separate, dedicated directories."
     );
   }
+};
+
+export const approvedToolchain = async (
+  project: string,
+  toolchainInput: string
+) => {
+  const toolchain = await realpath(toolchainInput);
+  separateFromProject(project, toolchain);
   await Promise.all(
     ["lean", "lake"].map(async (name) => {
       const filename = path.join(toolchain, "bin", name);

@@ -8,12 +8,12 @@ import path from "node:path";
 import { record } from "./release-state.ts";
 
 const provenanceReserve = 1024 * 1024;
+const requestLimit = Math.min(300 * 1024 * 1024, constants.MAX_STRING_LENGTH);
 
 export const checkPayloadSize = (bytes: number, metadata: number) => {
   assert.ok(
-    4 * Math.ceil(bytes / 3) + metadata + provenanceReserve <=
-      constants.MAX_STRING_LENGTH,
-    `The npm publish request for ${bytes} bytes would exceed the Node.js string budget.`
+    4 * Math.ceil(bytes / 3) + metadata + provenanceReserve <= requestLimit,
+    `A ${bytes}-byte tarball exceeds the ${requestLimit}-byte npm request budget with Base64, metadata and provenance.`
   );
 };
 
@@ -73,10 +73,10 @@ const preflight = (archive: string) => {
     },
     _attachments: { [`${name}-${version}.tgz`]: attachment }
   };
-  checkPayloadSize(size, JSON.stringify(body).length);
+  checkPayloadSize(size, Buffer.byteLength(JSON.stringify(body)));
   attachment.data = bytes.toString("base64");
-  const { length } = JSON.stringify(body);
-  assert.ok(length + provenanceReserve <= constants.MAX_STRING_LENGTH);
+  const length = Buffer.byteLength(JSON.stringify(body));
+  assert.ok(length + provenanceReserve <= requestLimit);
   console.log(JSON.stringify({ name, version, size, integrity, length }));
 };
 
