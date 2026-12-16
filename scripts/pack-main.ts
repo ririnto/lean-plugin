@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 
 import metadata from "../package.json" with { type: "json" };
 import { runtimeDependencies } from "../src/lean-version.ts";
+import { cliVersion } from "./cli-version.ts";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 
@@ -77,9 +78,9 @@ export const packMain = async (
       JSON.stringify({
         ...common,
         name: "@lean-plugin/cli",
-        description:
-          "Check Lean files and verify Lake projects from the command line.",
-        bin: { "lean-plugin": "dist/cli.js" },
+        version: cliVersion,
+        description: "Run Lean and Lake or check a project in isolation.",
+        bin: { lean: "dist/cli.js" },
         files: [
           "dist/cli.js",
           ...metadata.files.filter(

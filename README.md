@@ -13,7 +13,7 @@ Choose the package for your workflow.
 | Package | Entry point | Use |
 | --- | --- | --- |
 | `@lean-plugin/mcp` | `lean-mcp` | MCP tools and skill resources |
-| [`@lean-plugin/cli`](https://github.com/ririnto/lean-plugin/blob/main/docs/cli.md) | `lean-plugin` | Isolated diagnostics and proof checks |
+| [`@lean-plugin/cli`](https://github.com/ririnto/lean-plugin/blob/main/docs/cli.md) | `lean` | Lean, Lake, isolated diagnostics and proof checks |
 | [`@lean-plugin/runtime`](https://github.com/ririnto/lean-plugin/blob/main/docs/runtime.md) | `lean`, `lake`, `openRuntime()` | Native commands and a Node.js API |
 
 The CLI and MCP server depend on the same runtime version.

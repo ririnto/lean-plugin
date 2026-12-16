@@ -7,7 +7,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-import packageInfo from "../../package.json" with { type: "json" };
 import { releaseVersion } from "../../scripts/release-version.ts";
 import { leanBaseVersion } from "../../src/lean-version.ts";
 import { inspectClient } from "./client-package.ts";
@@ -16,6 +15,7 @@ import {
   checkArtifacts,
   checkProvenance,
   checkRegistry,
+  clientVersion,
   get,
   previewVersion,
   record,
@@ -37,11 +37,11 @@ const {
   TARBALL
 } = process.env;
 const initial = process.argv[2] === "verify-initial";
-const { version, toolsTag } = initial
-  ? { version: packageInfo.version, toolsTag: `lean-${leanBaseVersion}` }
-  : releaseVersion(tag);
 assert.ok(TARBALL !== undefined);
 const { name, manifest } = inspectClient(TARBALL);
+const { version, toolsTag } = initial
+  ? { version: clientVersion(name), toolsTag: `lean-${leanBaseVersion}` }
+  : releaseVersion(tag);
 const encoded = name.replace("/", "%2f");
 const url = `${registry}/${name}`;
 const tarball = `${url}/-/${path.basename(name)}-${version}.tgz`;

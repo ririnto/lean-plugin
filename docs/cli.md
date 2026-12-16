@@ -1,21 +1,47 @@
-# Check a Lean project
+# Run Lean and Lake
 
-Use Node.js 24 or later. Install the CLI outside the approved Lake project.
-It includes the matching runtime through npm. Prepare a regular
-`lake-manifest.json` and any project dependencies before checking.
+Use Node.js 24 or later. Install the CLI in a tools directory outside
+the Lake project. The CLI depends on the matching runtime. Both packages
+provide a `lean` command, so install only the CLI as a direct dependency.
+You can install `@lean-plugin/mcp` alongside it.
 
 ```sh
 pnpm add -D @lean-plugin/cli
-pnpm exec lean-plugin verify --project "$PWD/assets/Proof"
-pnpm exec lean-plugin diagnostics Main.lean --project "$PWD/assets/Proof"
+pnpm exec lean --help
+pnpm exec lean --version
+pnpm exec lean lake --version
 ```
 
-Without `--project`, the command uses the working directory or the absolute
-path pinned by `LEAN_PLUGIN_PROJECT`. A pin takes precedence over caller
-selection. Use a project-relative file for diagnostics.
+## Run native commands
 
-The CLI runs the same isolated checks as Lean MCP. It uses a disposable
-copy of the project and requires Bubblewrap on Linux or `sandbox-exec`
+Run these commands only on trusted code. Lean and Lake run with your
+permissions and can modify the project. They use the bundled toolchain
+and share its local cache. The CLI passes arguments after `lake` to Lake.
+
+```sh
+project=/absolute/path/to/project
+pnpm exec lean "$project/Example.lean"
+pnpm exec lean lake --dir "$project" check
+pnpm exec lean lake --dir "$project" env lean --print-prefix
+```
+
+## Check a project in isolation
+
+Use the absolute path of an approved Lake project.
+Prepare a regular `lake-manifest.json` and any project dependencies first.
+Pass a project-relative file to `diagnostics`.
+
+```sh
+pnpm exec lean verify --project "$project"
+pnpm exec lean diagnostics Main.lean --project "$project"
+```
+
+Without `--project`, the CLI uses the working directory or the absolute
+path pinned by `LEAN_PLUGIN_PROJECT`. A pin takes precedence over caller
+selection.
+
+These commands use the same verifier as Lean MCP. They run in a disposable
+copy of the project and require Bubblewrap on Linux or `sandbox-exec`
 on macOS. Each check writes one JSON result to standard output.
 
 | Exit | Meaning |
