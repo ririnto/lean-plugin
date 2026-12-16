@@ -1,17 +1,20 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { lstatSync, readdirSync } from "node:fs";
 import {
   lstat,
   mkdir,
   mkdtemp,
-  readlink,
+  readFile,
+  readdir,
   realpath,
   rename,
   rm,
-  symlink,
-  unlink
+  writeFile
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 
 const missing = (error: unknown) => {
@@ -21,46 +24,83 @@ const missing = (error: unknown) => {
   throw error;
 };
 
-const owned = async (file: string) => {
-  const entry = await lstat(file).catch(missing);
-  if (!entry) {
-    return false;
-  }
+const privateDirectory = async (file: string) => {
+  const entry = await lstat(file);
   assert.ok(
     entry.isDirectory() &&
       entry.uid === process.getuid?.() &&
       entry.mode % 0o100 === 0,
     "Use a private user-owned Lean cache directory."
   );
-  return true;
+  return `${entry.dev}:${entry.ino}`;
 };
 
-const acquire = async (file: string) => {
+const reserve = async (
+  database: DatabaseSync,
+  signal: AbortSignal
+): Promise<void> => {
+  signal.throwIfAborted();
   try {
-    await symlink(String(process.pid), file);
-    return true;
+    database.exec("BEGIN IMMEDIATE");
   } catch (error) {
     if (!(
       error instanceof Error &&
-      "code" in error &&
-      error.code === "EEXIST"
+      "errcode" in error &&
+      error.errcode === 5
     )) {
       throw error;
     }
+    await delay(100, undefined, { signal });
+    await reserve(database, signal);
   }
-  const owner = await readlink(file).catch(missing);
-  if (owner !== undefined) {
-    assert.match(owner, /^[1-9]\d*$/u);
-    try {
-      process.kill(Number(owner), 0);
-    } catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "ESRCH") {
-        return null;
-      }
-      throw error;
+};
+
+const inventory = (directory: string) => {
+  const digest = createHash("sha256");
+  const files = readdirSync(directory, { recursive: true, withFileTypes: true })
+    .filter((file) => !file.isDirectory())
+    .map((file) =>
+      path.relative(directory, path.join(file.parentPath, file.name))
+    )
+    .toSorted();
+  for (const file of files) {
+    if (file !== ".lean-cache") {
+      const info = lstatSync(path.join(directory, file));
+      digest.update(
+        JSON.stringify([file, info.ino, info.mode, info.size, info.ctimeMs])
+      );
     }
   }
-  return false;
+  return digest.digest("hex");
+};
+
+const available = async (directory: string) => {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const candidates = entries.filter(
+    (entry) =>
+      entry.isDirectory() &&
+      /^(?:extract|sysroot)-[a-zA-Z0-9]{6}$/u.test(entry.name)
+  );
+  const valid = await Array.fromAsync(candidates, async (entry) => {
+    const root = path.join(directory, entry.name);
+    const identity = await privateDirectory(root);
+    const file = path.join(root, ".lean-cache");
+    const marker = await lstat(file).catch(missing);
+    if (!marker || !marker.isFile() || marker.size > 128) {
+      return null;
+    }
+    const receipt = await readFile(file, "utf-8");
+    const [owner, expected] = receipt.split("\n");
+    if (owner !== identity) {
+      return null;
+    }
+    if (entry.name.startsWith("sysroot-") && expected === inventory(root)) {
+      return root;
+    }
+    await rm(root, { recursive: true });
+    return null;
+  });
+  return valid.find((root) => root !== null);
 };
 
 export const cachedRoot = async (
@@ -77,40 +117,49 @@ export const cachedRoot = async (
       process.platform === "darwin" ? "Library/Caches" : ".cache"
     );
   assert.ok(path.isAbsolute(base));
-  const directory = path.join(base, "lean-plugin");
+  const parent = path.join(base, "lean-plugin");
+  await mkdir(parent, { recursive: true, mode: 0o700 });
+  await privateDirectory(parent);
+  const directory = path.join(await realpath(parent), key);
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  assert.ok(await owned(directory));
-  const target = path.join(await realpath(directory), key);
-  const waitForCache = async (attempt: number): Promise<string> => {
-    if (await owned(target)) {
-      return target;
-    }
+  await privateDirectory(directory);
+  const file = path.join(directory, "prepare.sqlite");
+  const existing = await lstat(file).catch(missing);
+  if (existing) {
+    assert.ok(
+      existing.isFile() &&
+        existing.uid === process.getuid?.() &&
+        existing.nlink === 1 &&
+        existing.size === 0
+    );
+  }
+  using database = new DatabaseSync(file);
+  await reserve(
+    database,
+    AbortSignal.any([signal, AbortSignal.timeout(180_000)])
+  );
+  const current = await available(directory);
+  if (current !== undefined) {
+    return current;
+  }
+  signal.throwIfAborted();
+  const stage = await mkdtemp(path.join(directory, "extract-"));
+  try {
+    const identity = await privateDirectory(stage);
+    const marker = path.join(stage, ".lean-cache");
+    await writeFile(marker, identity, { flag: "wx", mode: 0o600 });
+    await restore(stage);
     signal.throwIfAborted();
-    const lock = `${target}.${attempt}.lock`;
-    const acquired = await acquire(lock);
-    if (acquired === null) {
-      return await waitForCache(attempt + 1);
-    }
-    if (acquired) {
-      try {
-        if (!(await owned(target))) {
-          const stage = await mkdtemp(`${target}.extract-`);
-          try {
-            await restore(stage);
-            signal.throwIfAborted();
-            await rename(stage, target);
-          } catch (error) {
-            await rm(stage, { recursive: true, force: true });
-            throw error;
-          }
-        }
-      } finally {
-        await unlink(lock);
-      }
-      return target;
-    }
-    await delay(200, undefined, { signal });
-    return await waitForCache(attempt);
-  };
-  return await waitForCache(0);
+    await writeFile(marker, `${identity}\n${inventory(stage)}`);
+    const ready = path.join(
+      directory,
+      `sysroot-${path.basename(stage).slice("extract-".length)}`
+    );
+    signal.throwIfAborted();
+    await rename(stage, ready);
+    return ready;
+  } catch (error) {
+    await rm(stage, { recursive: true, force: true });
+    throw error;
+  }
 };

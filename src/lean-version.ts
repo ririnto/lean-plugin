@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 export const leanBaseVersion = "4.38.0";
 export const leanVersion = `${leanBaseVersion}-nightly-2026-12-09`;
-export const runtimeVersion = leanVersion;
+export const runtimeVersion = `${leanVersion}.1`;
 
 export const leanPlatforms = [
   { os: "darwin", cpu: "arm64" },

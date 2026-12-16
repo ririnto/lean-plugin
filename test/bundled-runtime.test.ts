@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { hash } from "node:crypto";
+import { once } from "node:events";
 import {
   mkdir,
   mkdtempDisposable,
   readFile,
+  readdir,
   rm,
   symlink,
   writeFile
@@ -11,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import metadata from "../package.json" with { type: "json" };
 import { packMain } from "../scripts/pack-main.ts";
@@ -19,9 +23,10 @@ import {
   hostPlatform,
   runtimePackage,
   leanVersion,
-  runtimeManifest
+  runtimeManifest,
+  runtimeVersion
 } from "../src/lean-version.ts";
-import { installPackage } from "./support/install.ts";
+import { installPackage, runCommand } from "./support/install.ts";
 import { checkTool, withInstalledClient } from "./support/mcp.ts";
 import { sandboxSkip } from "./support/sandbox.ts";
 import { writeToolchain } from "./support/staging.ts";
@@ -71,7 +76,14 @@ await test(
     const modules = path.join(root, "node_modules");
     const runtime = await writeToolchain(
       path.join(root, "store", name),
-      "#!/bin/sh\nprintf 'bundled %s\\n' \"$1\"\n"
+      "#!/bin/sh\nprintf 'bundled %s\\n' \"$1\"\n",
+      `#!/bin/sh
+if [ "$1" = --print-prefix ]; then
+  printf '%s\\n' "$LEAN_SYSROOT"
+else
+  printf 'Lean (version ${leanVersion}, stub)\\n'
+fi
+`
     );
     await symlink(runtime, path.join(modules, name), "dir");
     const shared = path.join(modules, runtimePackage.name);
@@ -85,18 +97,16 @@ await test(
     const child = path.join(runtime, "package.json");
     await writeFile(child, JSON.stringify(manifest));
     await mkdir(path.join(runtime, "lib"));
-    await writeFile(
-      path.join(runtime, "bin", "leantar"),
-      `#!/bin/sh
+    const leantar = path.join(runtime, "bin", "leantar");
+    const extract = `#!/bin/sh
 set -eu
 mkdir -p lib/lean
 while IFS= read -r file; do
   printf fixture > "lib/lean/$file"
 done < modules.ltar
 printf 0 > modules.trace
-`,
-      { mode: 0o755 }
-    );
+`;
+    await writeFile(leantar, extract, { mode: 0o755 });
     await Promise.all(
       ["leanchecker", "leanexport", "leanir", "cadical"].map(async (tool) => {
         await writeFile(
@@ -137,6 +147,65 @@ printf 0 > modules.trace
         }
       );
     };
+    const cache = path.join(home, "cache");
+    const key = path.join(
+      cache,
+      "lean-plugin",
+      `${runtimeVersion}-${hostPlatform.platform}-${manifest.leanModulesSha512}`
+    );
+    await mkdir(key, { recursive: true, mode: 0o700 });
+    await symlink(String(process.pid), `${key}.0.lock`);
+    const args = [path.join(modules, ".bin/lean"), "--print-prefix"];
+    const options = {
+      cwd: root,
+      env: { HOME: home, PATH: "", XDG_CACHE_HOME: cache },
+      timeout: 10_000
+    };
+    const prefix = async () => {
+      const result = await runCommand(process.execPath, args, options);
+      return result.stdout.trim();
+    };
+    await writeFile(
+      leantar,
+      "#!/bin/sh\nprintf started > extracting\nexec /bin/sleep 2\n"
+    );
+    const interrupted = spawn(process.execPath, args, options);
+    const exited = once(interrupted, "exit");
+    const waitForExtraction = async (): Promise<void> => {
+      const files = await readdir(key, { recursive: true });
+      if (files.some((file) => file.endsWith("/extracting"))) {
+        return;
+      }
+      assert.equal(interrupted.exitCode, null);
+      assert.equal(interrupted.signalCode, null);
+      await delay(25);
+      await waitForExtraction();
+    };
+    try {
+      await waitForExtraction();
+    } finally {
+      interrupted.kill("SIGKILL");
+      await exited;
+    }
+    await writeFile(leantar, extract);
+    const [first, second] = await Promise.all([prefix(), prefix()]);
+    assert.equal(first, second);
+    assert.equal(await prefix(), first);
+    const files = await readdir(key, { recursive: true });
+    assert.ok(!files.some((file) => file.endsWith("/extracting")));
+    await rm(path.join(first, "bin/cadical"));
+    const [fixed, duplicate] = await Promise.all([prefix(), prefix()]);
+    assert.equal(fixed, duplicate);
+    assert.equal(
+      await readFile(path.join(fixed, "bin/cadical"), "utf-8"),
+      "#!/bin/sh\nexit 0\n"
+    );
+    await writeFile(path.join(fixed, "lib/lean/Std.olean"), "damaged");
+    const repaired = await prefix();
+    assert.equal(
+      await readFile(path.join(repaired, "lib/lean/Std.olean"), "utf-8"),
+      "fixture"
+    );
     await check("passed");
     await check("unavailable", "relative");
     await writeFile(

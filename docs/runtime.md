@@ -46,7 +46,10 @@ The two commands and `openRuntime({ cache: true })` reuse a private,
 versioned directory under `$XDG_CACHE_HOME/lean-plugin`. Without that
 variable the parent is `~/Library/Caches` on macOS and `~/.cache` on Linux.
 The first use needs about 3 GiB of free space. The prefix stays available
-after a command exits. Remove the cached version only when no command uses it.
+after a command exits. Concurrent commands wait for one extraction.
+If extraction stops early, the next command cleans up the interrupted
+copy and starts again. A missing or changed cached file triggers a fresh
+extraction. Remove the cached version only when no command uses it.
 
 Extraction uses the bundled `leantar` with `/usr/bin/sandbox-exec` on macOS
 or `/usr/bin/bwrap` on Linux. Use a host that permits the sandbox. The

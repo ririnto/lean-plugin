@@ -26,7 +26,8 @@ Use Lean `4.38.0-nightly-2026-12-09` on both Linux and macOS.
 The pinned nightly includes [Seatbelt support][seatbelt] so `lean_verify`
 can check packages on macOS with Lake's sandbox enabled.
 
-The npm tags `latest` and `lean-4.38.0` select this release.
+Use `lean-4.38.0` for the corresponding Lean series. After verification,
+the release workflow also marks the published packages as `latest`.
 The `4.38.0` prefix identifies the nightly's numeric base.
 The server checks the full Lean version, including the nightly date.
 
