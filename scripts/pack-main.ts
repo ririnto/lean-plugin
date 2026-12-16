@@ -1,5 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { cp, mkdtempDisposable, symlink, writeFile } from "node:fs/promises";
+import {
+  cp,
+  mkdtempDisposable,
+  symlink,
+  unlink,
+  writeFile
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,7 +48,8 @@ export const packMain = async (
     )
   ]);
   const options = { cwd: source, timeout };
-  execFileSync("pnpm", ["run", "build"], options);
+  execFileSync("npm", ["run", "build"], options);
+  await unlink(path.join(source, "node_modules"));
   const common = {
     version: metadata.version,
     license: metadata.license,
