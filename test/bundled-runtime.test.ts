@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { hash } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -23,7 +23,9 @@ import { packRuntimePackage } from "../scripts/pack-runtime-package.ts";
 import { stageWorkspace } from "../scripts/stage-workspace.ts";
 import {
   hostPlatform,
+  moduleFiles,
   moduleHeader,
+  nativeFiles,
   runtimeAlias,
   runtimePackage,
   runtimeParts,
@@ -38,6 +40,100 @@ import { writeToolchain } from "./support/staging.ts";
 
 const archiveBytes = (body: string) =>
   Buffer.concat([moduleHeader, Buffer.from(body)]);
+
+await test(
+  "the Bun runtime packer preserves both module archive parts and their digest",
+  { skip: !hostPlatform, timeout: 30_000 },
+  async () => {
+    assert.ok(hostPlatform);
+    await using directory = await mkdtempDisposable(
+      path.join(tmpdir(), "lean-runtime-pack-")
+    );
+    const source = path.join(directory.path, "source");
+    const destination = path.join(directory.path, "packages");
+    const archive = path.join(directory.path, "modules.ltar");
+    const preload = path.join(directory.path, "notices.mjs");
+    const first = archiveBytes("first module");
+    const tail = Buffer.concat([
+      Buffer.from("lib/lean/Lean/Environment.olean\0"),
+      Buffer.alloc(4096, 0x5a)
+    ]);
+    const original = Buffer.concat([first, tail]);
+    const commands = new Map([
+      [
+        "bin/lean",
+        `echo 'Lean (version ${leanVersion}, fixture, commit ${"0".repeat(40)}, fixture)'`
+      ],
+      ["bin/leantar", 'exec cp "$LEAN_TEST_MODULE_ARCHIVE" "$1"']
+    ]);
+    await Promise.all(
+      ["bin", "lib/lean"].map(async (folder) => {
+        await mkdir(path.join(source, folder), { recursive: true });
+      })
+    );
+    await Promise.all([
+      ...["LICENSE", "LICENSES", ...moduleFiles].map(async (file) => {
+        await writeFile(path.join(source, file), "fixture");
+      }),
+      ...nativeFiles.map(async (file) => {
+        await writeFile(
+          path.join(source, file),
+          `#!/bin/sh\n${commands.get(file) ?? "exit 0"}\n`,
+          { mode: 0o755 }
+        );
+      }),
+      writeFile(archive, original),
+      writeFile(
+        preload,
+        `const lock = { nodes: Object.fromEntries(
+  ["nixpkgs-old", "nixpkgs-older"].map(name => [
+    name, { locked: { url: "fixture." + "0".repeat(40) + "/nixexprs.tar.xz" } }
+  ])
+) };
+const notices = {
+  "CMakeLists.txt": "microsoft/mimalloc GIT_BRANCH fixture GIT_TAG v1.2.3\\nset(LEANTAR_VERSION v1.2.3)",
+  "build-template.yml": "LIBUV_SRC_VERSION: 1.2.3\\nOPENSSL_SRC_VERSION: 1.2.3",
+  "ci.yml": "lean-llvm/releases/download/1.2.3-fixture",
+  "flake.lock": JSON.stringify(lock),
+  "default.nix": 'let version = "7.5.0";'
+};
+globalThis.fetch = async url =>
+  new Response(notices[new URL(url).pathname.split("/").at(-1)] ?? "fixture");
+`
+      )
+    ]);
+    await runCommand(
+      "bun",
+      ["--preload", preload, "scripts/pack-runtime.ts", source, destination],
+      {
+        env: { ...process.env, LEAN_TEST_MODULE_ARCHIVE: archive },
+        timeout: 25_000
+      }
+    );
+    const member = (name: string, file: string) =>
+      execFileSync("tar", [
+        "-xOzf",
+        path.join(destination, `${path.basename(name)}.tgz`),
+        `package/${file}`
+      ]);
+    const parts = runtimeParts.map(({ name }) => member(name, "modules.ltar"));
+    assert.deepEqual(
+      parts.map((part) => part.length),
+      [first.length, moduleHeader.length + tail.length]
+    );
+    assert.deepEqual(parts[0], first);
+    assert.deepEqual(parts[1], Buffer.concat([moduleHeader, tail]));
+    const joined = Buffer.concat([
+      parts[0],
+      parts[1].subarray(moduleHeader.length)
+    ]);
+    assert.deepEqual(joined, original);
+    assert.partialDeepStrictEqual(
+      JSON.parse(member(hostPlatform.name, "package.json").toString("utf-8")),
+      { leanModulesSha512: hash("sha512", joined) }
+    );
+  }
+);
 
 await test(
   "both installed MCP tools use the matching runtime outside the Lake project",
