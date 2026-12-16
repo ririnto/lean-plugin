@@ -10,6 +10,7 @@ import {
 import {
   leanBaseVersion,
   leanPlatforms,
+  leanModules,
   runtimeVersion
 } from "../src/lean-version.ts";
 
@@ -40,13 +41,15 @@ await test("only successful main builds of the exact revision can supply release
   }
 });
 
-await test("the runtime package must match its target and contain no hooks or dependency chain", () => {
+await test("runtime packages accept only the exact shared dependencies for each platform", () => {
   for (const target of leanPlatforms) {
     const manifest = {
       name: target.name,
       version: runtimeVersion,
       os: [target.os],
       cpu: [target.cpu],
+      dependencies: { "@lean-mcp/lean-modules": runtimeVersion },
+      leanModulesSha512: "a".repeat(128),
       ...(target.os === "linux" && { libc: ["glibc"] }),
       license: "SEE LICENSE IN LICENSES",
       repository: { type: "git", url: `git+${repository}.git` }
@@ -63,6 +66,15 @@ await test("the runtime package must match its target and contain no hooks or de
       { scripts: { postinstall: "exit 0" } },
       { bin: {} },
       { dependencies: {} },
+      { leanModulesSha512: undefined },
+      { leanModulesSha512: "invalid" },
+      { dependencies: { ...manifest.dependencies, unknown: runtimeVersion } },
+      {
+        dependencies: {
+          ...manifest.dependencies,
+          [leanModules.name]: `^${runtimeVersion}`
+        }
+      },
       { optionalDependencies: {} },
       { publishConfig: {} }
     ]) {
@@ -70,6 +82,30 @@ await test("the runtime package must match its target and contain no hooks or de
         checkRuntimeManifest({ ...manifest, ...change }, target);
       });
     }
+  }
+});
+
+await test("shared modules have no platform restrictions, scripts or dependencies", () => {
+  const manifest = {
+    name: leanModules.name,
+    version: runtimeVersion,
+    license: "SEE LICENSE IN LICENSES",
+    repository: { type: "git", url: `git+${repository}.git` }
+  };
+  checkRuntimeManifest(manifest, leanModules);
+  for (const change of [
+    { name: leanPlatforms[0].name },
+    { version: "0.0.1" },
+    { os: ["linux"] },
+    { cpu: ["arm64"] },
+    { libc: ["glibc"] },
+    { scripts: { install: "exit 0" } },
+    { dependencies: { other: runtimeVersion } },
+    { optionalDependencies: {} }
+  ]) {
+    assert.throws(() => {
+      checkRuntimeManifest({ ...manifest, ...change }, leanModules);
+    });
   }
 });
 
@@ -143,5 +179,26 @@ await test("runtime release distinguishes the initial target check, a partial pr
   );
   assert.throws(() =>
     runtimeState({ ...start, name: leanPlatforms[1].name }, target)
+  );
+});
+
+await test("the first signed modules can await latest only under their permanent Lean tag", () => {
+  const tag = `lean-${leanBaseVersion}`;
+  const tags = { [tag]: runtimeVersion };
+  const first = {
+    name: leanModules.name,
+    versions: { [runtimeVersion]: {} },
+    "dist-tags": tags
+  };
+  assert.deepEqual(runtimeState(first, leanModules), { tags, exists: true });
+  for (const change of [
+    { "dist-tags": {} },
+    { "dist-tags": { ...tags, next: runtimeVersion } },
+    { versions: { ...first.versions, "0.0.1": {} } }
+  ]) {
+    assert.throws(() => runtimeState({ ...first, ...change }, leanModules));
+  }
+  assert.throws(() =>
+    runtimeState({ ...first, name: leanPlatforms[0].name }, leanPlatforms[0])
   );
 });

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { hash } from "node:crypto";
 import {
   mkdir,
   mkdtempDisposable,
@@ -50,31 +51,47 @@ await test(
       "#!/bin/sh\nprintf 'bundled %s\\n' \"$1\"\n"
     );
     await symlink(runtime, path.join(modules, name), "dir");
+    const moduleName = "@lean-mcp/lean-modules";
+    const shared = path.join(runtime, "node_modules", moduleName);
+    await mkdir(shared, { recursive: true });
+    const sharedManifest = path.join(shared, "package.json");
+    const sharedMetadata = JSON.stringify({ name: moduleName, version });
+    await writeFile(sharedManifest, sharedMetadata);
+    const archive = path.join(shared, "modules.ltar");
+    const sources = ["Init", "Std", "Lean", "Lake"]
+      .flatMap((module) =>
+        ["olean", "olean.private", "olean.server", "ir", "ir.sig"].map(
+          (extension) => `${module}.${extension}\n`
+        )
+      )
+      .join("");
+    await writeFile(archive, sources);
     const manifest = {
       name,
       version,
       os: [process.platform],
       cpu: [process.arch],
+      dependencies: { [moduleName]: version },
+      leanModulesSha512: hash("sha512", sources),
       ...(linux && { libc: ["glibc"] })
     };
     const child = path.join(runtime, "package.json");
     await writeFile(child, JSON.stringify(manifest));
-    const lib = path.join(runtime, "lib", "lean");
-    await mkdir(lib, { recursive: true });
-    await Promise.all(
-      ["Init", "Std", "Lean", "Lake"].flatMap((module) =>
-        ["olean", "olean.private", "olean.server", "ir"].map(
-          async (extension) => {
-            await writeFile(
-              path.join(lib, `${module}.${extension}`),
-              "fixture"
-            );
-          }
-        )
-      )
+    await mkdir(path.join(runtime, "lib"));
+    await writeFile(
+      path.join(runtime, "bin", "leantar"),
+      `#!/bin/sh
+set -eu
+mkdir -p lib/lean
+while IFS= read -r file; do
+  printf fixture > "lib/lean/$file"
+done < modules.ltar
+printf 0 > modules.trace
+`,
+      { mode: 0o755 }
     );
     await Promise.all(
-      ["leanchecker", "leanexport", "leanir"].map(async (tool) => {
+      ["leanchecker", "leanexport", "leanir", "cadical"].map(async (tool) => {
         await writeFile(
           path.join(runtime, "bin", tool),
           "#!/bin/sh\nexit 0\n",
@@ -100,9 +117,11 @@ await test(
           }
         },
         async (client) => {
-          const diagnostics = await checkTool(client, "Proof.lean", 10_000);
+          const [diagnostics, proof] = await Promise.all([
+            checkTool(client, "Proof.lean", 10_000),
+            checkTool(client, undefined, 10_000)
+          ]);
           assert.equal(diagnostics.status, expected, diagnostics.output);
-          const proof = await checkTool(client, undefined, 10_000);
           assert.equal(proof.status, expected, proof.output);
           if (expected === "passed") {
             assert.equal(diagnostics.output, "bundled lean");
@@ -119,9 +138,28 @@ await test(
     );
     await check("unavailable");
     await writeFile(child, JSON.stringify(manifest));
-    await rm(path.join(lib, "Std.olean.private"));
+    await writeFile(
+      sharedManifest,
+      JSON.stringify({ name: moduleName, version: "0.0.1" })
+    );
     await check("unavailable");
-    await writeFile(path.join(lib, "Std.olean.private"), "fixture");
+    await writeFile(sharedManifest, sharedMetadata);
+    await writeFile(archive, `${sources}extra.olean\n`);
+    await check("unavailable");
+    const incomplete = sources.replace("Std.olean.private\n", "");
+    await writeFile(archive, incomplete);
+    await writeFile(
+      child,
+      JSON.stringify({
+        ...manifest,
+        leanModulesSha512: hash("sha512", incomplete)
+      })
+    );
+    await check("unavailable");
+    await writeFile(child, JSON.stringify(manifest));
+    await rm(archive);
+    await check("unavailable");
+    await writeFile(archive, sources);
     await rm(path.join(runtime, "bin", "leanchecker"));
     await check("unavailable");
     await rm(path.join(modules, name));

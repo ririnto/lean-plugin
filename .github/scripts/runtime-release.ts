@@ -13,13 +13,18 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 
+import type { RuntimePackage } from "../../src/lean-version.ts";
 import {
+  checkRuntimePackage,
   hostPlatform,
   leanBaseVersion,
   leanPlatforms,
-  runtimeFiles,
+  leanModules,
+  nativeFiles,
+  nativeLibrary,
   runtimeVersion
 } from "../../src/lean-version.ts";
+import { checkPayloadSize } from "./npm-payload.ts";
 import {
   get,
   record,
@@ -29,11 +34,9 @@ import {
   waitFor
 } from "./release-state.ts";
 
-type Platform = (typeof leanPlatforms)[number];
-
 const repo = "ririnto/lean-plugin";
 const tag = `lean-${leanBaseVersion}`;
-const filename = ({ name }: Platform) => `${path.basename(name)}.tgz`;
+const filename = ({ name }: RuntimePackage) => `${path.basename(name)}.tgz`;
 const publishArgs = (file: string) => [
   "publish",
   file,
@@ -45,37 +48,16 @@ const publishArgs = (file: string) => [
   `--registry=${registry}`
 ];
 
-export const checkRuntimeManifest = (value: unknown, target: Platform) => {
+export const checkRuntimeManifest = (
+  value: unknown,
+  target: RuntimePackage
+) => {
   const manifest = record(value);
+  checkRuntimePackage(manifest, target);
   assert.partialDeepStrictEqual(manifest, {
-    name: target.name,
-    version: runtimeVersion,
     license: "SEE LICENSE IN LICENSES",
     repository: { type: "git", url: `git+${repository}.git` }
   });
-  assert.deepEqual(manifest.os, [target.os]);
-  assert.deepEqual(manifest.cpu, [target.cpu]);
-  assert.deepEqual(
-    manifest.libc,
-    target.os === "linux" ? ["glibc"] : undefined
-  );
-  for (const field of [
-    "bin",
-    "scripts",
-    "dependencies",
-    "optionalDependencies",
-    "peerDependencies",
-    "bundledDependencies",
-    "bundleDependencies",
-    "publishConfig",
-    "private"
-  ]) {
-    assert.equal(
-      manifest[field],
-      undefined,
-      `Unexpected runtime field ${field}`
-    );
-  }
 };
 
 const integrity = async (file: string) => {
@@ -84,8 +66,8 @@ const integrity = async (file: string) => {
   return `sha512-${digest.digest("base64")}`;
 };
 
-const inspectArchive = (file: string, target: Platform) => {
-  const entries = execFileSync("tar", ["-tzf", file], {
+const inspectArchive = (archive: string, target: RuntimePackage) => {
+  const entries = execFileSync("tar", ["-tzf", archive], {
     encoding: "utf-8",
     maxBuffer: 8 * 1024 * 1024
   })
@@ -93,30 +75,51 @@ const inspectArchive = (file: string, target: Platform) => {
     .split("\n");
   const inventory = new Set(entries);
   assert.equal(inventory.size, entries.length);
-  for (const entry of entries) {
-    assert.ok(!entry.split("/").includes(".."));
-    assert.match(
-      entry,
-      /^package\/(?:package\.json|LICENSES?|NOTICE|bin\/(?:lean|lake|leanir|leanexport|leanchecker|cadical|leantar)|lib\/.+\.(?:ir(?:\.sig)?|olean(?:\.server|\.private)?|dylib|so(?:\.\d+)*))$/u
-    );
-  }
-  for (const entry of ["LICENSE", "LICENSES", "NOTICE", ...runtimeFiles]) {
+  const required = [
+    "LICENSE",
+    "LICENSES",
+    "NOTICE",
+    "package.json",
+    ...("os" in target ? nativeFiles : ["modules.ltar"])
+  ];
+  for (const file of required) {
     assert.ok(
-      inventory.has(`package/${entry}`),
-      `Missing runtime file ${entry}`
+      inventory.delete(`package/${file}`),
+      `Missing runtime file ${file}`
     );
   }
-  checkRuntimeManifest(
-    JSON.parse(
-      execFileSync("tar", ["-xOzf", file, "package/package.json"], {
-        encoding: "utf-8"
-      })
-    ),
-    target
-  );
+  if ("os" in target) {
+    const extension = target.os === "linux" ? "so" : "dylib";
+    for (const library of [
+      "libInit_shared",
+      "libLake_shared",
+      "libleanshared"
+    ]) {
+      assert.ok(
+        inventory.has(`package/lib/lean/${library}.${extension}`),
+        library
+      );
+    }
+    for (const file of inventory) {
+      assert.ok(
+        file.startsWith("package/") &&
+          nativeLibrary(file.slice("package/".length)),
+        file
+      );
+    }
+  } else {
+    assert.deepEqual([...inventory], []);
+  }
+  const manifest = execFileSync("tar", [
+    "-xOzf",
+    archive,
+    "package/package.json"
+  ]);
+  checkRuntimeManifest(JSON.parse(manifest.toString()), target);
+  return manifest.length;
 };
 
-const signedRuntime = async (target: Platform, expected?: string) => {
+const signedRuntime = async (target: RuntimePackage, expected?: string) => {
   const { name } = target;
   const response = await get(`${registry}/${name}/${runtimeVersion}`);
   if (response.status === 404) {
@@ -181,19 +184,13 @@ const signedRuntime = async (target: Platform, expected?: string) => {
 
 export const verifyInstalledRuntime = async (
   cwd: string,
-  target: Platform,
-  expected: string
+  platform: (typeof leanPlatforms)[number],
+  integrities: string
 ) => {
-  const lock = record(
+  const { packages } = record(
     JSON.parse(await readFile(path.join(cwd, "package-lock.json"), "utf-8"))
   );
-  assert.partialDeepStrictEqual(
-    record(lock.packages)[`node_modules/${target.name}`],
-    {
-      version: runtimeVersion,
-      integrity: expected
-    }
-  );
+  const checked = record(JSON.parse(integrities));
   const report: unknown = JSON.parse(
     execFileSync(
       "npm",
@@ -207,32 +204,40 @@ export const verifyInstalledRuntime = async (
       { cwd, encoding: "utf-8", maxBuffer: 16_777_216 }
     )
   );
-  const { statement, certificate } = verifiedProvenance(
-    report,
-    target.name,
-    runtimeVersion,
-    Buffer.from(expected.slice("sha512-".length), "base64").toString("hex")
-  );
-  assert.partialDeepStrictEqual(statement, {
-    _type: "https://in-toto.io/Statement/v1",
-    predicateType: "https://slsa.dev/provenance/v1",
-    predicate: {
-      buildDefinition: {
-        internalParameters: { github: { event_name: "workflow_dispatch" } },
-        externalParameters: {
-          workflow: {
-            repository,
-            ref: "refs/heads/main",
-            path: ".github/workflows/publish.yaml"
+  for (const { name } of [leanModules, platform]) {
+    const expected = checked[name];
+    assert.ok(typeof expected === "string");
+    assert.partialDeepStrictEqual(record(packages)[`node_modules/${name}`], {
+      version: runtimeVersion,
+      integrity: expected
+    });
+    const { statement, certificate } = verifiedProvenance(
+      report,
+      name,
+      runtimeVersion,
+      Buffer.from(expected.slice("sha512-".length), "base64").toString("hex")
+    );
+    assert.partialDeepStrictEqual(statement, {
+      _type: "https://in-toto.io/Statement/v1",
+      predicateType: "https://slsa.dev/provenance/v1",
+      predicate: {
+        buildDefinition: {
+          internalParameters: { github: { event_name: "workflow_dispatch" } },
+          externalParameters: {
+            workflow: {
+              repository,
+              ref: "refs/heads/main",
+              path: ".github/workflows/publish.yaml"
+            }
           }
         }
       }
-    }
-  });
-  assert.equal(
-    new X509Certificate(certificate).subjectAltName,
-    `URI:${repository}/.github/workflows/publish.yaml@refs/heads/main`
-  );
+    });
+    assert.equal(
+      new X509Certificate(certificate).subjectAltName,
+      `URI:${repository}/.github/workflows/publish.yaml@refs/heads/main`
+    );
+  }
 };
 
 const checkMain = () => {
@@ -291,39 +296,69 @@ const prepare = async (preflight: boolean) => {
   );
   assert.ok(process.env.RUNNER_TEMP !== undefined);
   const root = path.join(process.env.RUNNER_TEMP, "runtimes");
-  const entries = await readdir(root);
-  assert.equal(entries.length, leanPlatforms.length);
-  return await Array.fromAsync(leanPlatforms, async (target) => {
-    const folder = path.join(
-      root,
-      `runtime-${target.name.slice("@lean-mcp/lean-mcp-".length)}`
-    );
-    assert.deepEqual(await readdir(folder), [filename(target)]);
-    const file = path.join(folder, filename(target));
-    const expected = await integrity(file);
-    if (preflight) {
-      inspectArchive(file, target);
+  const shared = path.join(root, "runtime-modules");
+  const folders = await readdir(root);
+  assert.equal(folders.length, leanPlatforms.length + 1);
+  assert.deepEqual(await readdir(shared), [filename(leanModules)]);
+  let modules: string | undefined;
+  return await Array.fromAsync(
+    [leanModules, ...leanPlatforms],
+    async (target) => {
+      let folder = shared;
+      if ("os" in target) {
+        folder = path.join(
+          root,
+          `runtime-${target.name.slice("@lean-mcp/lean-mcp-".length)}`
+        );
+        const files = await readdir(folder);
+        assert.deepEqual(
+          files.toSorted(),
+          [filename(target), "modules.integrity"].toSorted()
+        );
+        const tested = await readFile(
+          path.join(folder, "modules.integrity"),
+          "utf-8"
+        );
+        assert.equal(
+          tested.trim(),
+          modules,
+          `The shared modules tested on ${target.name} differ from the release artifacts`
+        );
+      }
+      const file = path.join(folder, filename(target));
       const { size } = await stat(file);
-      const summary = record(
-        JSON.parse(
-          execFileSync("pnpm", [...publishArgs(file), "--dry-run", "--json"], {
-            encoding: "utf-8"
-          })
-        )
-      );
-      assert.partialDeepStrictEqual(summary, {
-        name: target.name,
-        version: runtimeVersion,
-        size,
-        integrity: expected
-      });
-      console.log(JSON.stringify(summary));
+      checkPayloadSize(size, 0);
+      const expected = await integrity(file);
+      if (!("os" in target)) {
+        modules = expected;
+      }
+      if (preflight) {
+        checkPayloadSize(size, inspectArchive(file, target));
+        const summary = record(
+          JSON.parse(
+            execFileSync(
+              "pnpm",
+              [...publishArgs(file), "--dry-run", "--json"],
+              {
+                encoding: "utf-8"
+              }
+            )
+          )
+        );
+        assert.partialDeepStrictEqual(summary, {
+          name: target.name,
+          version: runtimeVersion,
+          size,
+          integrity: expected
+        });
+        console.log(JSON.stringify(summary));
+      }
+      return { target, file, expected };
     }
-    return { target, file, expected };
-  });
+  );
 };
 
-export const runtimeState = (value: unknown, { name }: Platform) => {
+export const runtimeState = (value: unknown, { name }: RuntimePackage) => {
   const metadata = record(value);
   assert.equal(metadata.name, name);
   const versions = record(metadata.versions);
@@ -338,7 +373,7 @@ export const runtimeState = (value: unknown, { name }: Platform) => {
       assert.ok(!Object.values(tags).includes(previous));
       continue;
     }
-    if (previous === "0.0.1") {
+    if (previous === "0.0.1" && name !== leanModules.name) {
       continue;
     }
     assert.match(
@@ -350,9 +385,18 @@ export const runtimeState = (value: unknown, { name }: Platform) => {
       `Refusing to roll back ${name}`
     );
   }
-  assert.ok(
-    typeof tags.latest === "string" && Object.hasOwn(versions, tags.latest)
-  );
+  if (name === leanModules.name && tags.latest === undefined) {
+    assert.deepEqual(Object.keys(tags), [tag]);
+    assert.equal(tags[tag], runtimeVersion);
+    assert.deepEqual(
+      Object.keys(versions).filter((version) => version !== "0.0.0-stage"),
+      [runtimeVersion]
+    );
+  } else {
+    assert.ok(
+      typeof tags.latest === "string" && Object.hasOwn(versions, tags.latest)
+    );
+  }
   if (tags[tag] !== undefined) {
     const current = tags[tag];
     assert.ok(typeof current === "string" && Object.hasOwn(versions, current));
@@ -360,7 +404,7 @@ export const runtimeState = (value: unknown, { name }: Platform) => {
   return { tags, exists: Object.hasOwn(versions, runtimeVersion) };
 };
 
-const readState = async (target: Platform) => {
+const readState = async (target: RuntimePackage) => {
   const response = await get(`${registry}/${target.name.replace("/", "%2f")}`);
   assert.equal(response.status, 200, `Missing public package ${target.name}`);
   return runtimeState(await response.json(), target);
@@ -457,7 +501,18 @@ if (import.meta.main) {
       break;
     }
     case "prepare": {
-      await prepare(true);
+      const [modules] = await prepare(true);
+      assert.equal(modules.target.name, leanModules.name);
+      assert.ok(process.env.GITHUB_OUTPUT !== undefined);
+      const subject = `pkg:npm/${leanModules.name.replace("@", "%40")}@${runtimeVersion}`;
+      const digest = Buffer.from(
+        modules.expected.slice("sha512-".length),
+        "base64"
+      ).toString("hex");
+      await appendFile(
+        process.env.GITHUB_OUTPUT,
+        `module_subject=${subject}\nmodule_digest=sha512:${digest}\n`
+      );
       break;
     }
     case "publish": {
@@ -470,18 +525,22 @@ if (import.meta.main) {
         hostPlatform.name,
         `@lean-mcp/lean-mcp-${process.env.PLATFORM}`
       );
-      const { tags } = await readState(hostPlatform);
-      assert.equal(tags[tag], runtimeVersion);
-      assert.equal(tags.latest, runtimeVersion);
-      const expected = await signedRuntime(hostPlatform);
-      assert.ok(
-        expected !== false,
-        `Missing ${hostPlatform.name}@${runtimeVersion}`
-      );
+      const verified: Record<string, string> = {};
+      await Array.fromAsync([leanModules, hostPlatform], async (target) => {
+        const { tags } = await readState(target);
+        assert.equal(tags[tag], runtimeVersion);
+        assert.equal(tags.latest, runtimeVersion);
+        const expected = await signedRuntime(target);
+        assert.ok(
+          expected !== false,
+          `Missing ${target.name}@${runtimeVersion}`
+        );
+        verified[target.name] = expected;
+      });
       assert.ok(process.env.GITHUB_ENV !== undefined);
       await appendFile(
         process.env.GITHUB_ENV,
-        `RUNTIME_INTEGRITY=${expected}\n`
+        `RUNTIME_INTEGRITY=${JSON.stringify(verified)}\n`
       );
       break;
     }

@@ -26,6 +26,7 @@ export const runMacPhase = async (
   signal: AbortSignal,
   task:
     | { phase: "lean version" }
+    | { phase: "unpack modules"; copy: string }
     | {
         phase: "lake diagnostics";
         copy: string;
@@ -36,7 +37,16 @@ export const runMacPhase = async (
   const diagnostics = task.phase === "lake diagnostics";
   const cwd = task.phase === "lean version" ? "/" : task.copy;
   let command = [path.join(toolchain, "bin/lean"), "--version"];
-  if (diagnostics) {
+  if (task.phase === "unpack modules") {
+    command = [
+      path.join(toolchain, "bin/leantar"),
+      "--jobs",
+      "1",
+      "-f",
+      "-x",
+      "modules.ltar"
+    ];
+  } else if (diagnostics) {
     command = [
       path.join(toolchain, "bin/lake"),
       "lean",

@@ -5,7 +5,7 @@ import { z } from "zod/v4";
 
 import { diagnosticFields } from "./diagnostics.ts";
 import { invalidProject } from "./verifier.ts";
-import type { runLean } from "./verifier.ts";
+import type { Check } from "./verifier.ts";
 import { selectProject } from "./workspace.ts";
 
 const verificationResourceUri = "ui://lean-plugin/verification";
@@ -45,7 +45,7 @@ const registerDocument = (
   }));
 };
 
-export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
+export const registerLeanTools = (server: McpServer, check: Check) => {
   for (const [name, description] of Object.entries({
     "lean-bisect": "Bisect Lean toolchains to locate regressions.",
     "lean-mwe": "Reduce a Lean error to a minimal working example.",
@@ -72,7 +72,7 @@ export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
     "lean_diagnostics",
     {
       description:
-        "Elaborate one project-relative Lean source file in the approved Lake workspace. Diagnostics use project-relative files, one-based lines and zero-based Unicode code point columns. Check diagnosticsTruncated before treating the list as complete. A successful result is not proof verification. The Lake diagnostics phase has a fixed 120-second limit. Set the client timeout to also cover workspace copying and the Lean version probe.",
+        "Elaborate one project-relative Lean source file in the approved Lake workspace. Diagnostics use project-relative files, one-based lines and zero-based Unicode code point columns. Check diagnosticsTruncated before treating the list as complete. A successful result is not proof verification. The Lake diagnostics phase has a fixed 120-second limit. Set the client timeout to also cover the first module extraction, workspace copying and the Lean version probe.",
       title: "Check Lean file diagnostics",
       annotations: { readOnlyHint: false },
       inputSchema: z.strictObject({
@@ -139,7 +139,7 @@ export const registerLeanTools = (server: McpServer, check: typeof runLean) => {
       title: "Verify the Lean package",
       annotations: { readOnlyHint: false },
       description:
-        "Check the approved Lake package's default targets and report the results of sandboxed kernel replay and standard-axiom checks. The Lake check phase defaults to 240 seconds and can be set to 240–600 seconds at server startup with LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS. Set the client timeout above the selected limit plus 25 seconds for sandbox probes, and allow additional time for workspace copying.",
+        "Check the approved Lake package's default targets and report the results of sandboxed kernel replay and standard-axiom checks. The Lake check phase defaults to 240 seconds and can be set to 240–600 seconds at server startup with LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS. Set the client timeout above the selected limit plus 25 seconds for sandbox probes, and allow additional time for the first module extraction and workspace copying.",
       inputSchema: z.strictObject({ project: projectInput }),
       outputSchema: resultSchema
     },

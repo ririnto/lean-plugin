@@ -1,10 +1,9 @@
-import { realpath } from "node:fs/promises";
-
 import type { Diagnostics } from "./diagnostics.ts";
-import type { Phase } from "./lean-process.ts";
-import { runPhase } from "./lean-process.ts";
+import type { installedRuntime } from "./installed-runtime.ts";
+import type { runPhase } from "./lean-process.ts";
 import { selectToolchain } from "./lean-runtime.ts";
 import { leanVersion } from "./lean-version.ts";
+import { bubblewrap, namespaceArgs, runSandboxPhase } from "./linux-sandbox.ts";
 import { runMacPhase, verifyMacPackage } from "./macos-sandbox.ts";
 import {
   canonicalSource,
@@ -12,16 +11,6 @@ import {
   selectProject,
   withStagedWorkspace
 } from "./workspace.ts";
-
-const bubblewrap = "/usr/bin/bwrap";
-const roots = [
-  "/bin",
-  "/lib",
-  "/lib64",
-  "/usr/bin",
-  "/usr/lib",
-  "/usr/lib64"
-] as const;
 
 type Operation = { readonly project?: string } & (
   | { readonly kind: "verify" }
@@ -34,76 +23,10 @@ interface Result extends Partial<Diagnostics> {
   readonly output: string;
 }
 
-const runSandboxPhase = async (
-  phase: Phase,
-  args: readonly string[],
-  signal: AbortSignal,
-  outputSuffix?: string,
-  source?: string
-) =>
-  await runPhase(
-    {
-      phase,
-      executable: bubblewrap,
-      source,
-      sandboxStatus: "bubblewrap",
-      args: ["--json-status-fd", "3", ...args],
-      outputSuffix
-    },
-    { signal, clock: globalThis }
-  );
-
-const whichAlternative = "/etc/alternatives/which";
-const whichDebianutils = "/usr/bin/which.debianutils";
-
-const namespaceArgs = async (toolchain: string) => {
-  const mounts = await Promise.all(
-    roots.map(async (root) => {
-      const source = await realpath(root).catch(() => null);
-      return source === null ? [] : ["--ro-bind", source, root];
-    })
-  );
-  const whichTarget = await realpath(whichAlternative).catch(() => null);
-  return [
-    "--unshare-all",
-    "--die-with-parent",
-    "--clearenv",
-    "--proc",
-    "/proc",
-    "--dev",
-    "/dev",
-    "--tmpfs",
-    "/tmp",
-    "--dir",
-    "/home/lean",
-    "--dir",
-    "/root",
-    "--dir",
-    "/run/user",
-    "--dir",
-    "/var",
-    "--setenv",
-    "HOME",
-    "/home/lean",
-    "--setenv",
-    "PATH",
-    "/toolchain/bin:/usr/bin:/bin",
-    "--setenv",
-    "LAKE_NO_CACHE",
-    "1",
-    "--setenv",
-    "COMPARATOR_BWRAP",
-    bubblewrap,
-    ...mounts.flat(),
-    // Lake runs `which` even for an absolute executable path.
-    ...(whichTarget === whichDebianutils
-      ? ["--symlink", whichDebianutils, whichAlternative]
-      : []),
-    "--ro-bind",
-    toolchain,
-    "/toolchain"
-  ];
-};
+export type Check = (
+  operation: Operation,
+  signal: AbortSignal
+) => Promise<Result>;
 
 const unavailablePhase = (
   command: Awaited<ReturnType<typeof runPhase>>,
@@ -305,7 +228,8 @@ export const invalidProject = (requested?: string): Result => ({
 
 export const runLean = async (
   operation: Operation,
-  signal: AbortSignal
+  signal: AbortSignal,
+  runtime: ReturnType<typeof installedRuntime>
 ): Promise<Result> => {
   signal.throwIfAborted();
   if (operation.kind === "diagnostics" && !eligibleRequest(operation.file)) {
@@ -324,7 +248,7 @@ export const runLean = async (
   if (operation.kind === "diagnostics" && source === null) {
     return invalidSource;
   }
-  const toolchain = await selectToolchain(project);
+  const toolchain = await selectToolchain(project, runtime);
   signal.throwIfAborted();
   if (typeof toolchain !== "string") {
     return toolchain;

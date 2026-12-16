@@ -97,6 +97,7 @@ export const runtimeNotices = async (
     target.os === "linux"
       ? await gccNotices(upstream, target.cpu)
       : { sources: [], files: [] };
+  const unicode = `${upstream}/tests/elab/unicode/LICENSE.txt`;
   const texts = await Array.fromAsync(
     [
       `libuv/libuv/v${libuv}/LICENSE`,
@@ -106,19 +107,28 @@ export const runtimeNotices = async (
       `openssl/openssl/openssl-${ssl}/AUTHORS.md`,
       `Kha/leangz/${leantar}/LICENSE`,
       `llvm/llvm-project/llvmorg-${llvm}/libcxx/LICENSE.TXT`,
-      `${upstream}/tests/elab/unicode/LICENSE.txt`,
       ...gcc.files
     ],
     async (file) =>
       `https://raw.githubusercontent.com/${file}\n\n${await source(file)}`
   );
-  return [
-    `Lean ${leanVersion} runtime files from ${target.release}.tar.zst`,
+  const origin = [
     `https://github.com/leanprover/lean4-nightly/releases/tag/${leanVersion.slice(leanVersion.indexOf("nightly-"))}`,
     `https://github.com/leanprover/lean4/tree/${info.revision}`,
     "See LICENSE and LICENSES for Lean and the upstream distribution notices.",
-    `https://github.com/Kha/leangz/blob/${leantar}/Cargo.lock`,
-    ...gcc.sources,
-    ...texts
-  ].join("\n\n");
+    `https://raw.githubusercontent.com/${unicode}\n\n${await source(unicode)}`
+  ];
+  return {
+    native: [
+      `Lean ${leanVersion} runtime files from ${target.release}.tar.zst`,
+      ...origin,
+      `https://github.com/Kha/leangz/blob/${leantar}/Cargo.lock`,
+      ...gcc.sources,
+      ...texts
+    ].join("\n\n"),
+    modules: [
+      `Compiled Lean ${leanVersion} modules compressed with leantar ${leantar}.`,
+      ...origin
+    ].join("\n\n")
+  };
 };
