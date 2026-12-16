@@ -1,11 +1,16 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { cp, mkdir, mkdtempDisposable, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { CustomPromisify } from "node:util";
+import { promisify } from "node:util";
 
 import mcp from "../apps/mcp/package.json" with { type: "json" };
 import { build } from "./build.ts";
 import { stageWorkspace } from "./stage-workspace.ts";
+
+const command: CustomPromisify<typeof execFile.__promisify__> = execFile;
+const execute = promisify(command);
 
 export const packMain = async (
   artifact: string,
@@ -64,7 +69,7 @@ export const packMain = async (
           })
         );
       }
-      execFileSync(
+      await execute(
         "bun",
         ["pm", "pack", "--ignore-scripts", "--filename", path.resolve(output)],
         { cwd, timeout }

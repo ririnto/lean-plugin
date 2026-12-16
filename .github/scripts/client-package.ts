@@ -55,7 +55,6 @@ export const inspectClient = (file: string) => {
     "cpu",
     "libc",
     "optionalDependencies",
-    "peerDependencies",
     "bundledDependencies",
     "bundleDependencies",
     "devDependencies",
@@ -66,6 +65,16 @@ export const inspectClient = (file: string) => {
   ]) {
     assert.equal(manifest[key], undefined, `Unexpected package field ${key}`);
   }
+  assert.deepEqual(
+    manifest.peerDependencies,
+    "peerDependencies" in metadata ? metadata.peerDependencies : undefined
+  );
+  assert.deepEqual(
+    manifest.peerDependenciesMeta,
+    "peerDependenciesMeta" in metadata
+      ? metadata.peerDependenciesMeta
+      : undefined
+  );
   const dependencies = record(manifest.dependencies);
   if (plugin) {
     assert.deepEqual(dependencies, {
@@ -109,7 +118,6 @@ if (import.meta.main) {
   const mcp = clientVersion("@lean-plugin/mcp") === version;
   const plugin = clientVersion("lean-plugin") === version;
   if (plugin) {
-    assert.ok(!cli && !mcp, "Use a separate tag for lean-plugin");
     assert.equal(
       process.env.LEAN_PLUGIN_TRUSTED_PUBLISHER,
       "true",

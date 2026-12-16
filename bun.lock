@@ -30,12 +30,18 @@
       "name": "@lean-plugin/cli",
       "version": "4.38.0-2026.12.16.3",
       "bin": {
-        "lean-cli": "dist/cli.js",
+        "lean": "dist/cli.js",
       },
       "dependencies": {
         "lean-plugin-runtime": "workspace:@lean-plugin/runtime@*",
         "zod": "catalog:",
       },
+      "peerDependencies": {
+        "@lean-plugin/mcp": "^4.38.0-2026.12.16.3",
+      },
+      "optionalPeers": [
+        "@lean-plugin/mcp",
+      ],
     },
     "apps/mcp": {
       "name": "@lean-plugin/mcp",

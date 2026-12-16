@@ -1,20 +1,89 @@
 #!/usr/bin/env node
+import { createRequire, findPackageJSON } from "node:module";
 import { constants } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
-const usage = (command: string) => `${command} [options] [file.lean]
-${command} lake [args...]
-${command} verify [--project <absolute Lake root>]
-${command} diagnostics <relative .lean file> [--project <absolute Lake root>]
+const usage = `lean [options] [file.lean]
+lean lake [args...]
+lean verify [--project <absolute Lake root>]
+lean diagnostics <relative .lean file> [--project <absolute Lake root>]
 
 Only verify and diagnostics run in an isolated project copy.
 Lean and Lake run with your permissions.`;
 
-const main = async (command: string, signal: AbortSignal) => {
+const mcpEntry = "@lean-plugin/mcp/stdio";
+
+const resolveIfInstalled = (resolve: () => string | undefined) => {
+  try {
+    return resolve() ?? null;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      (error.code === "ERR_MODULE_NOT_FOUND" ||
+        error.code === "MODULE_NOT_FOUND" ||
+        error.code === "ERR_PACKAGE_PATH_NOT_EXPORTED")
+    ) {
+      return null;
+    }
+    throw error;
+  }
+};
+
+const resolveMcp = () => {
+  const peer = resolveIfInstalled(() => import.meta.resolve(mcpEntry));
+  if (peer !== null) {
+    return peer;
+  }
+  const plugin = resolveIfInstalled(() =>
+    findPackageJSON("lean-plugin", import.meta.url)
+  );
+  return plugin === null
+    ? null
+    : resolveIfInstalled(
+        () => pathToFileURL(createRequire(plugin).resolve(mcpEntry)).href
+      );
+};
+
+const disconnect = () => {
+  process.stdin.push(null);
+};
+
+const runMcp = async (args: string[]) => {
+  if (args.length > 0) {
+    if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
+      console.log("Usage: lean mcp\nStart the MCP server over stdio.");
+    } else {
+      console.error("Usage: lean mcp");
+      process.exitCode = 2;
+    }
+    return;
+  }
+  const entry = resolveMcp();
+  if (entry === null) {
+    console.error("Install @lean-plugin/mcp or lean-plugin to use lean mcp.");
+    process.exitCode = 2;
+    return;
+  }
+  if (!Object.hasOwn(process, "connected") || process.connected) {
+    process.once("disconnect", disconnect);
+    try {
+      await import(entry);
+    } finally {
+      process.off("disconnect", disconnect);
+    }
+  }
+};
+
+const main = async (signal: AbortSignal) => {
   const [kind, ...args] = process.argv.slice(2);
   if (kind === "--help" || kind === "-h") {
-    console.log(usage(command));
+    if (resolveMcp() !== null) {
+      console.log("lean mcp  Start the MCP server over stdio");
+    }
+    console.log(usage);
     return;
   }
   if (kind !== "verify" && kind !== "diagnostics") {
@@ -57,14 +126,14 @@ const main = async (command: string, signal: AbortSignal) => {
     }
   });
   if (values.help === true) {
-    console.log(usage(command));
+    console.log(usage);
     return;
   }
   if (values.project !== undefined) {
     process.env.LEAN_PLUGIN_PROJECT ??= values.project;
   }
   if (positionals.length !== (kind === "verify" ? 0 : 1)) {
-    console.error(usage(command));
+    console.error(usage);
     process.exitCode = 2;
     return;
   }
@@ -88,7 +157,11 @@ const main = async (command: string, signal: AbortSignal) => {
   }[result.status];
 };
 
-export const runCli = async (command: string) => {
+export const runCli = async () => {
+  if (process.argv[2] === "mcp") {
+    await runMcp(process.argv.slice(3));
+    return;
+  }
   const shutdown = new AbortController();
   const stop = (signal: NodeJS.Signals) => {
     process.exitCode = 128 + constants.signals[signal];
@@ -99,7 +172,7 @@ export const runCli = async (command: string) => {
   process.on("SIGHUP", stop);
 
   try {
-    await main(command, shutdown.signal);
+    await main(shutdown.signal);
   } catch (error) {
     if (!shutdown.signal.aborted) {
       console.error(error instanceof Error ? error.message : String(error));
@@ -113,5 +186,5 @@ export const runCli = async (command: string) => {
 };
 
 if (import.meta.main) {
-  await runCli("lean-cli");
+  await runCli();
 }

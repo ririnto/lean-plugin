@@ -66,6 +66,7 @@ export const installPackage = async (
   await writeFile(
     path.join(directory, "package.json"),
     JSON.stringify({
+      type: "module",
       ...(runtime !== undefined && {
         overrides: Object.fromEntries(
           commonPackages.map(({ name }) => [

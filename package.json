@@ -1,6 +1,6 @@
 {
   "name": "lean-plugin",
-  "version": "4.38.0-2026.12.16.4",
+  "version": "4.38.0-2026.12.16.3",
   "description": "Run Lean, Lake, isolated project checks and the Lean MCP server.",
   "license": "MIT",
   "repository": {

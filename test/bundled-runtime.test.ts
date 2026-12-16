@@ -235,7 +235,7 @@ printf 0 > modules.trace
       await readFile(path.join(repaired, "lib/lean/Std.olean"), "utf-8"),
       "fixture"
     );
-    const handles = path.join(root, "runtime-handles.mts");
+    const handles = path.join(root, "runtime-handles.ts");
     await cp(new URL("support/runtime-handles.ts", import.meta.url), handles);
     await runCommand(process.execPath, [handles], options);
     await check("passed");

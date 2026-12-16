@@ -8,7 +8,7 @@
     "url": "git+https://github.com/ririnto/lean-plugin.git"
   },
   "bin": {
-    "lean-cli": "dist/cli.js"
+    "lean": "dist/cli.js"
   },
   "files": [
     "dist/cli.js",
@@ -33,6 +33,14 @@
   "dependencies": {
     "lean-plugin-runtime": "workspace:@lean-plugin/runtime@*",
     "zod": "catalog:"
+  },
+  "peerDependencies": {
+    "@lean-plugin/mcp": "^4.38.0-2026.12.16.3"
+  },
+  "peerDependenciesMeta": {
+    "@lean-plugin/mcp": {
+      "optional": true
+    }
   },
   "engines": {
     "node": ">=24"

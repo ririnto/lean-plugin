@@ -31,7 +31,7 @@ concurrency:
 
 jobs:
   runtime-build:
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'ririnto/lean-plugin' && inputs.checked_run == ''
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'ririnto/lean-plugin' && github.ref == 'refs/heads/main' && inputs.checked_run == ''
     uses: ./.github/workflows/check.yaml
     with:
       runtime_version: ${{ inputs.runtime_version }}
@@ -41,7 +41,7 @@ jobs:
     outputs:
       subjects: ${{ steps.archives.outputs.subjects }}
     if: >-
-      !cancelled() && github.event_name == 'workflow_dispatch' && github.repository == 'ririnto/lean-plugin' && github.ref == 'refs/heads/main' && (needs.runtime-build.result == 'success' ||
+      !cancelled() && github.event_name == 'workflow_dispatch' && github.repository == 'ririnto/lean-plugin' && github.ref == 'refs/heads/main' && !inputs.publish_runtime && ((inputs.checked_run == '' && needs.runtime-build.result == 'success') ||
         (inputs.checked_run != '' && needs.runtime-build.result == 'skipped'))
     runs-on: ubuntu-24.04
     timeout-minutes: 300
@@ -65,14 +65,8 @@ jobs:
           node-version: "24.24.0"
           package-manager-cache: false
       - uses: oven-sh/setup-bun@v2.2.0
-        if: ${{ !inputs.publish_runtime }}
         with:
           bun-version-file: package.json
-      - uses: pnpm/action-setup@v6
-        if: inputs.publish_runtime
-        with:
-          version: "12.28.0"
-          cache: false
       - name: Require successful builds of the exact main commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -85,7 +79,6 @@ jobs:
           path: ${{ runner.temp }}/runtimes
           digest-mismatch: error
       - uses: actions/download-artifact@v8.0.2
-        if: ${{ !inputs.publish_runtime }}
         with:
           name: lean-plugin-clients
           github-token: ${{ github.token }}
@@ -93,7 +86,6 @@ jobs:
           path: ${{ runner.temp }}/clients
           digest-mismatch: error
       - name: Compare tested clients with a clean pack from main
-        if: ${{ !inputs.publish_runtime }}
         run: |-
           bun install --frozen-lockfile --ignore-scripts
           bun scripts/pack-main.ts "$RUNNER_TEMP/reference-mcp.tgz" "$RUNNER_TEMP/reference-cli.tgz"
@@ -102,17 +94,12 @@ jobs:
       - name: Verify runtime archives and publication metadata
         id: archives
         env:
-          PUBLISH_RUNTIME: ${{ inputs.publish_runtime }}
+          PUBLISH_RUNTIME: "false"
           GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/runtime-release.ts prepare
       - uses: actions/attest@v4
         with:
           subject-path: ${{ runner.temp }}/runtimes/runtime-*/*.tgz
-      - name: Publish missing runtimes and verify the complete set
-        if: inputs.publish_runtime
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node .github/scripts/runtime-release.ts publish
 
   sign:
     needs: runtime
@@ -208,6 +195,7 @@ jobs:
           persist-credentials: false
       - &builds
         name: Require four platform checks and select the Linux upload
+        if: github.event_name == 'push'
         id: builds
         shell: sh
         env:
@@ -221,6 +209,7 @@ jobs:
             -f .github/scripts/release-artifacts.jq "$RUNNER_TEMP/builds.json" >> "$GITHUB_OUTPUT"
       - &download
         name: Download the selected artifact by immutable ID
+        if: github.event_name == 'push'
         uses: actions/download-artifact@v8.0.2
         with:
           artifact-ids: ${{ steps.builds.outputs.id }}
@@ -229,6 +218,7 @@ jobs:
           path: ${{ runner.temp }}/tested
       - &extract
         name: Require all three tested client tarballs
+        if: github.event_name == 'push'
         shell: sh
         env:
           DIGEST: ${{ steps.builds.outputs.digest }}
@@ -261,19 +251,31 @@ jobs:
           cmp "$RUNNER_TEMP/reference-plugin.tgz" lean-plugin.tgz
 
   publish:
-    needs: [release, check, preflight]
+    needs: [runtime-build, release, check, preflight]
+    if: >-
+      !cancelled() && github.repository == 'ririnto/lean-plugin' && ((github.event_name == 'push' && needs.release.result == 'success' &&
+        needs.check.result == 'success' && needs.preflight.result == 'success') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_runtime &&
+        ((inputs.checked_run == '' && needs.runtime-build.result == 'success') ||
+         (inputs.checked_run != '' && needs.runtime-build.result == 'skipped'))))
     runs-on: ubuntu-24.04
-    timeout-minutes: 135
+    timeout-minutes: 300
     permissions:
       actions: read
+      attestations: write
       contents: read
       id-token: write
+    defaults:
+      run:
+        shell: sh
     env:
+      RUNTIME_VERSION: ${{ inputs.runtime_version }}
+      CHECKED_RUN: ${{ inputs.checked_run }}
       VERSION: ${{ needs.release.outputs.version }}
       LEAN_TAG: ${{ needs.release.outputs.lean_tag }}
-      CLI_TARBALL: ${{ needs.release.outputs.plugin == 'true' && 'lean-plugin.tgz' || 'lean-plugin-cli.tgz' }}
       CLI_STEP: Publish the verified CLI tarball
       MCP_STEP: Publish the verified MCP tarball
+      ROOT_STEP: Publish the verified integrated tarball
     steps:
       - uses: actions/checkout@v6
         with:
@@ -282,8 +284,42 @@ jobs:
         with:
           node-version: "24.24.0"
           package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          version: "12.28.0"
+          cache: false
+      - name: Require the four successful platform jobs of the exact main commit
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/runtime-release.ts source
+      - uses: actions/download-artifact@v8.0.2
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          pattern: runtime-*
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.checked_run || github.run_id }}
+          path: ${{ runner.temp }}/runtimes
+          digest-mismatch: error
+      - name: Verify the complete runtime archives and publication metadata
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          PUBLISH_RUNTIME: "true"
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/runtime-release.ts prepare
+      - uses: actions/attest@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          subject-path: ${{ runner.temp }}/runtimes/runtime-*/*.tgz
+      - name: Publish missing runtimes and verify the complete set
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/runtime-release.ts publish
       - *builds
       - name: Check the preflight artifact identity
+        if: github.event_name == 'push'
         shell: sh
         env:
           EXPECTED_ID: ${{ needs.preflight.outputs.artifact }}
@@ -299,6 +335,7 @@ jobs:
       - *extract
       - &check-refs
         name: Check the release tag and current main commit
+        if: github.event_name == 'push'
         shell: sh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -310,6 +347,7 @@ jobs:
           test "$tag" = "$GITHUB_SHA"
           test "$main" = "$GITHUB_SHA"
       - name: Check the publisher and previous attempts
+        if: github.event_name == 'push'
         shell: sh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -324,55 +362,61 @@ jobs:
             [.[].workflow_runs[] | select(.display_title == $title) | .id | tostring] == [$id]
           ' "$RUNNER_TEMP/runs.json"
           jq -es 'map(select(has("jobs"))) | select(length > 0)' "$RUNNER_TEMP/builds.json" > "$RUNNER_TEMP/jobs.json"
-      - name: Confirm the standalone CLI and MCP packages are published
-        if: needs.release.outputs.plugin == 'true'
-        shell: sh
-        run: |-
-          tar -xOzf lean-plugin.tgz package/package.json > "$RUNNER_TEMP/lean-plugin.json"
-          for client in cli mcp; do
-            tar -xOzf "lean-plugin-$client.tgz" package/package.json > "$RUNNER_TEMP/client.json"
-            spec=$(jq -er --slurpfile root "$RUNNER_TEMP/lean-plugin.json" '
-              select($root[0].dependencies[.name] == .version) | "\(.name)@\(.version)"
-            ' "$RUNNER_TEMP/client.json")
-            npm view "$spec" name version exports bin dependencies --json --prefer-online \
-              --fetch-retries=0 --registry=https://registry.npmjs.org > "$RUNNER_TEMP/published.json"
-            jq -es '(.[0] | {name,version,exports,bin,dependencies}) == .[1]' "$RUNNER_TEMP/client.json" "$RUNNER_TEMP/published.json"
-          done
-      - name: Check the tested CLI package and registry
-        id: plan-cli
-        if: (needs.release.outputs.cli == 'true' || needs.release.outputs.plugin == 'true')
-        shell: sh
+      - name: Verify the unchanged public CLI dependency
+        id: dependency-cli
+        if: needs.release.outputs.plugin == 'true' && needs.release.outputs.cli != 'true'
         env:
-          TARBALL: ${{ env.CLI_TARBALL }}
+          TARBALL: lean-plugin-cli.tgz
+        run: node .github/scripts/npm-release.ts verify-dependency
+      - name: Verify the unchanged public MCP dependency
+        id: dependency-mcp
+        if: needs.release.outputs.plugin == 'true' && needs.release.outputs.mcp != 'true'
+        env:
+          TARBALL: lean-plugin-mcp.tgz
+        run: node .github/scripts/npm-release.ts verify-dependency
+      - name: Check the tested CLI archive and registry
+        id: plan-cli
+        if: needs.release.outputs.cli == 'true'
+        env:
+          TARBALL: lean-plugin-cli.tgz
           SUBMIT_STEP: ${{ env.CLI_STEP }}
         run: node .github/scripts/npm-release.ts plan < "$RUNNER_TEMP/jobs.json" >> "$GITHUB_OUTPUT"
-      - name: Check the tested MCP package and registry
+      - name: Check the tested MCP archive and registry
         id: plan-mcp
         if: needs.release.outputs.mcp == 'true'
-        shell: sh
         env:
           TARBALL: lean-plugin-mcp.tgz
           SUBMIT_STEP: ${{ env.MCP_STEP }}
         run: node .github/scripts/npm-release.ts plan < "$RUNNER_TEMP/jobs.json" >> "$GITHUB_OUTPUT"
+      - name: Check the tested integrated archive and registry
+        id: plan-root
+        if: needs.release.outputs.plugin == 'true'
+        env:
+          TARBALL: lean-plugin.tgz
+          SUBMIT_STEP: ${{ env.ROOT_STEP }}
+        run: node .github/scripts/npm-release.ts plan < "$RUNNER_TEMP/jobs.json" >> "$GITHUB_OUTPUT"
+      - name: Recheck the CLI version before publishing
+        if: needs.release.outputs.cli == 'true' && steps.plan-cli.outputs.attempt == github.run_attempt
+        env:
+          TARBALL: lean-plugin-cli.tgz
+          PREVIOUS_TAGS: ${{ steps.plan-cli.outputs.previous }}
+        run: node .github/scripts/npm-release.ts recheck
       - *check-refs
       - name: ${{ env.CLI_STEP }}
-        if: (needs.release.outputs.cli == 'true' || needs.release.outputs.plugin == 'true') && steps.plan-cli.outputs.attempt == github.run_attempt
-        shell: sh
+        if: needs.release.outputs.cli == 'true' && steps.plan-cli.outputs.attempt == github.run_attempt
         run: |-
-          npm publish "./$CLI_TARBALL" --tag "$LEAN_TAG" --access public \
+          npm publish ./lean-plugin-cli.tgz --tag "$LEAN_TAG" --access public \
             --provenance --ignore-scripts --fetch-retries=0 --registry=https://registry.npmjs.org
       - name: Verify public CLI bytes, package metadata and provenance
         id: verify-cli
-        if: (needs.release.outputs.cli == 'true' || needs.release.outputs.plugin == 'true')
-        shell: sh
+        if: needs.release.outputs.cli == 'true'
         env:
-          TARBALL: ${{ env.CLI_TARBALL }}
+          TARBALL: lean-plugin-cli.tgz
           PREVIOUS_TAGS: ${{ steps.plan-cli.outputs.previous }}
           SUBMIT_ATTEMPT: ${{ steps.plan-cli.outputs.attempt }}
         run: node .github/scripts/npm-release.ts verify
       - name: Recheck the MCP version before publishing
         if: needs.release.outputs.mcp == 'true' && steps.plan-mcp.outputs.attempt == github.run_attempt
-        shell: sh
         env:
           TARBALL: lean-plugin-mcp.tgz
           PREVIOUS_TAGS: ${{ steps.plan-mcp.outputs.previous }}
@@ -380,14 +424,12 @@ jobs:
       - *check-refs
       - name: ${{ env.MCP_STEP }}
         if: needs.release.outputs.mcp == 'true' && steps.plan-mcp.outputs.attempt == github.run_attempt
-        shell: sh
         run: |-
           npm publish ./lean-plugin-mcp.tgz --tag "$LEAN_TAG" --access public \
             --provenance --ignore-scripts --fetch-retries=0 --registry=https://registry.npmjs.org
       - name: Verify public MCP bytes, package metadata and provenance
         id: verify-mcp
         if: needs.release.outputs.mcp == 'true'
-        shell: sh
         env:
           TARBALL: lean-plugin-mcp.tgz
           PREVIOUS_TAGS: ${{ steps.plan-mcp.outputs.previous }}
@@ -395,17 +437,55 @@ jobs:
         run: node .github/scripts/npm-release.ts verify
       - *check-refs
       - name: Confirm the Lean tag and promote CLI to latest
-        if: (needs.release.outputs.cli == 'true' || needs.release.outputs.plugin == 'true')
-        shell: sh
+        if: needs.release.outputs.cli == 'true' && steps.verify-cli.outcome == 'success'
         env:
-          TARBALL: ${{ env.CLI_TARBALL }}
+          TARBALL: lean-plugin-cli.tgz
           VERIFIED_TAGS: ${{ steps.verify-cli.outputs.tags }}
         run: node .github/scripts/npm-release.ts promote
       - *check-refs
       - name: Confirm the Lean tag and promote MCP to latest
-        if: needs.release.outputs.mcp == 'true'
-        shell: sh
+        if: needs.release.outputs.mcp == 'true' && steps.verify-mcp.outcome == 'success'
         env:
           TARBALL: lean-plugin-mcp.tgz
           VERIFIED_TAGS: ${{ steps.verify-mcp.outputs.tags }}
+        run: node .github/scripts/npm-release.ts promote
+      - name: Recheck the integrated version before publishing
+        if: needs.release.outputs.plugin == 'true' && steps.plan-root.outputs.attempt == github.run_attempt
+        env:
+          TARBALL: lean-plugin.tgz
+          PREVIOUS_TAGS: ${{ steps.plan-root.outputs.previous }}
+        run: node .github/scripts/npm-release.ts recheck
+      - *check-refs
+      - name: Require verified scoped dependencies before root submission
+        id: root-ready
+        if: needs.release.outputs.plugin == 'true'
+        env: &root-dependencies
+          TARBALL: lean-plugin.tgz
+          CLI_VERIFIED: ${{ steps.verify-cli.outcome == 'success' || steps.dependency-cli.outcome == 'success' }}
+          MCP_VERIFIED: ${{ steps.verify-mcp.outcome == 'success' || steps.dependency-mcp.outcome == 'success' }}
+        run: node .github/scripts/npm-release.ts require-root-dependencies
+      - name: ${{ env.ROOT_STEP }}
+        if: needs.release.outputs.plugin == 'true' && steps.root-ready.outcome == 'success' && steps.plan-root.outputs.attempt == github.run_attempt
+        run: |-
+          npm publish ./lean-plugin.tgz --tag "$LEAN_TAG" --access public \
+            --provenance --ignore-scripts --fetch-retries=0 --registry=https://registry.npmjs.org
+      - name: Verify public integrated package bytes, metadata and provenance
+        id: verify-root
+        if: needs.release.outputs.plugin == 'true' && steps.root-ready.outcome == 'success'
+        env:
+          TARBALL: lean-plugin.tgz
+          PREVIOUS_TAGS: ${{ steps.plan-root.outputs.previous }}
+          SUBMIT_ATTEMPT: ${{ steps.plan-root.outputs.attempt }}
+        run: node .github/scripts/npm-release.ts verify
+      - *check-refs
+      - name: Require verified scoped dependencies before root promotion
+        id: root-promotable
+        if: needs.release.outputs.plugin == 'true' && steps.verify-root.outcome == 'success'
+        env: *root-dependencies
+        run: node .github/scripts/npm-release.ts require-root-dependencies
+      - name: Confirm the Lean tag and promote the integrated package to latest
+        if: needs.release.outputs.plugin == 'true' && steps.root-promotable.outcome == 'success'
+        env:
+          TARBALL: lean-plugin.tgz
+          VERIFIED_TAGS: ${{ steps.verify-root.outputs.tags }}
         run: node .github/scripts/npm-release.ts promote

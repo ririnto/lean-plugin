@@ -91,15 +91,15 @@ await test("a tag selects only clients with that release version", () => {
       .slice(leanBaseVersion.length + 1)
       .replace(/\.(?=\d+$)/u, "-");
     assert.equal(
-      plan(tag),
-      `version=${version}\nlean_tag=lean-${leanBaseVersion}\ncli=${version === cli.version}\nmcp=${version === mcp.version}\nplugin=false\n`
+      plan(tag, "", "true"),
+      `version=${version}\nlean_tag=lean-${leanBaseVersion}\ncli=${version === cli.version}\nmcp=${version === mcp.version}\nplugin=${version === plugin.version}\n`
     );
     assert.throws(() => plan(tag, tag), /must be newer/u);
   }
   assert.throws(() => plan("2000.1.1-1"), /No client version matches/u);
 });
 
-await test("lean-plugin needs explicit trusted publishing and a separate version", () => {
+await test("lean-plugin needs explicit trusted publishing even when the scoped clients share its tag", () => {
   const tag = plugin.version
     .slice(leanBaseVersion.length + 1)
     .replace(/\.(?=\d+$)/u, "-");
@@ -108,7 +108,7 @@ await test("lean-plugin needs explicit trusted publishing and a separate version
   }
   assert.equal(
     plan(tag, "", "true"),
-    `version=${plugin.version}\nlean_tag=lean-${leanBaseVersion}\ncli=false\nmcp=false\nplugin=true\n`
+    `version=${plugin.version}\nlean_tag=lean-${leanBaseVersion}\ncli=${plugin.version === cli.version}\nmcp=${plugin.version === mcp.version}\nplugin=true\n`
   );
   assert.throws(() => plan(tag, tag, "true"), /must be newer/u);
 });
