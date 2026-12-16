@@ -250,6 +250,7 @@ export const checkCli = async () => {
         LEAN: command,
         LEAN_SYSROOT: root,
         LAKE: command,
+        LEAN_PLUGIN_PROJECT: project,
         LEAN_PATH: root
       },
       encoding: "utf-8",
@@ -258,6 +259,10 @@ export const checkCli = async () => {
   assert.ok(native("--version").includes(leanVersion));
   assert.ok(native("lake", "--version").includes(leanVersion));
   assert.match(native(path.join(project, "Example.lean")), /3/u);
+  assert.equal(
+    native("lake", "--dir", project, "env", "printenv", "LEAN_PLUGIN_PROJECT"),
+    project
+  );
   const prefix = native("--print-prefix");
   assert.equal(
     native("lake", "--dir", project, "env", "lean", "--print-prefix"),

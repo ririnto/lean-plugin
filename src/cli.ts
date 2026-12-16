@@ -28,7 +28,17 @@ const main = async (signal: AbortSignal) => {
     }
     const env = Object.fromEntries(
       Object.entries(process.env).filter(
-        ([key]) => !/^(?:LEAN|LAKE)(?:_|$)/u.test(key)
+        ([key]) =>
+          ![
+            "LEAN",
+            "LAKE",
+            "LEAN_PATH",
+            "LEAN_SRC_PATH",
+            "LAKE_HOME",
+            "LEAN_AR",
+            "LEAN_CC",
+            "LEAN_GITHASH"
+          ].includes(key)
       )
     );
     const command = kind === "lake" ? runtime.lake : runtime.lean;

@@ -19,14 +19,15 @@ permissions and can modify the project. They use the bundled toolchain
 and share its local cache. The CLI passes arguments after `lake` to Lake.
 
 ```sh
-pnpm exec lean Example.lean
+project=/absolute/path/to/project
+pnpm exec lean "$project/Example.lean"
 pnpm exec lean lake --dir "$project" check
 pnpm exec lean lake --dir "$project" env lean --print-prefix
 ```
 
 ## Check a project in isolation
 
-Set `project` to the absolute path of an approved Lake project.
+Use the absolute path of an approved Lake project.
 Prepare a regular `lake-manifest.json` and any project dependencies first.
 Pass a project-relative file to `diagnostics`.
 
