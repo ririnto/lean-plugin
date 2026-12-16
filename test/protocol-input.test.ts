@@ -2,13 +2,26 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtempDisposable, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { constants, tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 
+import {
+  CLIENT_CAPABILITIES_META_KEY,
+  CLIENT_INFO_META_KEY,
+  deserializeMessage,
+  isCallToolResult,
+  isSpecType,
+  PROTOCOL_VERSION_META_KEY,
+  serializeMessage,
+  SERVER_INFO_META_KEY,
+  SUBSCRIPTION_ID_META_KEY
+} from "@modelcontextprotocol/client";
+import type { JSONRPCMessage } from "@modelcontextprotocol/client";
 import { z } from "zod/v4";
 
+import metadata from "../package.json" with { type: "json" };
 import { finishAll, installPackage } from "./support/install.ts";
 import { sandboxSkip } from "./support/sandbox.ts";
 import { writeToolchain } from "./support/staging.ts";
@@ -29,17 +42,30 @@ type Request = (
   params: Record<string, unknown>
 ) => Promise<z.infer<typeof response>>;
 
+interface Stdio {
+  send: (method: string, params: Record<string, unknown>) => number;
+  read: () => Promise<JSONRPCMessage | null>;
+  terminate: () => void;
+}
+
 const withServer = async (
   executable: string,
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
-  run: (request: Request) => Promise<void>
+  run: (request: Request, stdio: Stdio) => Promise<void>,
+  {
+    mode = "legacy",
+    preload
+  }: { mode?: "legacy" | "modern"; preload?: string } = {}
 ) => {
-  const server = spawn(process.execPath, [executable], {
+  const args =
+    preload === undefined ? [executable] : ["--import", preload, executable];
+  const server = spawn(process.execPath, args, {
     env: { ...env, LEAN_PLUGIN_TRACE: "1" },
+    killSignal: "SIGKILL",
     signal
   });
-  const closed = once(server, "close");
+  const closed = Promise.allSettled([once(server, "close")]);
   const reader = createInterface({ input: server.stdout });
   const lines = reader[Symbol.asyncIterator]();
   let trace = "";
@@ -47,33 +73,50 @@ const withServer = async (
     trace += chunk.toString();
   });
   let id = 0;
-  const request: Request = async (method, params) => {
+  const send: Stdio["send"] = (method, params) => {
     id += 1;
     server.stdin.write(
-      `${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`
+      serializeMessage({ jsonrpc: "2.0", id, method, params })
     );
+    return id;
+  };
+  const read = async () => {
     const line = await lines.next();
-    assert.equal(line.done, false);
-    assert.ok(typeof line.value === "string");
-    const reply = response.parse(JSON.parse(line.value));
-    assert.equal(reply.id, id);
+    return line.done === true ? null : deserializeMessage(line.value);
+  };
+  const request: Request = async (method, params) => {
+    const requestId = send(method, params);
+    const reply = response.parse(await read());
+    assert.equal(reply.id, requestId);
     return reply;
   };
+  let expectedExitCode = 0;
+  const terminate = () => {
+    assert.ok(server.kill("SIGTERM"));
+    expectedExitCode = 128 + constants.signals.SIGTERM;
+  };
   try {
-    const initialized = await request("initialize", {
-      protocolVersion: "2025-11-25",
-      capabilities: {},
-      clientInfo: { name: "lean-plugin-protocol-test", version: "0.0.0" }
-    });
-    assert.equal(initialized.error, undefined);
-    server.stdin.write(
-      '{"jsonrpc":"2.0","method":"notifications/initialized"}\n'
-    );
-    await run(request);
+    if (mode === "legacy") {
+      const initialized = await request("initialize", {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "lean-plugin-protocol-test", version: "0.0.0" }
+      });
+      assert.equal(initialized.error, undefined);
+      server.stdin.write(
+        serializeMessage({
+          jsonrpc: "2.0",
+          method: "notifications/initialized"
+        })
+      );
+    }
+    await run(request, { send, read, terminate });
   } finally {
     server.stdin.end();
     reader.close();
-    await closed;
+    const [exit] = await closed;
+    assert.ok(exit.status === "fulfilled", trace);
+    assert.deepEqual(exit.value, [expectedExitCode, null], trace);
   }
   return trace;
 };
@@ -143,8 +186,160 @@ const verifyWithoutArguments = async (request: Request) => {
   assert.deepEqual(ping.result, {});
 };
 
+const modernVersion = "2026-07-28";
+const modernEnvelope = {
+  [PROTOCOL_VERSION_META_KEY]: modernVersion,
+  [CLIENT_CAPABILITIES_META_KEY]: {},
+  [CLIENT_INFO_META_KEY]: {
+    name: "lean-plugin-protocol-test",
+    version: "0.0.0"
+  }
+};
+const complete = z.object({
+  resultType: z.literal("complete"),
+  _meta: z.object({
+    [SERVER_INFO_META_KEY]: z.object({
+      name: z.literal(metadata.name),
+      version: z.literal(metadata.version)
+    })
+  })
+});
+
+const listen = async ({ send, read }: Pick<Stdio, "send" | "read">) => {
+  const id = send("subscriptions/listen", {
+    _meta: modernEnvelope,
+    notifications: { toolsListChanged: true }
+  });
+  assert.deepEqual(await read(), {
+    jsonrpc: "2.0",
+    method: "notifications/subscriptions/acknowledged",
+    params: {
+      _meta: { [SUBSCRIPTION_ID_META_KEY]: id },
+      notifications: { toolsListChanged: true }
+    }
+  });
+  return id;
+};
+
+const verifyModern = async (
+  request: Request,
+  { send, read, terminate }: Stdio
+) => {
+  const unsupported = await request("tools/list", {
+    _meta: { ...modernEnvelope, [PROTOCOL_VERSION_META_KEY]: "2099-01-01" }
+  });
+  assert.equal(unsupported.error?.code, -32_022);
+  const modern: Request = async (method, params) => {
+    const reply = await request(method, { ...params, _meta: modernEnvelope });
+    assert.equal(reply.error, undefined);
+    complete.parse(reply.result);
+    return reply;
+  };
+  const discovered = await modern("server/discover", {});
+  assert.ok(isSpecType.DiscoverResult(discovered.result));
+  assert.ok(discovered.result.supportedVersions.includes(modernVersion));
+
+  const listed = await modern("tools/list", {});
+  assert.ok(isSpecType.ListToolsResult(listed.result));
+  assert.deepEqual(listed.result.tools.map(({ name }) => name).toSorted(), [
+    "lean_diagnostics",
+    "lean_open_verification",
+    "lean_verify"
+  ]);
+  const missing = await request("tools/list", {});
+  assert.equal(missing.error?.code, -32_602);
+  const malformed = await request("tools/list", {
+    _meta: { ...modernEnvelope, [PROTOCOL_VERSION_META_KEY]: 42 }
+  });
+  assert.equal(malformed.error?.code, -32_602);
+
+  const diagnostics = await modern("tools/call", {
+    name: "lean_diagnostics",
+    arguments: { file: "../Outside.lean" }
+  });
+  assert.ok(isCallToolResult(diagnostics.result));
+  assert.equal(diagnostics.result.isError, true);
+  assert.equal(
+    z.object({ status: z.string() }).parse(diagnostics.result.structuredContent)
+      .status,
+    "invalid_input"
+  );
+
+  const verification = await modern("tools/call", { name: "lean_verify" });
+  const unavailable = toolError.parse(verification.result);
+  assert.ok(isCallToolResult(verification.result));
+  const structured = verification.result.structuredContent;
+  assert.equal(
+    z.object({ status: z.string() }).parse(structured).status,
+    "unavailable"
+  );
+  assert.deepEqual(JSON.parse(unavailable.content[0].text), structured);
+
+  const opened = await modern("tools/call", { name: "lean_open_verification" });
+  assert.ok(isCallToolResult(opened.result));
+  assert.deepEqual(opened.result.structuredContent, {});
+  const uri = "ui://lean-plugin/verification";
+  const resource = await modern("resources/read", { uri });
+  assert.ok(isSpecType.ReadResourceResult(resource.result));
+  const [report] = resource.result.contents;
+  assert.equal(report.uri, uri);
+  assert.equal(report.mimeType, "text/html;profile=mcp-app");
+  assert.match(
+    z.object({ text: z.string() }).parse(report).text,
+    /<title>Lean verification<\/title>/u
+  );
+
+  const id = await listen({ send, read });
+  terminate();
+  const closed = await read();
+  assert.ok(
+    closed,
+    "The installed server closed stdout before completing the subscription."
+  );
+  const reply = response.parse(closed);
+  assert.equal(reply.id, id);
+  complete.parse(reply.result);
+  assert.ok(isSpecType.SubscriptionsListenResult(reply.result));
+  assert.equal(reply.result._meta[SUBSCRIPTION_ID_META_KEY], id);
+  assert.equal(await read(), null);
+};
+
+const blockSubscriptionWrite = async (
+  directory: string,
+  stage: "completion" | "flush"
+) => {
+  const preload = path.join(directory, `block-subscription-${stage}.mjs`);
+  await writeFile(
+    preload,
+    `const write = process.stdout.write.bind(process.stdout);
+const end = process.stdout.end.bind(process.stdout);
+let completionQueued = false;
+process.stdout.write = (chunk, ...args) => {
+  if (typeof chunk === "string" && chunk !== "" && JSON.parse(chunk).result?._meta?.[${JSON.stringify(SUBSCRIPTION_ID_META_KEY)}] !== undefined) {
+    if (${JSON.stringify(stage)} === "completion") {
+      process.stderr.write("Blocked subscription completion fixture.\\n");
+      return false;
+    }
+    completionQueued = true;
+    return true;
+  }
+  return write(chunk, ...args);
+};
+process.stdout.end = function (...args) {
+  if (completionQueued) {
+    process.stderr.write("Blocked subscription flush fixture.\\n");
+    setInterval(() => {}, 1000);
+    return this;
+  }
+  return end(...args);
+};
+`
+  );
+  return preload;
+};
+
 await test(
-  "the installed stdio server rejects malformed tool calls",
+  "the installed stdio server serves legacy and modern requests",
   {
     timeout: 60_000,
     skip:
@@ -200,5 +395,41 @@ await test(
       await withServer(executable, {}, context.signal, verifyWithoutArguments),
       ""
     );
+    await context.test(
+      "completes a modern subscription on server shutdown",
+      async (modern) => {
+        await withServer(executable, {}, modern.signal, verifyModern, {
+          mode: "modern"
+        });
+      }
+    );
+    await Array.fromAsync(["completion", "flush"] as const, async (stage) => {
+      await context.test(
+        `exits when the subscription ${stage} stalls`,
+        { timeout: 5000 },
+        async (modern) => {
+          const preload = await blockSubscriptionWrite(consumer, stage);
+          const output = await withServer(
+            executable,
+            {},
+            modern.signal,
+            async (request, stdio) => {
+              const listed = await request("tools/list", {
+                _meta: modernEnvelope
+              });
+              complete.parse(listed.result);
+              await listen(stdio);
+              stdio.terminate();
+              assert.equal(await stdio.read(), null);
+            },
+            { mode: "modern", preload }
+          );
+          assert.ok(
+            output.includes(`Blocked subscription ${stage} fixture.\n`),
+            output
+          );
+        }
+      );
+    });
   }
 );
