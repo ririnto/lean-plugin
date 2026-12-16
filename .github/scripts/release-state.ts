@@ -2,10 +2,16 @@ import assert from "node:assert/strict";
 import timers from "node:timers/promises";
 
 import packageInfo from "../../package.json" with { type: "json" };
+import { cliVersion } from "../../scripts/cli-version.ts";
 import { assertNewer, releaseVersion } from "../../scripts/release-version.ts";
 import { leanBaseVersion } from "../../src/lean-version.ts";
 
 export const clients = ["@lean-plugin/cli", "@lean-plugin/mcp"] as const;
+export const clientVersion = (name: string) => {
+  assert.equal(packageInfo.name, "@lean-plugin/mcp");
+  assert.ok(clients.some((client) => client === name));
+  return name === packageInfo.name ? packageInfo.version : cliVersion;
+};
 export const repository = "https://github.com/ririnto/lean-plugin";
 export const registry = "https://registry.npmjs.org";
 const predicateType = "https://slsa.dev/provenance/v1";
@@ -332,7 +338,7 @@ export const checkProvenance = (
 ) => {
   assert.ok(clients.some((client) => client === name));
   const version =
-    source === "main" ? packageInfo.version : releaseVersion(tag).version;
+    source === "main" ? clientVersion(name) : releaseVersion(tag).version;
   const ref = source === "main" ? "refs/heads/main" : `refs/tags/${tag}`;
   const event = source === "main" ? "workflow_dispatch" : "push";
   const { statement, certificate } = verifiedProvenance(

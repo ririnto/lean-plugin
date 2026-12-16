@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import metadata from "../../package.json" with { type: "json" };
+import { releaseVersion } from "../../scripts/release-version.ts";
 import { runtimePackage, runtimeVersion } from "../../src/lean-version.ts";
-import { clients, record, repository } from "./release-state.ts";
+import { clients, clientVersion, record, repository } from "./release-state.ts";
 
 export const clientFilename = (name: string) =>
   `lean-plugin-${path.basename(name)}.tgz`;
@@ -24,7 +26,7 @@ export const inspectClient = (file: string) => {
   );
   assert.partialDeepStrictEqual(manifest, {
     name,
-    version: metadata.version,
+    version: clientVersion(name),
     repository: { type: "git", url: `git+${repository}.git` },
     type: "module",
     license: "MIT",
@@ -32,7 +34,7 @@ export const inspectClient = (file: string) => {
   });
   assert.deepEqual(
     manifest.bin,
-    mcp ? { "lean-mcp": "dist/server.js" } : { "lean-plugin": "dist/cli.js" }
+    mcp ? { "lean-mcp": "dist/server.js" } : { lean: "dist/cli.js" }
   );
   for (const key of [
     "scripts",
@@ -63,3 +65,16 @@ export const inspectClient = (file: string) => {
   }
   return { name, manifest };
 };
+
+if (import.meta.main) {
+  const { version, toolsTag } = releaseVersion(
+    process.argv[2],
+    readFileSync(0, "utf-8")
+  );
+  const cli = clientVersion("@lean-plugin/cli") === version;
+  const mcp = clientVersion("@lean-plugin/mcp") === version;
+  assert.ok(cli || mcp, "No client version matches the release tag");
+  console.log(
+    `version=${version}\nlean_tag=${toolsTag}\ncli=${cli}\nmcp=${mcp}`
+  );
+}
