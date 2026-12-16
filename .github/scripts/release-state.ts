@@ -34,11 +34,15 @@ export const tagWaitMs = 5 * 60_000;
 export const waitFor = async <T extends object | true>(
   description: string,
   read: () => Promise<T | string>,
-  timeoutMs = 20 * 60_000
+  timeoutMs = 20 * 60_000,
+  start = performance.now()
 ): Promise<T> => {
-  const start = performance.now();
   const deadline = start + timeoutMs;
   const elapsed = () => Math.floor((performance.now() - start) / 1000);
+  assert.ok(
+    performance.now() < deadline,
+    `Could not confirm ${description} after ${elapsed()}s. Reconcile npm before retrying.`
+  );
   const poll = async (previous?: string): Promise<T> => {
     const result = await read();
     const remaining = deadline - performance.now();

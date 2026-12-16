@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import childProcess, { execFileSync } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import {
@@ -219,8 +219,135 @@ export const runtimeArchive = async (
   return archive;
 };
 
+const installOptions = (target: RuntimePackage) => [
+  "--ignore-scripts",
+  ...("os" in target
+    ? [
+        `--os=${target.os}`,
+        `--cpu=${target.cpu}`,
+        ...(target.os === "linux" ? ["--libc=glibc"] : []),
+        "--include=optional"
+      ]
+    : ["--omit=optional"]),
+  "--no-audit",
+  "--no-fund",
+  `--registry=${registry}`
+];
+
+const installManifest = (target: RuntimePackage) => ({
+  ["os" in target ? "optionalDependencies" : "dependencies"]: {
+    [target.name]: runtimeVersion
+  }
+});
+
+const missingOptional = async (target: RuntimePackage, expected: string) => {
+  const response = await fetch(
+    `${registry}/${target.name.replace("/", "%2f")}`,
+    {
+      cache: "no-store",
+      headers: { accept: "application/json", "npm-command": "install" },
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000)
+    }
+  );
+  assert.equal(response.status, 200);
+  const metadata = record(await response.json());
+  assert.equal(metadata.name, target.name);
+  const versions = record(metadata.versions);
+  if (Object.hasOwn(versions, runtimeVersion)) {
+    checkVersion(versions[runtimeVersion], target, expected, "metadata");
+    return false;
+  }
+  const tags = Object.values(record(metadata["dist-tags"]));
+  assert.ok(
+    tags.length > 0 &&
+      tags.every(
+        (value) => typeof value === "string" && Object.hasOwn(versions, value)
+      )
+  );
+  return true;
+};
+
+const resolveLock = async (target: RuntimePackage, expected: string) => {
+  const { name } = target;
+  await using attempt = await mkdtempDisposable(
+    path.join(tmpdir(), "lean-resolve-")
+  );
+  const manifest = installManifest(target);
+  await writeFile(
+    path.join(attempt.path, "package.json"),
+    JSON.stringify(manifest)
+  );
+  const result = childProcess.spawnSync(
+    "npm",
+    [
+      "install",
+      "--package-lock-only",
+      "--prefer-online",
+      "--fetch-retries=0",
+      "--json",
+      ...installOptions(target)
+    ],
+    { cwd: attempt.path, encoding: "utf-8", timeout: 60_000 }
+  );
+  assert.ifError(result.error);
+  assert.equal(result.signal, null);
+  const entries = await readdir(attempt.path);
+  const files = entries.toSorted();
+  if (result.status !== 0) {
+    assert.deepEqual(files, ["package.json"]);
+    const failure = `npm failed to resolve ${name}@${runtimeVersion}`;
+    let error: Record<string, unknown>;
+    try {
+      error = record(record(JSON.parse(result.stdout)).error);
+    } catch {
+      throw new Error(failure);
+    }
+    assert.ok(
+      result.status === 1 &&
+        error.code === "ETARGET" &&
+        error.summary ===
+          `No matching version found for ${name}@${runtimeVersion}.`,
+      failure
+    );
+    return "npm returned ETARGET for the tested version";
+  }
+  assert.deepEqual(files, ["package-lock.json", "package.json"]);
+  const lock = await readFile(path.join(attempt.path, "package-lock.json"));
+  const packages = record(record(JSON.parse(lock.toString())).packages);
+  assert.partialDeepStrictEqual(packages[""], manifest);
+  const key = `node_modules/${name}`;
+  if ("os" in target && !Object.hasOwn(packages, key)) {
+    assert.deepEqual(Object.keys(packages), [""]);
+    assert.ok(
+      await missingOptional(target, expected),
+      `npm omitted the available platform ${name}`
+    );
+    return "platform version missing from npm install metadata";
+  }
+  assert.partialDeepStrictEqual(packages[key], {
+    version: runtimeVersion,
+    resolved: `${registry}/${name}/-/${path.basename(name)}-${runtimeVersion}.tgz`,
+    integrity: expected
+  });
+  return lock;
+};
+
+export const resolveRuntime = async (
+  target: RuntimePackage,
+  expected: string,
+  start: number
+) =>
+  await waitFor(
+    `${target.name}@${runtimeVersion} installation`,
+    async () => await resolveLock(target, expected),
+    undefined,
+    start
+  );
+
 const signedRuntime = async (target: RuntimePackage, expected?: string) => {
   const { name } = target;
+  const start = performance.now();
   const archive = await runtimeArchive(target, expected);
   await using directory = await mkdtempDisposable(
     path.join(tmpdir(), "lean-registry-")
@@ -249,29 +376,21 @@ const signedRuntime = async (target: RuntimePackage, expected?: string) => {
   await using auditDirectory = await mkdtempDisposable(
     path.join(tmpdir(), "lean-runtime-audit-")
   );
+  const direct = expected === undefined && !("os" in target);
   await writeFile(
     path.join(auditDirectory.path, "package.json"),
-    JSON.stringify(
-      "os" in target ? { optionalDependencies: { [name]: runtimeVersion } } : {}
-    )
+    JSON.stringify(direct ? {} : installManifest(target))
   );
+  if (expected !== undefined) {
+    const lock = await resolveRuntime(target, checked, start);
+    await writeFile(path.join(auditDirectory.path, "package-lock.json"), lock);
+  }
   execFileSync(
     "npm",
     [
-      "install",
-      ...("os" in target ? [] : [`${name}@${runtimeVersion}`]),
-      "--ignore-scripts",
-      ...("os" in target
-        ? [
-            `--os=${target.os}`,
-            `--cpu=${target.cpu}`,
-            ...(target.os === "linux" ? ["--libc=glibc"] : [])
-          ]
-        : []),
-      ...("os" in target ? ["--include=optional"] : ["--omit=optional"]),
-      "--no-audit",
-      "--no-fund",
-      `--registry=${registry}`
+      ...(expected === undefined ? ["install"] : ["ci", "--fetch-retries=0"]),
+      ...(direct ? [`${name}@${runtimeVersion}`] : []),
+      ...installOptions(target)
     ],
     { cwd: auditDirectory.path, stdio: "inherit" }
   );

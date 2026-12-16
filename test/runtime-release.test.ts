@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import childProcess, { execFileSync, spawnSync } from "node:child_process";
 import { hash } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtempDisposable, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -14,6 +15,7 @@ import {
   checkRun,
   checkRuntimeManifest,
   planRuntime,
+  resolveRuntime,
   runtimeArchive,
   runtimeState
 } from "../.github/scripts/runtime-release.ts";
@@ -477,6 +479,157 @@ const useClock = (context: TestContext) => {
     now += ms;
   });
 };
+
+const unavailable = (name: string, code = "ETARGET") => ({
+  status: 1,
+  signal: null,
+  stdout: JSON.stringify({
+    error: {
+      code,
+      summary: `No matching version found for ${name}@${runtimeVersion}.`
+    }
+  })
+});
+
+const writeLock = (cwd: string, name: string, entry?: unknown) => {
+  const root: unknown = JSON.parse(
+    readFileSync(path.join(cwd, "package.json"), "utf-8")
+  );
+  const packages = {
+    "": root,
+    ...(entry !== undefined && { [`node_modules/${name}`]: entry })
+  };
+  writeFileSync(
+    path.join(cwd, "package-lock.json"),
+    JSON.stringify({ lockfileVersion: 3, packages })
+  );
+  return { status: 0, signal: null, stdout: "{}" };
+};
+
+const locked = { version: runtimeVersion, resolved: tarball, integrity };
+
+await test("npm resolution uses fresh directories and the remaining archive deadline", async (context) => {
+  useClock(context);
+  const directories = new Set<string>();
+  const call = context.mock.method(
+    childProcess,
+    "spawnSync",
+    (cmd: string, args: string[], { cwd }: { cwd: string }) => {
+      assert.equal(cmd, "npm");
+      assert.equal(args[0], "install");
+      assert.ok(
+        args.includes("--package-lock-only") &&
+          args.includes("--prefer-online") &&
+          args.includes("--ignore-scripts") &&
+          args.includes("--fetch-retries=0")
+      );
+      assert.ok(!directories.has(cwd));
+      directories.add(cwd);
+      return directories.size === 2
+        ? writeLock(cwd, part.name, locked)
+        : unavailable(part.name);
+    }
+  );
+  await timers.setTimeout(980_000);
+  await resolveRuntime(part, integrity, 0);
+  assert.equal(performance.now(), 990_000);
+  assert.equal(call.mock.callCount(), 2);
+  await assert.rejects(resolveRuntime(part, integrity, 0), /1200s .*ETARGET/u);
+  assert.equal(performance.now(), 1_200_000);
+  await assert.rejects(resolveRuntime(part, integrity, 0), /1200s/u);
+  assert.equal(call.mock.callCount(), 23);
+  for (const cwd of directories) {
+    assert.ok(!existsSync(cwd));
+  }
+});
+
+await test("unrelated npm errors, partial locks and wrong resolved bytes are terminal", async (context) => {
+  useClock(context);
+  const attempts = [
+    () => unavailable(runtimePackage.name),
+    () => unavailable(part.name, "E401"),
+    () => unavailable(part.name, "EINTEGRITY"),
+    (cwd: string) => {
+      writeLock(cwd, part.name);
+      return unavailable(part.name);
+    },
+    (cwd: string) => writeLock(cwd, part.name),
+    (cwd: string) =>
+      writeLock(cwd, part.name, { ...locked, integrity: "wrong" }),
+    (cwd: string) =>
+      writeLock(cwd, part.name, { ...locked, version: "0.0.0-stage" }),
+    (cwd: string) => writeLock(cwd, part.name, { ...locked, resolved: exact })
+  ];
+  let index = 0;
+  context.mock.method(
+    childProcess,
+    "spawnSync",
+    (_cmd: string, _args: string[], { cwd }: { cwd: string }) => {
+      const attempt = attempts[index];
+      index += 1;
+      return attempt(cwd);
+    }
+  );
+  await Array.fromAsync(attempts, async () => {
+    await assert.rejects(resolveRuntime(part, integrity, 0));
+  });
+  assert.equal(index, attempts.length);
+  assert.equal(performance.now(), 0);
+});
+
+await test("a silent platform omission only waits for a confirmed missing install version", async (context) => {
+  useClock(context);
+  const [target] = leanPlatforms;
+  const { name } = target;
+  const resolved = `${registry}/${name}/-/${path.basename(name)}-${runtimeVersion}.tgz`;
+  const pending = {
+    ...stub,
+    name,
+    versions: { "0.0.0-stage": { name, version: "0.0.0-stage" } }
+  };
+  const current = {
+    name,
+    versions: {
+      [runtimeVersion]: {
+        name,
+        version: runtimeVersion,
+        dist: { integrity, tarball: resolved }
+      }
+    },
+    "dist-tags": releaseTags
+  };
+  let installable = false;
+  let lagging = true;
+  context.mock.method(globalThis, "fetch", (url: string, opts: RequestInit) => {
+    assert.equal(url, `${registry}/${name.replace("/", "%2f")}`);
+    assert.equal(opts.method ?? "GET", "GET");
+    assert.equal(opts.redirect, "error");
+    const headers = new Headers(opts.headers);
+    assert.equal(headers.get("accept"), "application/json");
+    assert.equal(headers.get("npm-command"), "install");
+    return Response.json(lagging ? pending : current);
+  });
+  const call = context.mock.method(
+    childProcess,
+    "spawnSync",
+    (_cmd: string, args: string[], { cwd }: { cwd: string }) => {
+      assert.ok(args.includes("--include=optional"));
+      const entry = installable ? { ...locked, resolved } : undefined;
+      installable = true;
+      return writeLock(cwd, name, entry);
+    }
+  );
+  await resolveRuntime(target, integrity, 0);
+  assert.equal(performance.now(), 10_000);
+  lagging = false;
+  installable = false;
+  await assert.rejects(
+    resolveRuntime(target, integrity, 0),
+    /omitted the available platform/u
+  );
+  assert.equal(call.mock.callCount(), 3);
+  assert.equal(performance.now(), 10_000);
+});
 
 await test("a published runtime waits for the version, provenance and tarball without resubmitting", async (context) => {
   useClock(context);
