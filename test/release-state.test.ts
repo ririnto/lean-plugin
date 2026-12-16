@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { TestContext } from "node:test";
 import { test } from "node:test";
 import timers from "node:timers/promises";
 
@@ -7,6 +8,7 @@ import {
   checkProvenance,
   checkRegistry,
   submissionAttempt,
+  tagWaitMs,
   waitFor
 } from "../.github/scripts/release-state.ts";
 import packageInfo from "../package.json" with { type: "json" };
@@ -324,6 +326,63 @@ const ready = () =>
   });
 const missing = () => new Response(null, { status: 404 });
 
+const useClock = (context: TestContext) => {
+  let now = 0;
+  context.mock.method(performance, "now", () => now);
+  context.mock.method(timers, "setTimeout", (ms: number) => {
+    now += ms;
+  });
+};
+
+await test("client artifacts can take 977 seconds to become available", async (context) => {
+  useClock(context);
+  const messages: string[] = [];
+  context.mock.method(console, "error", (message: string) =>
+    messages.push(message)
+  );
+  context.mock.method(globalThis, "fetch", (endpoint: string) => {
+    if (endpoint === tarball) {
+      return performance.now() < 900_000 ? missing() : new Response(bytes);
+    }
+    assert.equal(endpoint, url);
+    return performance.now() < 977_000 ? missing() : ready();
+  });
+  await waitFor(
+    name,
+    async () => await checkArtifacts(version, metadata, tarball, bytes, name)
+  );
+  assert.equal(performance.now(), 980_000);
+  assert.equal(messages.length, 2);
+  assert.match(messages[0], /tarball returned 404/u);
+  assert.match(messages[1], /provenance returned 404/u);
+});
+
+const slowRead = async () => {
+  await timers.setTimeout(2000);
+  return "version returned 404";
+};
+
+await test("deadlines include time spent reading and keep tag waits short", async (context) => {
+  useClock(context);
+  await assert.rejects(
+    waitFor(name, slowRead),
+    /1200s .*version returned 404/u
+  );
+  assert.equal(performance.now(), 1_200_000);
+  await assert.rejects(
+    waitFor(name, slowRead, tagWaitMs),
+    /300s .*version returned 404/u
+  );
+  assert.equal(performance.now(), 1_500_000);
+  await assert.rejects(
+    waitFor(name, async () => {
+      await timers.setTimeout(1_201_000);
+      return true as const;
+    }),
+    /1201s .*read exceeded deadline/u
+  );
+});
+
 await test("verification waits for the exact provenance bundle after the tarball", async (context) => {
   const cases = [
     ["available", [ready()], true],
@@ -363,7 +422,7 @@ await test("verification waits for the exact provenance bundle after the tarball
   await Promise.all(
     cases.map(async ([label, responses, available]) => {
       await context.test(label, async (subtest) => {
-        const pause = subtest.mock.method(timers, "setTimeout", async () => {});
+        useClock(subtest);
         let reads = 0;
         subtest.mock.method(
           globalThis,
@@ -384,17 +443,16 @@ await test("verification waits for the exact provenance bundle after the tarball
           name,
           async () =>
             await checkArtifacts(version, metadata, tarball, bytes, name),
-          2
+          20_000
         );
         if (available) {
           assert.ok(await result);
         } else if (responses.length === 2) {
-          await assert.rejects(result, /Reconcile npm/u);
+          await assert.rejects(result, /20s .*provenance returned 404/u);
         } else {
           await assert.rejects(result);
         }
         assert.equal(reads, responses.length);
-        assert.equal(pause.mock.callCount(), responses.length - 1);
       });
     })
   );

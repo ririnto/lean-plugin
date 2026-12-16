@@ -7,8 +7,7 @@ import {
   mkdtempDisposable,
   readdir,
   readFile,
-  stat,
-  writeFile
+  stat
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -29,13 +28,18 @@ import {
   runtimeVersion
 } from "../../src/lean-version.ts";
 import { clientFilename, inspectClient } from "./client-package.ts";
+import { installForAudit } from "./npm-install.ts";
 import { checkPayloadSize } from "./npm-payload.ts";
 import {
   clients,
   get,
+  provenanceStatement,
+  provenanceUrl,
+  readProvenance,
   record,
   registry,
   repository,
+  tagWaitMs,
   verifiedProvenance,
   waitFor
 } from "./release-state.ts";
@@ -127,48 +131,157 @@ const inspectArchive = (archive: string, target: RuntimePackage) => {
   return manifest.length;
 };
 
-const signedRuntime = async (target: RuntimePackage, expected?: string) => {
+const checkVersion = (
+  value: unknown,
+  target: RuntimePackage,
+  expected?: string,
+  source: "version" | "metadata" = "version"
+) => {
   const { name } = target;
-  const response = await get(`${registry}/${name}/${runtimeVersion}`);
-  if (response.status === 404) {
-    return false;
+  const published = record(value);
+  if (source === "version") {
+    checkRuntimeManifest(published, target);
+  } else {
+    assert.ok(published.name === undefined || published.name === name);
+    assert.ok(
+      published.version === undefined || published.version === runtimeVersion
+    );
   }
-  assert.equal(response.status, 200);
-  const published = record(await response.json());
-  checkRuntimeManifest(published, target);
   const dist = record(published.dist);
   const url = `${registry}/${name}/-/${path.basename(name)}-${runtimeVersion}.tgz`;
-  assert.equal(dist.tarball, url);
-  if (dist.attestations === undefined) {
-    return false;
+  if (source === "version" || dist.tarball !== undefined) {
+    assert.equal(dist.tarball, url);
   }
-  assert.partialDeepStrictEqual(dist.attestations, {
-    url: `${registry}/-/npm/v1/attestations/${name.replace("/", "%2f")}@${runtimeVersion}`,
-    provenance: { predicateType: "https://slsa.dev/provenance/v1" }
-  });
   if (expected !== undefined) {
-    assert.equal(
-      dist.integrity,
-      expected,
+    assert.ok(
+      dist.integrity === expected,
       `Existing ${name}@${runtimeVersion} differs from the tested archive`
     );
   }
+  const provenance =
+    dist.attestations === undefined
+      ? undefined
+      : provenanceUrl(name, runtimeVersion, dist.attestations);
+  return { dist, url, provenance };
+};
+
+export const runtimeArchive = async (
+  target: RuntimePackage,
+  expected?: string
+) => {
+  const read = async () => {
+    const response = await get(`${registry}/${target.name}/${runtimeVersion}`);
+    if (response.status === 404) {
+      return "version returned 404";
+    }
+    assert.equal(response.status, 200);
+    const { dist, url, provenance } = checkVersion(
+      await response.json(),
+      target,
+      expected
+    );
+    if (provenance === undefined) {
+      return "missing provenance metadata";
+    }
+    if (expected !== undefined) {
+      const proof = await readProvenance(provenance);
+      if (typeof proof === "string") {
+        return proof;
+      }
+      const digest = digestHex(expected);
+      const statement = provenanceStatement(
+        proof,
+        target.name,
+        runtimeVersion,
+        digest
+      );
+      checkRuntimeSource(statement);
+    }
+    const archive = await fetch(url, {
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(300_000)
+    });
+    if (archive.status === 404) {
+      await archive.body?.cancel();
+      return "tarball returned 404";
+    }
+    assert.equal(archive.status, 200);
+    assert.ok(archive.body);
+    return { body: archive.body, integrity: dist.integrity };
+  };
+  const label = `${target.name}@${runtimeVersion}`;
+  if (expected !== undefined) {
+    return await waitFor(label, read);
+  }
+  const archive = await read();
+  assert.ok(typeof archive !== "string", `Missing signed ${label}`);
+  return archive;
+};
+
+const missingOptional = async (target: RuntimePackage, expected: string) => {
+  const response = await fetch(
+    `${registry}/${target.name.replace("/", "%2f")}`,
+    {
+      cache: "no-store",
+      headers: { accept: "application/json", "npm-command": "install" },
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000)
+    }
+  );
+  assert.equal(response.status, 200);
+  const metadata = record(await response.json());
+  if (!runtimeState(metadata, target).exists) {
+    return true;
+  }
+  checkVersion(
+    record(metadata.versions)[runtimeVersion],
+    target,
+    expected,
+    "metadata"
+  );
+  return false;
+};
+
+export const installRuntime = async (
+  cwd: string,
+  target: RuntimePackage,
+  expected: string,
+  start: number | undefined
+) => {
+  await installForAudit(
+    cwd,
+    {
+      name: target.name,
+      version: runtimeVersion,
+      integrity: expected,
+      ...("os" in target
+        ? {
+            options: [
+              `--os=${target.os}`,
+              `--cpu=${target.cpu}`,
+              ...(target.os === "linux" ? ["--libc=glibc"] : []),
+              "--include=optional"
+            ],
+            missingOptional: async () => await missingOptional(target, expected)
+          }
+        : { options: ["--omit=optional"] })
+    },
+    start
+  );
+};
+
+const signedRuntime = async (target: RuntimePackage, expected?: string) => {
+  const { name } = target;
+  const start = performance.now();
+  const archive = await runtimeArchive(target, expected);
   await using directory = await mkdtempDisposable(
     path.join(tmpdir(), "lean-registry-")
   );
   const file = path.join(directory.path, filename(target));
-  const archive = await fetch(url, {
-    redirect: "error",
-    signal: AbortSignal.timeout(300_000)
-  });
-  if (archive.status === 404) {
-    return false;
-  }
-  assert.equal(archive.status, 200);
-  assert.ok(archive.body);
   await pipeline(archive.body, createWriteStream(file, { flags: "wx" }));
   const checked = await integrity(file);
-  assert.equal(checked, dist.integrity);
+  assert.equal(checked, archive.integrity);
   execFileSync(
     "gh",
     [
@@ -189,38 +302,37 @@ const signedRuntime = async (target: RuntimePackage, expected?: string) => {
   await using auditDirectory = await mkdtempDisposable(
     path.join(tmpdir(), "lean-runtime-audit-")
   );
-  await writeFile(
-    path.join(auditDirectory.path, "package.json"),
-    JSON.stringify(
-      "os" in target ? { optionalDependencies: { [name]: runtimeVersion } } : {}
-    )
-  );
-  execFileSync(
-    "npm",
-    [
-      "install",
-      ...("os" in target ? [] : [`${name}@${runtimeVersion}`]),
-      "--ignore-scripts",
-      ...("os" in target
-        ? [
-            `--os=${target.os}`,
-            `--cpu=${target.cpu}`,
-            ...(target.os === "linux" ? ["--libc=glibc"] : [])
-          ]
-        : []),
-      ...("os" in target ? ["--include=optional"] : ["--omit=optional"]),
-      "--no-audit",
-      "--no-fund",
-      `--registry=${registry}`
-    ],
-    { cwd: auditDirectory.path, stdio: "inherit" }
-  );
-  await readFile(
-    path.join(auditDirectory.path, "node_modules", name, "package.json")
+  await installRuntime(
+    auditDirectory.path,
+    target,
+    checked,
+    expected === undefined ? undefined : start
   );
   await verifyInstalled(auditDirectory.path, [target], { [name]: checked });
-  console.log(`Verified ${name}@${runtimeVersion} ${String(dist.integrity)}`);
+  console.log(`Verified ${name}@${runtimeVersion} ${checked}`);
   return checked;
+};
+
+const digestHex = (expected: string) =>
+  Buffer.from(expected.slice("sha512-".length), "base64").toString("hex");
+
+const checkRuntimeSource = (statement: Record<string, unknown>) => {
+  assert.partialDeepStrictEqual(statement, {
+    _type: "https://in-toto.io/Statement/v1",
+    predicateType: "https://slsa.dev/provenance/v1",
+    predicate: {
+      buildDefinition: {
+        internalParameters: { github: { event_name: "workflow_dispatch" } },
+        externalParameters: {
+          workflow: {
+            repository,
+            ref: "refs/heads/main",
+            path: ".github/workflows/publish.yaml"
+          }
+        }
+      }
+    }
+  });
 };
 
 const verifyInstalled = async (
@@ -255,24 +367,9 @@ const verifyInstalled = async (
       report,
       name,
       runtimeVersion,
-      Buffer.from(expected.slice("sha512-".length), "base64").toString("hex")
+      digestHex(expected)
     );
-    assert.partialDeepStrictEqual(statement, {
-      _type: "https://in-toto.io/Statement/v1",
-      predicateType: "https://slsa.dev/provenance/v1",
-      predicate: {
-        buildDefinition: {
-          internalParameters: { github: { event_name: "workflow_dispatch" } },
-          externalParameters: {
-            workflow: {
-              repository,
-              ref: "refs/heads/main",
-              path: ".github/workflows/publish.yaml"
-            }
-          }
-        }
-      }
-    });
+    checkRuntimeSource(statement);
     assert.equal(
       new X509Certificate(certificate).subjectAltName,
       `URI:${repository}/.github/workflows/publish.yaml@refs/heads/main`
@@ -487,11 +584,77 @@ export const runtimeState = (
 
 const readState = async (
   target: RuntimePackage,
-  before?: Record<string, unknown>
+  before?: {
+    tags: Record<string, unknown>;
+    exists: boolean;
+    history: string[];
+  },
+  expected?: string
 ) => {
   const response = await get(`${registry}/${target.name.replace("/", "%2f")}`);
   assert.equal(response.status, 200, `Missing public package ${target.name}`);
-  return runtimeState(await response.json(), target, before);
+  const metadata = record(await response.json());
+  const { [runtimeVersion]: published, ...previous } = record(
+    metadata.versions
+  );
+  const exists = published !== undefined;
+  const history = Object.keys(previous).toSorted();
+  if (exists && expected !== undefined) {
+    checkVersion(published, target, expected, "metadata");
+    const tags = record(metadata["dist-tags"]);
+    if (tags[tag] !== runtimeVersion) {
+      assert.ok(!Object.values(tags).includes(runtimeVersion));
+      metadata.versions = previous;
+    }
+  }
+  const { tags } = runtimeState(metadata, target, before?.tags);
+  if (before !== undefined) {
+    assert.ok(!before.exists || exists, "Published runtime disappeared");
+    const replacedStub =
+      before.tags.latest === stubVersion &&
+      tags.latest === runtimeVersion &&
+      history.length === 0;
+    if (!replacedStub) {
+      assert.deepEqual(
+        history,
+        before.history,
+        "Unexpected runtime version change"
+      );
+    }
+  }
+  return { tags, exists, history };
+};
+
+export const planRuntime = async (target: RuntimePackage, expected: string) => {
+  let state = await readState(target, undefined, expected);
+  if (state.exists && state.tags[tag] === runtimeVersion) {
+    return state;
+  }
+  if (!state.exists) {
+    const response = await get(`${registry}/${target.name}/${runtimeVersion}`);
+    if (response.status === 404) {
+      assert.ok(
+        (await response.json()) === `version not found: ${runtimeVersion}`,
+        "Unrecognized npm response. Reconcile npm before retrying."
+      );
+      return state;
+    }
+    assert.equal(response.status, 200);
+    checkVersion(await response.json(), target, expected);
+  }
+  return await waitFor(
+    target.name,
+    async () => {
+      state = await readState(target, state, expected);
+      if (!state.exists) {
+        return "version missing from package metadata";
+      }
+      return state.tags[tag] === runtimeVersion
+        ? state
+        : "waiting for Lean tag";
+    },
+    tagWaitMs
+  );
 };
 
 const publish = async () => {
@@ -503,51 +666,43 @@ const publish = async () => {
   const plan = await Array.fromAsync(
     artifacts,
     async ({ target, file, expected }) => {
-      const { tags, exists } = await readState(target);
-      if (exists) {
-        assert.equal(tags[tag], runtimeVersion);
+      const state = await planRuntime(target, expected);
+      if (state.exists) {
         assert.equal(await signedRuntime(target, expected), expected);
       } else {
-        const response = await get(
-          `${registry}/${target.name}/${runtimeVersion}`
-        );
-        assert.equal(response.status, 404);
         assert.equal(
           process.env.GITHUB_RUN_ATTEMPT,
           "1",
           "Reconcile missing submissions before a new dispatch"
         );
-        assert.notEqual(tags[tag], runtimeVersion);
+        assert.notEqual(state.tags[tag], runtimeVersion);
       }
-      return { target, file, expected, tags, exists };
+      return { target, file, expected, state };
     }
   );
   const [integration, ...dependencies] = plan;
   assert.equal(integration.target.name, runtimePackage.name);
   const ordered = [...dependencies, integration];
-  await Array.fromAsync(
-    ordered,
-    async ({ target, file, expected, tags, exists }) => {
-      if (!exists) {
-        checkMain();
-        assert.deepEqual(await readState(target), { tags, exists: false });
-        execFileSync("pnpm", [...publishArgs(file), "--provenance"], {
-          stdio: "inherit"
-        });
-        await waitFor(
-          target.name,
-          async () => await signedRuntime(target, expected)
-        );
-      }
+  await Array.fromAsync(ordered, async ({ target, file, expected, state }) => {
+    if (!state.exists) {
+      assert.deepEqual(await planRuntime(target, expected), state);
+      checkMain();
+      execFileSync("pnpm", [...publishArgs(file), "--provenance"], {
+        stdio: "inherit"
+      });
+      assert.equal(await signedRuntime(target, expected), expected);
     }
-  );
-  await Array.fromAsync(ordered, async ({ target, tags }) => {
+  });
+  await Array.fromAsync(ordered, async ({ target, state, expected }) => {
     const current = await waitFor<Record<string, unknown>>(
       `${target.name} ${tag}`,
       async () => {
-        const { tags: updated } = await readState(target, tags);
-        return updated[tag] === runtimeVersion ? updated : false;
-      }
+        const { tags: updated } = await readState(target, state, expected);
+        return updated[tag] === runtimeVersion
+          ? updated
+          : "waiting for Lean tag";
+      },
+      tagWaitMs
     );
     if (current.latest !== runtimeVersion) {
       checkMain();
@@ -563,15 +718,23 @@ const publish = async () => {
         ],
         { stdio: "inherit" }
       );
-      await waitFor(target.name, async () => {
-        const { tags: updated } = await readState(target);
-        if (updated.latest !== runtimeVersion) {
-          assert.deepEqual(updated, current);
-          return false;
-        }
-        assert.deepEqual(updated, { ...current, latest: runtimeVersion });
-        return true;
-      });
+      await waitFor(
+        target.name,
+        async () => {
+          const { tags: updated } = await readState(
+            target,
+            undefined,
+            expected
+          );
+          if (updated.latest !== runtimeVersion) {
+            assert.deepEqual(updated, current);
+            return "waiting for latest";
+          }
+          assert.deepEqual(updated, { ...current, latest: runtimeVersion });
+          return true as const;
+        },
+        tagWaitMs
+      );
     }
   });
 };
@@ -653,12 +816,7 @@ if (import.meta.main) {
           const { tags } = await readState(target);
           assert.equal(tags[tag], runtimeVersion);
           assert.equal(tags.latest, runtimeVersion);
-          const expected = await signedRuntime(target);
-          assert.ok(
-            expected !== false,
-            `Missing ${target.name}@${runtimeVersion}`
-          );
-          verified[target.name] = expected;
+          verified[target.name] = await signedRuntime(target);
         }
       );
       assert.ok(process.env.GITHUB_ENV !== undefined);
