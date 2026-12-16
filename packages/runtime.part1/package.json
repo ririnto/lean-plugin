@@ -1,0 +1,15 @@
+{
+  "name": "@lean-plugin/runtime.part1",
+  "version": "4.38.0-nightly-2026-12-09.1",
+  "description": "Init, Lake, Lean compiler and elaboration modules for @lean-plugin/runtime.",
+  "license": "SEE LICENSE IN LICENSES",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ririnto/lean-plugin.git"
+  },
+  "files": [
+    "LICENSES",
+    "NOTICE",
+    "modules.ltar"
+  ]
+}

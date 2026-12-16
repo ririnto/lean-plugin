@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 
-import metadata from "../package.json" with { type: "json" };
-import { cliVersion, pluginVersion } from "../scripts/cli-version.ts";
+import cli from "../apps/cli/package.json" with { type: "json" };
+import mcp from "../apps/mcp/package.json" with { type: "json" };
+import plugin from "../package.json" with { type: "json" };
 import { leanBaseVersion } from "../src/lean-version.ts";
 
 const preview = (tag: string, previous = "") =>
@@ -85,21 +86,21 @@ const plan = (tag: string, input = "", trusted?: string) =>
   });
 
 await test("a tag selects only clients with that release version", () => {
-  for (const version of new Set([cliVersion, metadata.version])) {
+  for (const version of new Set([cli.version, mcp.version])) {
     const tag = version
       .slice(leanBaseVersion.length + 1)
       .replace(/\.(?=\d+$)/u, "-");
     assert.equal(
-      plan(tag),
-      `version=${version}\nlean_tag=lean-${leanBaseVersion}\ncli=${version === cliVersion}\nmcp=${version === metadata.version}\nplugin=false\n`
+      plan(tag, "", "true"),
+      `version=${version}\nlean_tag=lean-${leanBaseVersion}\ncli=${version === cli.version}\nmcp=${version === mcp.version}\nplugin=${version === plugin.version}\n`
     );
     assert.throws(() => plan(tag, tag), /must be newer/u);
   }
   assert.throws(() => plan("2000.1.1-1"), /No client version matches/u);
 });
 
-await test("lean-plugin needs explicit trusted publishing and a separate version", () => {
-  const tag = pluginVersion
+await test("lean-plugin needs explicit trusted publishing even when the scoped clients share its tag", () => {
+  const tag = plugin.version
     .slice(leanBaseVersion.length + 1)
     .replace(/\.(?=\d+$)/u, "-");
   for (const trusted of [undefined, "false", "1"]) {
@@ -107,7 +108,7 @@ await test("lean-plugin needs explicit trusted publishing and a separate version
   }
   assert.equal(
     plan(tag, "", "true"),
-    `version=${pluginVersion}\nlean_tag=lean-${leanBaseVersion}\ncli=false\nmcp=false\nplugin=true\n`
+    `version=${plugin.version}\nlean_tag=lean-${leanBaseVersion}\ncli=${plugin.version === cli.version}\nmcp=${plugin.version === mcp.version}\nplugin=true\n`
   );
   assert.throws(() => plan(tag, tag, "true"), /must be newer/u);
 });

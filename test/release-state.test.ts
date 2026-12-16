@@ -11,7 +11,7 @@ import {
   tagWaitMs,
   waitFor
 } from "../.github/scripts/release-state.ts";
-import packageInfo from "../package.json" with { type: "json" };
+import packageInfo from "../apps/mcp/package.json" with { type: "json" };
 import { releaseVersion } from "../scripts/release-version.ts";
 import { leanBaseVersion } from "../src/lean-version.ts";
 

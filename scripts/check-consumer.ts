@@ -17,20 +17,29 @@ import path from "node:path";
 
 import { z } from "zod/v4";
 
-import metadata from "../package.json" with { type: "json" };
+import cli from "../apps/cli/package.json" with { type: "json" };
+import mcp from "../apps/mcp/package.json" with { type: "json" };
+import plugin from "../package.json" with { type: "json" };
 import {
   commonPackages,
   hostPlatform,
   leanPlatforms,
   leanVersion,
+  runtimeAlias,
   runtimePackage,
   runtimeParts,
   runtimeVersion
 } from "../src/lean-version.ts";
+import { withInstalledClient } from "../test/support/mcp.ts";
 
 export const [manager, mcpArchive, cliArchive, pluginArchive, ...runtimes] =
   process.argv.slice(2);
 assert.ok(manager === "npm" || manager === "pnpm");
+assert.ok(
+  mcpArchive !== undefined &&
+    cliArchive !== undefined &&
+    pluginArchive !== undefined
+);
 assert.ok(hostPlatform);
 const files = Object.fromEntries(
   runtimes.map((file) => [
@@ -44,37 +53,66 @@ if (runtimes.length > 0) {
     [...commonPackages, hostPlatform].map(({ name }) => name).toSorted()
   );
 }
+const overrides = { ...files };
+const runtimeFile = files[runtimePackage.name];
+if (runtimeFile !== undefined) {
+  overrides[runtimeAlias] = runtimeFile;
+}
 const clients = {
-  plugin: { name: "lean-plugin", spec: `file:${path.resolve(pluginArchive)}` },
-  mcp: { name: metadata.name, spec: `file:${path.resolve(mcpArchive)}` },
-  cli: { name: "@lean-plugin/cli", spec: `file:${path.resolve(cliArchive)}` },
+  plugin: {
+    name: plugin.name,
+    version: plugin.version,
+    spec: `file:${path.resolve(pluginArchive)}`
+  },
+  mcp: {
+    name: mcp.name,
+    version: mcp.version,
+    spec: `file:${path.resolve(mcpArchive)}`
+  },
+  cli: {
+    name: cli.name,
+    version: cli.version,
+    spec: `file:${path.resolve(cliArchive)}`
+  },
   runtime: {
     name: runtimePackage.name,
+    version: runtimeVersion,
     spec: files[runtimePackage.name] ?? runtimeVersion
   }
 };
 
+const [cliBin] = Object.keys(cli.bin);
+const [pluginBin] = Object.keys(plugin.bin);
+assert.ok(cliBin !== undefined && pluginBin !== undefined);
+
 export const install = async (
   root: string,
-  packages: readonly (keyof typeof clients)[]
+  packages: readonly (keyof typeof clients)[],
+  strategy?: "nested"
 ) => {
   const devDependencies = Object.fromEntries(
     packages.map((key) => [clients[key].name, clients[key].spec])
   );
+  const testOverrides = { ...overrides };
+  if (packages.includes("plugin")) {
+    testOverrides[cli.name] = clients.cli.spec;
+    testOverrides[mcp.name] = clients.mcp.spec;
+  }
   await writeFile(
     path.join(root, "package.json"),
     JSON.stringify({
       private: true,
+      type: "module",
       devDependencies,
-      ...(manager === "npm" && { overrides: files })
+      ...(manager === "npm" && { overrides: testOverrides })
     })
   );
-  if (manager === "pnpm" && runtimes.length > 0) {
+  if (manager === "pnpm" && Object.keys(testOverrides).length > 0) {
     await writeFile(
       path.join(root, "pnpm-workspace.yaml"),
       [
         "overrides:",
-        ...Object.entries(files).map(
+        ...Object.entries(testOverrides).map(
           ([name, spec]) => `  ${JSON.stringify(name)}: ${JSON.stringify(spec)}`
         ),
         ""
@@ -84,7 +122,12 @@ export const install = async (
   const options = {
     cwd: root,
     stdio: "inherit",
-    env: { ...process.env, npm_config_audit: "false", npm_config_fund: "false" }
+    env: {
+      ...process.env,
+      npm_config_audit: "false",
+      npm_config_fund: "false",
+      ...(strategy === "nested" && { npm_config_install_strategy: strategy })
+    }
   } as const;
   execFileSync(manager, ["install", "--ignore-scripts"], options);
   const lock = path.join(
@@ -107,51 +150,87 @@ export const install = async (
     online.equals(await readFile(lock)),
     "Offline reinstall changed the lockfile"
   );
-  const roots = await Promise.all(
+  const manifestPaths = await Promise.all(
     packages.map(async (key) => {
-      const manifest = await realpath(
+      const file = await realpath(
         path.join(root, "node_modules", clients[key].name, "package.json")
       );
-      const pkg =
-        key === "runtime"
-          ? manifest
-          : findPackageJSON(
-              key === "plugin" ? "lean-plugin-runtime" : runtimePackage.name,
-              manifest
-            );
-      assert.ok(pkg !== undefined);
-      return await realpath(pkg);
-    })
-  );
-  assert.equal(
-    new Set(roots).size,
-    1,
-    "Consumers installed different runtimes"
-  );
-  await Promise.all(
-    runtimeParts.map(async ({ name }) => {
-      const manifest = findPackageJSON(name, roots[0]);
-      assert.ok(manifest !== undefined);
-      assert.partialDeepStrictEqual(
-        JSON.parse(await readFile(manifest, "utf-8")),
-        {
-          name,
-          version: runtimeVersion
+      assert.partialDeepStrictEqual(JSON.parse(await readFile(file, "utf-8")), {
+        name: clients[key].name,
+        version: clients[key].version
+      });
+      if (key === "runtime") {
+        return [file];
+      }
+      const scope = key === "plugin" ? [clients.cli, clients.mcp] : [];
+      const runtimeConsumers = await Promise.all(
+        scope.map(async ({ name, version }) => {
+          const dependency = findPackageJSON(name, file);
+          assert.ok(dependency !== undefined, name);
+          assert.partialDeepStrictEqual(
+            JSON.parse(await readFile(dependency, "utf-8")),
+            { name, version }
+          );
+          return dependency;
+        })
+      );
+      return await Array.fromAsync(
+        key === "plugin" ? runtimeConsumers : [file],
+        async (consumer) => {
+          const pkg = findPackageJSON(runtimeAlias, consumer);
+          assert.ok(pkg !== undefined, consumer);
+          return await realpath(pkg);
         }
       );
     })
   );
-  for (const platform of leanPlatforms) {
-    if (platform === hostPlatform) {
-      assert.ok(findPackageJSON(platform.name, roots[0]) !== undefined);
-    } else {
-      assert.throws(() => findPackageJSON(platform.name, roots[0]), {
-        code: "ERR_MODULE_NOT_FOUND"
-      });
-    }
+  const roots = new Set(manifestPaths.flat());
+  if (strategy !== "nested") {
+    assert.equal(roots.size, 1, "Consumers installed different runtimes");
   }
+  assert.ok(roots.size > 0);
+  if (!packages.includes("runtime")) {
+    assert.throws(
+      () =>
+        findPackageJSON(runtimePackage.name, path.join(root, "package.json")),
+      { code: "ERR_MODULE_NOT_FOUND" }
+    );
+  }
+  await Promise.all(
+    [...roots].map(async (runtime) => {
+      assert.partialDeepStrictEqual(
+        JSON.parse(await readFile(runtime, "utf-8")),
+        {
+          name: runtimePackage.name,
+          version: runtimeVersion
+        }
+      );
+      await Promise.all(
+        runtimeParts.map(async ({ name }) => {
+          const manifest = findPackageJSON(name, runtime);
+          assert.ok(manifest !== undefined);
+          assert.partialDeepStrictEqual(
+            JSON.parse(await readFile(manifest, "utf-8")),
+            {
+              name,
+              version: runtimeVersion
+            }
+          );
+        })
+      );
+      for (const platform of leanPlatforms) {
+        if (platform === hostPlatform) {
+          assert.ok(findPackageJSON(platform.name, runtime) !== undefined);
+        } else {
+          assert.throws(() => findPackageJSON(platform.name, runtime), {
+            code: "ERR_MODULE_NOT_FOUND"
+          });
+        }
+      }
+    })
+  );
   console.log(
-    `${manager} reinstalled ${packages.join(", ")} offline with one runtime`
+    `${manager} reinstalled ${packages.join(", ")} offline with ${strategy === "nested" ? "the nested npm layout" : "one runtime"}`
   );
 };
 
@@ -180,25 +259,63 @@ export const writeProof = async (project: string) => {
   return proof;
 };
 
+const checkMixedBin = async (root: string, command: string) => {
+  await withInstalledClient(
+    {
+      name: "lean-mixed-consumer",
+      transport: { command, args: ["mcp"], cwd: root }
+    },
+    async (client) => {
+      assert.deepEqual(client.getServerVersion(), {
+        name: mcp.name,
+        version: mcp.version
+      });
+      const { tools } = await client.listTools();
+      assert.ok(tools.some(({ name }) => name === "lean_diagnostics"));
+    }
+  );
+};
+
 export const checkClients = async () => {
   await using directory = await mkdtempDisposable(
     path.join(tmpdir(), "lean-clients-")
   );
   const root = directory.path;
-  await install(root, ["mcp", "cli", "runtime"]);
+  await install(root, ["plugin", "mcp", "cli"]);
   await Promise.all(
-    ["lean-mcp", "lean", "lake"].map(async (bin) => {
+    ["lean-mcp", pluginBin].map(async (bin) => {
       await access(path.join(root, "node_modules", ".bin", bin));
     })
   );
   assert.match(
     execFileSync(
-      path.join(root, "node_modules/.bin/lean"),
+      path.join(root, "node_modules/.bin", cliBin),
       ["verify", "--help"],
       { encoding: "utf-8" }
     ),
-    /lean verify/u
+    /verify/u
   );
+  await checkMixedBin(root, path.join(root, "node_modules/.bin", pluginBin));
+  if (manager === "npm") {
+    await using nested = await mkdtempDisposable(
+      path.join(tmpdir(), "lean-nested-clients-")
+    );
+    await install(nested.path, ["plugin", "cli"], "nested");
+    const cliEntry = path.join(
+      nested.path,
+      "node_modules",
+      cli.name,
+      cli.bin.lean
+    );
+    assert.throws(() => findPackageJSON(mcp.name, cliEntry), {
+      code: "ERR_MODULE_NOT_FOUND"
+    });
+    await checkMixedBin(
+      nested.path,
+      path.join(nested.path, "node_modules/.bin", pluginBin)
+    );
+    await checkMixedBin(nested.path, cliEntry);
+  }
 };
 
 export const checkCli = async () => {
@@ -211,7 +328,7 @@ export const checkCli = async () => {
   await mkdir(home);
   const project = path.join(root, "proof α");
   const proof = await writeProof(project);
-  const command = path.join(root, "node_modules/.bin/lean");
+  const command = path.join(root, "node_modules/.bin", cliBin);
   assert.throws(
     () =>
       findPackageJSON(
@@ -220,6 +337,10 @@ export const checkCli = async () => {
       ),
     { code: "ERR_MODULE_NOT_FOUND" }
   );
+  const unavailable = spawnSync(command, ["mcp"], { encoding: "utf-8" });
+  assert.equal(unavailable.status, 2);
+  assert.equal(unavailable.stdout, "");
+  assert.match(unavailable.stderr, /Install @lean-plugin\/mcp/u);
   const run = (args: string[], expected: number) => {
     const result = spawnSync(command, args, {
       cwd: root,
@@ -294,7 +415,7 @@ export const checkRuntime = async (root: string) => {
       encoding: "utf-8",
       timeout: 300_000
     }).trim();
-  const check = path.join(root, "check-runtime-api.mts");
+  const check = path.join(root, "check-runtime-api.ts");
   await cp(new URL("check-runtime-api.ts", import.meta.url), check);
   const prefix = execFileSync(process.execPath, [check], {
     cwd: project,

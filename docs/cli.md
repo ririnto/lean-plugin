@@ -1,9 +1,9 @@
 # Run Lean and Lake
 
 Use Node.js 24 or later. Install the CLI in a tools directory outside
-the Lake project. The CLI depends on the matching runtime. Both packages
-provide a `lean` command, so install only the CLI as a direct dependency.
-You can install `@lean-plugin/mcp` alongside it.
+the Lake project. The CLI installs its pinned runtime.
+You can install it alongside a compatible `@lean-plugin/mcp` to enable
+`lean mcp`.
 
 ```sh
 pnpm add -D @lean-plugin/cli

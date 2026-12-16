@@ -64,7 +64,8 @@ signed upload before promoting it.
 
 Keep the early runtime, module and client previews and first native builds
 intact. The signed packages use the dates in
-`package.json` and the exact runtime revision from `src/lean-version.ts`.
+the client manifests and the exact runtime revision from
+`packages/runtime/package.json`.
 An existing preview on an npm tag cannot verify a signed archive.
 
 For each client signed on main, set the source commit, Publish run ID and
@@ -91,8 +92,9 @@ Subsequent releases use GitHub Actions OIDC.
 
 ## Update the runtime
 
-Keep the full upstream nightly date in `runtimeVersion`. To correct a
-published package without changing Lean, give the set a new revision
+Keep the full upstream nightly date in the runtime manifests under `packages/`.
+To correct a published package without changing Lean, give the set a new
+revision
 such as `4.38.0-nightly-2026-12-09.1`.
 
 Set `checked_run` to the successful Check run on the current main commit,
@@ -105,27 +107,41 @@ If npm has only a registration stub under `latest`, the workflow accepts
 that initial state. npm may replace the stub on the first direct publish
 or keep it until promotion. The workflow leaves pending submissions alone.
 
+## Pack the clients locally
+
+Install Node.js 24 and Bun 1.4.5. Run these commands from the workspace root.
+The pack command builds the shared sources. Bun packs each workspace project.
+The manifests in the root, `apps/cli`, and `apps/mcp` define the three packages.
+
+```sh
+bun install --frozen-lockfile
+bun scripts/pack-main.ts /tmp/lean-plugin-mcp.tgz /tmp/lean-plugin-cli.tgz /tmp/lean-plugin.tgz
+```
+
 ## Update the CLI and MCP server
 
 1. Choose a UTC tag in `YYYY.M.D-seq` format with a positive daily sequence
    and no leading zeroes. Check the version with
    `node scripts/release-version.ts "$tag" --json`.
 2. Update only the packages you plan to release.
-   Set `cliVersion` for `@lean-plugin/cli` or `pluginVersion` for `lean-plugin`
-   in `scripts/cli-version.ts`. Set the MCP version in `package.json`.
-   Use a separate release tag for `lean-plugin`.
-   Before that release, confirm that npm trusts this repository's
+   The root manifest controls `lean-plugin`.
+   The manifests in `apps/cli` and `apps/mcp` control the scoped packages.
+   Use the same release tag for all client versions selected in one release.
+   Confirm that npm trusts this repository's
    `publish.yaml` for the package and set the repository variable
    `LEAN_PLUGIN_TRUSTED_PUBLISHER` to `true`.
 3. Merge the matching version through review. Push the tag at the current
    main commit when authorized. Keep both refs unchanged until verification
    finishes.
 4. All four platform jobs verify the existing published runtime. The publisher
-   uses job history as evidence and compares the three tarballs from
+   checks job history as evidence and compares the three tarballs from
    `linux-proof`'s `lean-plugin-clients` artifact with a clean pack of the tag.
    The `publish` job submits only the matching packages under the permanent
    Lean tag. It verifies their contents, dependencies, signatures and submitting
-   workflow before moving `latest`.
+   workflow before moving `latest`. It verifies both exact scoped dependencies
+   before publishing or promoting the integrated package. An unchanged dependency
+   must match the tested archive and carry provenance from its earlier release.
+   npm makes each version and tag update visible separately.
 
 ## Recover an interrupted release
 

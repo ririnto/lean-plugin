@@ -16,7 +16,8 @@ import path from "node:path";
 import { z } from "zod/v4";
 
 import { verifyInstalledRuntime } from "../.github/scripts/runtime-release.ts";
-import metadata from "../package.json" with { type: "json" };
+import metadata from "../apps/mcp/package.json" with { type: "json" };
+import plugin from "../package.json" with { type: "json" };
 import {
   hostPlatform,
   leanVersion,
@@ -25,6 +26,7 @@ import {
   runtimeVersion
 } from "../src/lean-version.ts";
 import { checkTool, withInstalledClient } from "../test/support/mcp.ts";
+import { checkModernStdio } from "../test/support/modern-stdio.ts";
 import {
   checkCli,
   checkClients,
@@ -34,7 +36,6 @@ import {
   runtimes,
   writeProof
 } from "./check-consumer.ts";
-import { pluginVersion } from "./cli-version.ts";
 
 const inventory = async (base: string) => {
   const files = await readdir(path.join(base, "lib/lean"), { recursive: true });
@@ -96,21 +97,33 @@ if (process.env.PLATFORM !== undefined) {
       stdio: "inherit"
     } as const;
     if (process.platform === "linux") {
-      execFileSync("pnpm", ["exec", "run-p", "check:!(test)"], options);
+      execFileSync(
+        "bun",
+        [
+          "run",
+          "--parallel",
+          "check:markdownlint-cli2",
+          "check:typecheck",
+          "check:ultracite"
+        ],
+        options
+      );
       execFileSync(process.execPath, ["scripts/check-linux-proof.ts"], options);
     } else {
-      execFileSync("pnpm", ["run", "check"], options);
+      execFileSync("bun", ["run", "check"], options);
     }
   }
 }
 await checkClients();
 await checkCli();
-if (runtimes.length === 0) {
+{
   await using combined = await mkdtempDisposable(
     path.join(tmpdir(), "lean-plugin-install-")
   );
   await install(combined.path, ["plugin"]);
-  const command = path.join(combined.path, "node_modules/.bin/lean");
+  const [bin] = Object.keys(plugin.bin);
+  assert.ok(bin !== undefined);
+  const command = path.join(combined.path, "node_modules/.bin", bin);
   const cwd = path.join(combined.path, "Approved project α");
   await writeProof(cwd);
   const env = {
@@ -139,6 +152,27 @@ if (runtimes.length === 0) {
       timeout: 300_000
     }).includes(leanVersion)
   );
+  assert.ok(
+    execFileSync(command, ["--version"], {
+      cwd,
+      env,
+      encoding: "utf-8",
+      timeout: 300_000
+    }).includes(leanVersion)
+  );
+  const project = await realpath(cwd);
+  for (const args of [["diagnostics", "Example.lean"], ["verify"]]) {
+    const output = execFileSync(command, args, {
+      cwd,
+      env,
+      encoding: "utf-8",
+      timeout: 420_000
+    });
+    assert.partialDeepStrictEqual(JSON.parse(output), {
+      status: "passed",
+      project
+    });
+  }
   await withInstalledClient(
     {
       name: "lean-plugin-consumer",
@@ -146,8 +180,8 @@ if (runtimes.length === 0) {
     },
     async (client) => {
       assert.deepEqual(client.getServerVersion(), {
-        name: "lean-plugin",
-        version: pluginVersion
+        name: metadata.name,
+        version: metadata.version
       });
       const { tools } = await client.listTools();
       assert.deepEqual(tools.map(({ name }) => name).toSorted(), [
@@ -160,6 +194,24 @@ if (runtimes.length === 0) {
       assert.equal(result.project, await realpath(cwd));
     }
   );
+  await checkModernStdio({
+    command,
+    args: ["mcp"],
+    cwd,
+    env,
+    server: metadata,
+    project
+  });
+  if (manager === "npm") {
+    await checkModernStdio({
+      command: "npx",
+      args: ["--offline", "lean-plugin", "mcp"],
+      cwd: combined.path,
+      env: { ...env, LEAN_PLUGIN_PROJECT: project },
+      server: metadata,
+      project
+    });
+  }
 }
 await using directory = await mkdtempDisposable(
   path.join(tmpdir(), "lean-mcp-install-")
@@ -188,6 +240,14 @@ assert.partialDeepStrictEqual(
   }
 );
 const command = await realpath(path.join(installed, metadata.bin["lean-mcp"]));
+await checkModernStdio({
+  command: path.join(root, "node_modules/.bin/lean-mcp"),
+  args: [],
+  cwd: project,
+  env: { HOME: home, PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin` },
+  server: metadata,
+  project: await realpath(project)
+});
 await withInstalledClient(
   {
     name: "lean-runtime-consumer",

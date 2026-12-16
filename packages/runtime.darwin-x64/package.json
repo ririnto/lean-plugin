@@ -1,0 +1,22 @@
+{
+  "name": "@lean-plugin/runtime.darwin-x64",
+  "version": "4.38.0-nightly-2026-12-09.1",
+  "description": "Lean, Lake, and the Lean kernel checker for darwin x64.",
+  "license": "SEE LICENSE IN LICENSES",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ririnto/lean-plugin.git"
+  },
+  "files": [
+    "LICENSES",
+    "NOTICE",
+    "bin",
+    "lib"
+  ],
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "x64"
+  ]
+}

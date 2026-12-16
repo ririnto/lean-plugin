@@ -16,4 +16,7 @@ await test("only runtime inputs require all native platform builds", () => {
   assert.equal(checkScope(["src/runtime-cache.ts"]), "runtime");
   assert.equal(checkScope(["scripts/pack-runtime-package.ts"]), "runtime");
   assert.equal(checkScope(["src/cli.ts"]), "server");
+  assert.equal(checkScope(["apps/cli/package.json"]), "server");
+  assert.equal(checkScope(["apps/mcp/package.json"]), "server");
+  assert.equal(checkScope(["packages/runtime.part2/package.json"]), "runtime");
 });

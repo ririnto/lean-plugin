@@ -7,6 +7,8 @@ import { z } from "zod/v4";
 import type { installedRuntime } from "./installed-runtime.ts";
 import {
   hostPlatform,
+  runtimeAlias,
+  runtimeDependencies,
   runtimePackage,
   leanVersion,
   runtimeVersion
@@ -25,13 +27,7 @@ export const packageInfo = z
     )
   );
 
-const combined = packageInfo.name === "lean-plugin";
-const runtimeName = combined ? "lean-plugin-runtime" : runtimePackage.name;
-
-export const loadRuntime = async () =>
-  combined
-    ? await import("lean-plugin-runtime")
-    : await import("@lean-plugin/runtime");
+export const loadRuntime = async () => await import("lean-plugin-runtime");
 
 const managedToolchain = async () => {
   const base = pluginData ?? homedir();
@@ -55,17 +51,15 @@ export const selectToolchain = async (
   const { LEAN_SYSROOT } = process.env;
   const bundled =
     LEAN_SYSROOT === undefined &&
-    (combined || packageInfo.dependencies?.[runtimeName] !== undefined);
+    packageInfo.dependencies?.[runtimeAlias] !== undefined;
   let directory: string | null;
   if (LEAN_SYSROOT !== undefined) {
     directory = LEAN_SYSROOT;
   } else if (bundled) {
     directory =
       hostPlatform &&
-      packageInfo.dependencies?.[runtimeName] ===
-        (combined
-          ? `npm:${runtimePackage.name}@${runtimeVersion}`
-          : runtimeVersion)
+      packageInfo.dependencies?.[runtimeAlias] ===
+        runtimeDependencies[runtimeAlias]
         ? await runtime.open(project).catch(() => null)
         : null;
   } else {

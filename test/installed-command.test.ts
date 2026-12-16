@@ -8,7 +8,7 @@ import { gunzipSync } from "node:zlib";
 
 import { z } from "zod/v4";
 
-import metadata from "../package.json" with { type: "json" };
+import metadata from "../apps/mcp/package.json" with { type: "json" };
 import { installPackage } from "./support/install.ts";
 import { withInstalledClient } from "./support/mcp.ts";
 
@@ -31,8 +31,9 @@ await test(
     const archive = await readFile(
       new URL("../assets/lean-skills.tar.gz", import.meta.url)
     );
+    const tarHeaderAndCommentBytes = 1024;
     const commit = execFileSync("git", ["get-tar-commit-id"], {
-      input: gunzipSync(archive),
+      input: gunzipSync(archive).subarray(0, tarHeaderAndCommentBytes),
       encoding: "utf-8"
     }).trim();
     assert.match(commit, /^[0-9a-f]{40}$/u);

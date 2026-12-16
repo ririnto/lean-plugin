@@ -1,0 +1,45 @@
+{
+  "name": "@lean-plugin/mcp",
+  "version": "4.38.0-2026.12.16.3",
+  "description": "Run Lean diagnostics and package proof checks over MCP stdio.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ririnto/lean-plugin.git"
+  },
+  "bin": {
+    "lean-mcp": "dist/server.js"
+  },
+  "files": [
+    "dist/server.js",
+    "dist/mcp-tools.js",
+    "dist/lean-skills/",
+    "assets/verification.html",
+    "docs/macos.md",
+    "dist/diagnostics.js",
+    "dist/installed-runtime.js",
+    "dist/lean-process.js",
+    "dist/lean-runtime.js",
+    "dist/lean-version.js",
+    "dist/linux-sandbox.js",
+    "dist/macos-sandbox.js",
+    "dist/runtime-paths.js",
+    "dist/runtime-sandbox.js",
+    "dist/verification-output.js",
+    "dist/verifier.js",
+    "dist/workspace.js",
+    "dist/runtime-metadata.js"
+  ],
+  "type": "module",
+  "exports": {
+    "./stdio": "./dist/server.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "catalog:",
+    "lean-plugin-runtime": "workspace:@lean-plugin/runtime@*",
+    "zod": "catalog:"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

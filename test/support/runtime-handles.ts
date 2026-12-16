@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { openRuntime } from "@lean-plugin/runtime";
+import { openRuntime } from "lean-plugin-runtime";
 
 await using first = await openRuntime({ cache: true });
 const metadata = path.join(first.sysroot, ".DS_Store");

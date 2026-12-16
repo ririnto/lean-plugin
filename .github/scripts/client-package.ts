@@ -3,10 +3,15 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import metadata from "../../package.json" with { type: "json" };
 import { releaseVersion } from "../../scripts/release-version.ts";
-import { runtimePackage, runtimeVersion } from "../../src/lean-version.ts";
-import { clients, clientVersion, record, repository } from "./release-state.ts";
+import { runtimeAlias, runtimeDependencies } from "../../src/lean-version.ts";
+import {
+  clientManifest,
+  clients,
+  clientVersion,
+  record,
+  repository
+} from "./release-state.ts";
 
 export const clientFilename = (name: string) =>
   name === "lean-plugin"
@@ -19,7 +24,8 @@ export const inspectClient = (file: string) => {
   );
   assert.ok(name !== undefined);
   const plugin = name === "lean-plugin";
-  const mcp = name === metadata.name;
+  const mcp = name === "@lean-plugin/mcp";
+  const metadata = clientManifest(name);
   const manifest = record(
     JSON.parse(
       execFileSync("tar", ["-xOzf", file, "package/package.json"], {
@@ -29,17 +35,16 @@ export const inspectClient = (file: string) => {
   );
   assert.partialDeepStrictEqual(manifest, {
     name,
-    version: clientVersion(name),
+    version: metadata.version,
     repository: { type: "git", url: `git+${repository}.git` },
     type: "module",
     license: "MIT",
     engines: metadata.engines
   });
+  assert.deepEqual(manifest.bin, metadata.bin);
   assert.deepEqual(
-    manifest.bin,
-    mcp
-      ? { "lean-mcp": "dist/server.js" }
-      : { lean: plugin ? "dist/plugin.js" : "dist/cli.js" }
+    manifest.exports,
+    "exports" in metadata ? metadata.exports : undefined
   );
   for (const key of [
     "scripts",
@@ -50,28 +55,56 @@ export const inspectClient = (file: string) => {
     "cpu",
     "libc",
     "optionalDependencies",
-    "peerDependencies",
     "bundledDependencies",
     "bundleDependencies",
-    "devDependencies"
+    "devDependencies",
+    "workspaces",
+    "catalog",
+    "catalogs",
+    "packageManager"
   ]) {
     assert.equal(manifest[key], undefined, `Unexpected package field ${key}`);
   }
-  const dependencies = record(manifest.dependencies);
-  const runtime = plugin ? "lean-plugin-runtime" : runtimePackage.name;
-  assert.equal(
-    dependencies[runtime],
-    plugin ? `npm:${runtimePackage.name}@${runtimeVersion}` : runtimeVersion
-  );
-  const external =
-    mcp || plugin ? ["@modelcontextprotocol/server", "zod"] : ["zod"];
   assert.deepEqual(
-    Object.keys(dependencies).toSorted(),
-    [runtime, ...external].toSorted()
+    manifest.peerDependencies,
+    "peerDependencies" in metadata ? metadata.peerDependencies : undefined
   );
-  for (const dependency of external) {
-    const spec = dependencies[dependency];
-    assert.ok(typeof spec === "string" && /^\^\d+\.\d+\.\d+$/u.test(spec));
+  assert.deepEqual(
+    manifest.peerDependenciesMeta,
+    "peerDependenciesMeta" in metadata
+      ? metadata.peerDependenciesMeta
+      : undefined
+  );
+  const dependencies = record(manifest.dependencies);
+  if (plugin) {
+    assert.deepEqual(dependencies, {
+      "@lean-plugin/cli": clientVersion("@lean-plugin/cli"),
+      "@lean-plugin/mcp": clientVersion("@lean-plugin/mcp")
+    });
+    assert.deepEqual(manifest.files, ["dist/plugin.js"]);
+    assert.deepEqual(
+      execFileSync("tar", ["-tzf", file], { encoding: "utf-8" })
+        .trim()
+        .split("\n")
+        .toSorted(),
+      [
+        "package/LICENSE",
+        "package/README.md",
+        "package/dist/plugin.js",
+        "package/package.json"
+      ]
+    );
+  } else {
+    assert.partialDeepStrictEqual(dependencies, runtimeDependencies);
+    const external = mcp ? ["@modelcontextprotocol/server", "zod"] : ["zod"];
+    assert.deepEqual(
+      Object.keys(dependencies).toSorted(),
+      [runtimeAlias, ...external].toSorted()
+    );
+    for (const dependency of external) {
+      const spec = dependencies[dependency];
+      assert.ok(typeof spec === "string" && /^\^\d+\.\d+\.\d+$/u.test(spec));
+    }
   }
   return { name, manifest };
 };
@@ -85,7 +118,6 @@ if (import.meta.main) {
   const mcp = clientVersion("@lean-plugin/mcp") === version;
   const plugin = clientVersion("lean-plugin") === version;
   if (plugin) {
-    assert.ok(!cli && !mcp, "Use a separate tag for lean-plugin");
     assert.equal(
       process.env.LEAN_PLUGIN_TRUSTED_PUBLISHER,
       "true",
