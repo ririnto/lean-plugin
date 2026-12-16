@@ -190,15 +190,12 @@ export const submissionAttempt = (
   return submitted ?? current;
 };
 
-export const checkProvenance = (
+export const verifiedProvenance = (
   audit: unknown,
-  tag: string,
-  sha512: string,
-  commit: string,
-  run: string,
-  attempt: string
+  packageName: string,
+  version: string,
+  sha512: string
 ) => {
-  const { version } = releaseVersion(tag);
   const report = record(audit);
   assert.deepEqual(report.invalid, []);
   assert.deepEqual(report.missing, []);
@@ -206,9 +203,9 @@ export const checkProvenance = (
     .filter(
       (entry) =>
         entry.registry === "https://registry.npmjs.org/" &&
-        entry.name === name &&
+        entry.name === packageName &&
         entry.version === version &&
-        entry.location === `node_modules/${name}`
+        entry.location === `node_modules/${packageName}`
     )
     .flatMap((entry) => records(entry.attestationBundles))
     .filter((proof) => proof.predicateType === predicateType);
@@ -225,10 +222,30 @@ export const checkProvenance = (
   );
   assert.deepEqual(statement.subject, [
     {
-      name: `pkg:npm/%40lean-mcp/lean-mcp@${version}`,
+      name: `pkg:npm/${packageName.replace("@", "%40")}@${version}`,
       digest: { sha512 }
     }
   ]);
+  const { rawBytes } = record(record(bundle.verificationMaterial).certificate);
+  assert.ok(typeof rawBytes === "string");
+  return { statement, certificate: Buffer.from(rawBytes, "base64") };
+};
+
+export const checkProvenance = (
+  audit: unknown,
+  tag: string,
+  sha512: string,
+  commit: string,
+  run: string,
+  attempt: string
+) => {
+  const { version } = releaseVersion(tag);
+  const { statement, certificate } = verifiedProvenance(
+    audit,
+    name,
+    version,
+    sha512
+  );
   assert.partialDeepStrictEqual(statement, {
     _type: "https://in-toto.io/Statement/v1",
     predicateType,
@@ -256,7 +273,5 @@ export const checkProvenance = (
       }
     }
   });
-  const { rawBytes } = record(record(bundle.verificationMaterial).certificate);
-  assert.ok(typeof rawBytes === "string");
-  return Buffer.from(rawBytes, "base64");
+  return certificate;
 };

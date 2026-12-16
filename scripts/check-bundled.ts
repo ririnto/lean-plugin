@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
+  cp,
   mkdir,
   mkdtempDisposable,
   readFile,
@@ -14,6 +15,7 @@ import { pathToFileURL } from "node:url";
 
 import { z } from "zod/v4";
 
+import { verifyInstalledRuntime } from "../.github/scripts/runtime-release.ts";
 import metadata from "../package.json" with { type: "json" };
 import {
   hostPlatform,
@@ -48,7 +50,7 @@ await writeFile(
     ...(manager === "npm" && { overrides })
   })
 );
-if (manager === "pnpm") {
+if (manager === "pnpm" && runtimes.length > 0) {
   await writeFile(
     path.join(root, "pnpm-workspace.yaml"),
     JSON.stringify({ overrides })
@@ -59,6 +61,14 @@ execFileSync(manager, ["install", "--ignore-scripts"], {
   stdio: "inherit",
   env: { ...process.env, npm_config_audit: "false", npm_config_fund: "false" }
 });
+if (manager === "npm" && runtimes.length === 0) {
+  assert.ok(process.env.RUNTIME_INTEGRITY !== undefined);
+  await verifyInstalledRuntime(
+    root,
+    hostPlatform,
+    process.env.RUNTIME_INTEGRITY
+  );
+}
 await mkdir(home);
 await mkdir(project, { recursive: true });
 const proof = path.join(project, "Proof.lean");
@@ -107,16 +117,27 @@ await withInstalledClient(
     const accepted = await checkTool(client);
     assert.equal(accepted.status, "passed", accepted.output);
     assert.match(accepted.output, /Lean default kernel accepts/u);
-    await writeFile(proof, "theorem impossible : 1 + 1 = 3 := by sorry\n");
+    const other = path.join(root, "assets", "Rejected proof β");
+    await cp(project, other, { recursive: true });
+    await writeFile(
+      path.join(other, "Proof.lean"),
+      "theorem impossible : 1 + 1 = 3 := by sorry\n"
+    );
     const rejected = await client.callTool(
-      { name: "lean_verify", arguments: { project } },
+      { name: "lean_verify", arguments: { project: other } },
       { timeout: 300_000 }
     );
     assert.equal(rejected.isError, true);
     z.object({
       status: z.literal("failed"),
+      project: z.literal(await realpath(other)),
       output: z.string().regex(/sorryAx|sorry/u)
     }).parse(rejected.structuredContent);
+    await writeFile(proof, "theorem broken : 1 + 1 = 3 := rfl\n");
+    const broken = await checkTool(client);
+    assert.equal(broken.status, "failed", broken.output);
+    assert.equal(broken.project, await realpath(project));
+    assert.doesNotMatch(broken.output, /Lean default kernel accepts/u);
   }
 );
 console.log(

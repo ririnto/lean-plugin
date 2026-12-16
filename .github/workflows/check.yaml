@@ -12,6 +12,7 @@ on:
         default: ""
 
 permissions:
+  attestations: read
   contents: read
 
 jobs:
@@ -39,7 +40,7 @@ jobs:
     needs: scope
     name: ${{ matrix.job }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -76,12 +77,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/install-lean.ts
+      - name: Check the published runtime before running it
+        if: env.MODE == 'server' || env.MODE == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/runtime-release.ts verify
       - name: Pack the npm distribution
         if: env.MODE != 'docs'
         run: node scripts/pack-main.ts "$RUNNER_TEMP/lean-mcp-lean-mcp.tgz"
       - name: Pack the platform runtime
         if: env.MODE == 'runtime'
         run: node scripts/pack-runtime.ts "$RUNNER_TEMP/lean" "$RUNNER_TEMP/runtime"
+      - name: Check the main npm tarball and request size
+        if: env.MODE != 'docs'
+        run: node .github/scripts/npm-payload.ts "$RUNNER_TEMP/lean-mcp-lean-mcp.tgz"
       - name: Install the distribution and run real checks over stdio
         if: env.MODE != 'docs'
         env:
@@ -105,9 +114,10 @@ jobs:
           path: ${{ runner.temp }}/lean-mcp-lean-mcp.tgz
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
-        if: env.MODE == 'runtime' && github.event_name == 'workflow_dispatch'
+        if: env.MODE == 'runtime'
         with:
           name: runtime-${{ matrix.platform }}
           path: ${{ runner.temp }}/runtime/*.tgz
           if-no-files-found: error
           compression-level: 0
+          retention-days: 3

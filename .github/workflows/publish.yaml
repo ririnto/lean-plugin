@@ -1,13 +1,28 @@
 name: Publish
-run-name: Publish ${{ github.ref_name }}
+run-name: Publish ${{ inputs.runtime_version || github.ref_name }}
 
 on:
+  workflow_dispatch:
+    inputs:
+      runtime_version:
+        description: Exact Lean runtime version to build on main
+        required: true
+        type: string
+      checked_run:
+        description: Reuse a successful Check run on the current main commit
+        type: string
+        default: ""
+      publish_runtime:
+        description: Publish the checked runtime packages to npm
+        type: boolean
+        default: false
   push:
     tags:
       - "[1-9][0-9][0-9][0-9].[1-9][0-9]?.[1-9][0-9]?-[1-9]"
       - "[1-9][0-9][0-9][0-9].[1-9][0-9]?.[1-9][0-9]?-[1-9][0-9]+"
 
 permissions:
+  attestations: read
   contents: read
 
 concurrency:
@@ -15,8 +30,65 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  runtime-build:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'ririnto/lean-plugin' && inputs.checked_run == ''
+    uses: ./.github/workflows/check.yaml
+    with:
+      runtime_version: ${{ inputs.runtime_version }}
+
+  runtime:
+    needs: runtime-build
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' && github.repository == 'ririnto/lean-plugin' && github.ref == 'refs/heads/main' && (needs.runtime-build.result == 'success' ||
+        (inputs.checked_run != '' && needs.runtime-build.result == 'skipped'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+      attestations: write
+      id-token: write
+    defaults:
+      run:
+        shell: sh
+    env:
+      RUNTIME_VERSION: ${{ inputs.runtime_version }}
+      CHECKED_RUN: ${{ inputs.checked_run }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "24.24.0"
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+      - name: Require successful builds of the exact main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/runtime-release.ts source
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: runtime-*
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.checked_run || github.run_id }}
+          path: ${{ runner.temp }}/runtimes
+          digest-mismatch: error
+      - name: Verify runtime archives and preflight the pnpm publisher
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/runtime-release.ts prepare
+      - uses: actions/attest@v4
+        with:
+          subject-path: ${{ runner.temp }}/runtimes/runtime-*/*.tgz
+      - name: Publish missing runtimes and verify the complete set
+        if: inputs.publish_runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/runtime-release.ts publish
+
   release:
-    if: github.repository == 'ririnto/lean-plugin' && github.event.created && !github.event.deleted
+    if: github.event_name == 'push' && github.repository == 'ririnto/lean-plugin' && github.event.created && !github.event.deleted
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.release.outputs.version }}
@@ -31,10 +103,10 @@ jobs:
           node-version: "24.24.0"
       - name: Check the release tag against the package
         id: release
-        shell: bash
+        shell: sh
         run: |-
-          release=$(git tag --list --merged HEAD^ '[1-9][0-9][0-9][0-9].*.*-[0-9]*' |
-            node scripts/release-version.ts "$GITHUB_REF_NAME" --check-order --json)
+          git tag --list --merged HEAD^ '[1-9][0-9][0-9][0-9].*.*-[0-9]*' > "$RUNNER_TEMP/prior-tags"
+          release=$(node scripts/release-version.ts "$GITHUB_REF_NAME" --check-order --json < "$RUNNER_TEMP/prior-tags")
           jq -e --argjson release "$release" '
             .name == "@lean-mcp/lean-mcp" and .version == $release.version
           ' package.json
@@ -49,6 +121,7 @@ jobs:
     runs-on: ubuntu-22.04
     permissions:
       actions: read
+      attestations: read
       contents: read
     outputs:
       artifact: ${{ steps.builds.outputs.id }}
@@ -58,7 +131,7 @@ jobs:
         with:
           persist-credentials: false
       - &builds
-        name: Require both platform checks and select the Linux upload
+        name: Require four platform checks and select the Linux upload
         id: builds
         shell: sh
         env:
@@ -84,7 +157,7 @@ jobs:
         env:
           DIGEST: ${{ steps.builds.outputs.digest }}
         run: |-
-          cd "$RUNNER_TEMP/tested"
+          cd "$RUNNER_TEMP/tested" || exit
           set -- ./*
           test "$#" -eq 1
           test -f "$1"
@@ -141,27 +214,31 @@ jobs:
       - *extract
       - &check-refs
         name: Check the release tag and current main commit
-        shell: bash
+        shell: sh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |-
-          git rev-parse HEAD | grep -Fx "$GITHUB_SHA"
-          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha | grep -Fx "$GITHUB_SHA"
-          gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha | grep -Fx "$GITHUB_SHA"
+          head=$(git rev-parse HEAD)
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)
+          main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          test "$head" = "$GITHUB_SHA"
+          test "$tag" = "$GITHUB_SHA"
+          test "$main" = "$GITHUB_SHA"
       - name: Check the tested package, registry and previous attempts
         id: plan
-        shell: bash
+        shell: sh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |-
           test -n "$ACTIONS_ID_TOKEN_REQUEST_URL"
           test -n "$ACTIONS_ID_TOKEN_REQUEST_TOKEN"
           test -z "${NODE_AUTH_TOKEN:-}${NPM_TOKEN:-}"
-          npm --version | grep -Fx 11.21.3
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/publish.yaml/runs?per_page=100" |
-            jq -es --arg title "Publish $GITHUB_REF_NAME" --arg id "$GITHUB_RUN_ID" '
-              [.[].workflow_runs[] | select(.display_title == $title) | .id | tostring] == [$id]
-            '
+          npm_version=$(npm --version)
+          test "$npm_version" = 11.21.3
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/publish.yaml/runs?per_page=100" > "$RUNNER_TEMP/runs.json"
+          jq -es --arg title "Publish $GITHUB_REF_NAME" --arg id "$GITHUB_RUN_ID" '
+            [.[].workflow_runs[] | select(.display_title == $title) | .id | tostring] == [$id]
+          ' "$RUNNER_TEMP/runs.json"
           jq -es 'map(select(has("jobs"))) | select(length > 0)' "$RUNNER_TEMP/builds.json" > "$RUNNER_TEMP/jobs.json"
           node .github/scripts/npm-release.ts plan < "$RUNNER_TEMP/jobs.json" >> "$GITHUB_OUTPUT"
       - name: ${{ env.SUBMIT_STEP }}
@@ -172,12 +249,14 @@ jobs:
             --provenance --ignore-scripts --fetch-retries=0 --registry=https://registry.npmjs.org
       - name: Verify the public bytes, package metadata and signed provenance
         id: verify
+        shell: sh
         env:
           PREVIOUS_TAGS: ${{ steps.plan.outputs.previous }}
           SUBMIT_ATTEMPT: ${{ steps.plan.outputs.attempt }}
         run: node .github/scripts/npm-release.ts verify
       - *check-refs
       - name: Confirm the permanent Lean tag and promote the verified release to latest
+        shell: sh
         env:
           VERIFIED_TAGS: ${{ steps.verify.outputs.tags }}
         run: node .github/scripts/npm-release.ts promote

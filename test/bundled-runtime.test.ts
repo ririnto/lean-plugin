@@ -36,6 +36,7 @@ await test(
     await mkdir(home);
     await mkdir(project, { recursive: true });
     await writeFile(path.join(project, "lakefile.toml"), 'name = "Proof"\n');
+    await writeFile(path.join(project, "lake-manifest.json"), "{}\n");
     await writeFile(
       path.join(project, "Proof.lean"),
       "example : True := trivial\n"

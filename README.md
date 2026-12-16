@@ -2,11 +2,11 @@
 
 `lean-mcp` runs [Lean 4](https://github.com/leanprover/lean4) file diagnostics
 and verifies Lake packages over MCP stdio.
-The package does not ship or download any of the following:
-
-- Lean
-- Mathlib
-- Project dependencies
+Installing `@lean-mcp/lean-mcp` also installs the matching Lean runtime on
+macOS and glibc Linux, on x64 and arm64. It includes Lean, Lake, the
+kernel checker, and the core and Std libraries. No extra toolchain setup
+or install script is required. Supply your project's own dependencies,
+including Mathlib if you use it.
 
 ## Versions
 
@@ -25,10 +25,9 @@ For example, `2026.1.2-1` gives npm and MCP version `4.38.0-2026.1.2.1`.
 
 ## Configure the server
 
-1. [Install the pinned Lean nightly once](#install-lean-once) for the
-   account running the MCP server. On Linux, install
-   Bubblewrap at `/usr/bin/bwrap`. See [macOS setup](docs/macos.md) for native
-   sandbox requirements.
+1. On Linux, provide Bubblewrap at `/usr/bin/bwrap` and allow nested
+   user namespaces. On macOS, check that
+   [the native sandbox](docs/macos.md) is available.
 2. Prepare a dedicated, approved Lake workspace with `lake-manifest.json` and
    `lakefile.toml` or `lakefile.lean`. Keep tokens, environment files, sockets,
    and unrelated source out of this workspace. Do not use your home directory.
@@ -53,79 +52,30 @@ The server rejects that directory and its children as projects.
 If the host cannot set the working directory, pin an approved path with
 `LEAN_PLUGIN_PROJECT` or enable caller selection as shown below.
 
-### Install Lean once
+### Choose the runtime
 
-Choose the [official release][release] for the server's Node.js platform
-and architecture. Check `node -p 'process.platform + " " + process.arch'`.
+Leave `LEAN_SYSROOT` unset for a standard npm or pnpm installation.
+The server resolves its exact platform dependency relative to the installed
+server. It checks the [official nightly][release] version in the sandbox.
+It never searches `PATH` for Lean, runs elan, or downloads a toolchain.
 
-| Node.js | Release archive |
-| --- | --- |
-| linux x64 | `lean-4.38.0-nightly-2026-12-09-linux.tar.zst` |
-| linux arm64 | `lean-4.38.0-nightly-2026-12-09-linux_aarch64.tar.zst` |
-| darwin x64 | `lean-4.38.0-nightly-2026-12-09-darwin.tar.zst` |
-| darwin arm64 | `lean-4.38.0-nightly-2026-12-09-darwin_aarch64.tar.zst` |
+For a project-local installation, add the server as a development dependency
+in a parent directory of the Lake project. For example, run the following
+in a directory that contains `package.json` and a child project at
+`assets/Proof`.
 
-Keep the archive's top-level directory directly under the host's storage root.
-
-- Agent Plugin hosts that supply both `PLUGIN_ROOT` and `PLUGIN_DATA` use
-  `$PLUGIN_DATA/lean-4.38.0-nightly-2026-12-09-linux` on Linux x64.
-  Use the real, absolute data directory. Omit `LEAN_SYSROOT` entirely.
-  The server never retries a missing or invalid installation under home.
-- Direct sessions use `~/.local/share/lean-plugin/` as the storage root.
-  A standalone `PLUGIN_DATA` has no effect on the server.
-
-Keep plugin data separate from projects and under host control. Avoid symlinks.
-To install once, run the following Bash example as the server account with
-GitHub CLI, shasum, Zstandard and tar. For a plugin, export `PLUGIN_DATA` in
-the setup shell with the host's actual data path. For direct sessions, unset
-it. Change `release` to the archive name above without `.tar.zst` for your host.
-
-```bash
-(
-  set -euo pipefail
-  if [[ ${PLUGIN_DATA+x} ]]; then
-    base=$PLUGIN_DATA
-  else
-    [[ $HOME == /* ]]
-    cd -P "$HOME"
-    base=$PWD/.local/share/lean-plugin
-  fi
-  [[ $base == /* && $base != / ]]
-  mkdir -p "$base"
-  cd -P "$base"
-  [[ $PWD == "$base" ]]
-  release=lean-4.38.0-nightly-2026-12-09-linux
-  if [[ -e $release || -L $release ]]; then
-    echo "Already present. Check $release before replacing it." >&2
-    exit 1
-  fi
-  stage=$(mktemp -d .lean.XXXXXXXX)
-  trap 'rm -rf "$stage"' EXIT
-  repo=leanprover/lean4-nightly
-  tag=nightly-2026-12-09
-  asset=$release.tar.zst
-  digest=$(gh api "repos/$repo/releases/tags/$tag" \
-    --jq ".assets[] | select(.name == \"$asset\") | .digest")
-  [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
-  gh release download "$tag" -R "$repo" -p "$asset" -D "$stage"
-  printf '%s  %s\n' "${digest#sha256:}" "$stage/$asset" | shasum -a 256 -c -
-  zstd -dc "$stage/$asset" | tar -xf - -C "$stage"
-  mv "$stage/$release" .
-)
+```sh
+pnpm add --save-dev @lean-mcp/lean-mcp
 ```
 
-Run one setup at a time. It checks the official asset digest and moves the
-complete release into place. It stops if the destination already exists.
-Keep a working installation. For a partial installation, move just that
-directory aside and rerun. Other versions and plugin state can coexist.
+Launch `node_modules/.bin/lean-mcp` with `assets/Proof` as its working
+directory. Keep optional dependencies enabled. If the package manager
+omits the platform package or its version is wrong, both tools report
+`unavailable`. Reinstall with optional dependencies on the target platform.
 
-The server checks the Lean version in the sandbox. It never runs elan,
-searches `PATH` for a toolchain, or downloads Lean during a request.
-
-For a custom installation, set `LEAN_SYSROOT` to the absolute path of the
-unpacked release containing `bin/lean` and `bin/lake`. An explicit setting
-always wins. Empty, relative, missing or incompatible overrides fail the
-check without trying another installation.
+To use an existing unpacked nightly, set `LEAN_SYSROOT` to the absolute
+directory containing `bin/lean` and `bin/lake`. An explicit override always
+wins. An invalid override fails without trying another installation.
 
 ### Select a project for one call
 
@@ -212,12 +162,9 @@ npm run verify-lean
 
 Lean core and Std are the verified default.
 Mathlib support through the offline MCP is unverified.
-Linux checks and macOS file diagnostics run without network access.
-On macOS, `lean_verify` uses Lake’s own Seatbelt sandbox without an outer
-adapter sandbox. Lake can access the network while resolving dependencies.
-See [what the check copies](#what-a-verification-result-covers).
-A populated `.lake/packages` alone does not verify dependency resolution.
-A build cache alone does not verify dependency resolution either.
+Both tools run project code without network access. Prepare the manifest
+and any external dependencies before checking. The verifier works on a
+[disposable copy](#what-a-verification-result-covers) of the Lake project.
 
 The `lake check` phase defaults to 240 seconds.
 Set `LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS` at server startup to increase it.
@@ -244,7 +191,7 @@ See `tools/list` for schemas. Read `structuredContent.status` to distinguish a
 Lean rejection (`failed`) from a verifier that could not check (`unavailable`).
 MCP clients without structured output can read the same result as JSON text.
 Checks that reach the toolchain report the canonical `project` path.
-Use `output` to investigate the result; it may contain local paths. For
+The `output` field can include local paths. For
 `invalid_input`, retry with an existing project-relative file without symlink
 components.
 
@@ -263,7 +210,7 @@ and package verification omit both fields.
 ## Read the official Lean skills
 
 Use `resources/list` to discover the bundled Lean and Mathlib guides.
-Read a listed URI with `resources/read`, for example:
+Pass a listed URI to `resources/read`.
 
 ```js
 const guide = await client.readResource({
@@ -278,8 +225,8 @@ at `dist/lean-skills/LICENSE` in the installed package.
 
 ## What a verification result covers
 
-A check covers a disposable workspace copy, not the original workspace or a
-Git commit. Edits during copying can mix files from different points in time.
+Each check runs in a disposable copy of the workspace. Edits during copying
+can mix files from different points in time.
 Symbolic links remain links, and the sandbox determines which targets can be
 reached. Run verification again after editing.
 
@@ -320,7 +267,7 @@ The source test suite uses an explicit toolchain for reproducible checks.
 Proof tests skip if `LEAN_SYSROOT` is unset or Linux cannot start Bubblewrap.
 The suite can still pass. For the host checks in `.github/workflows/check.yaml`,
 set `LEAN_SYSROOT` to the absolute path of the
-[unpacked Lean nightly](#configure-the-server) for your OS.
+[unpacked Lean nightly](#choose-the-runtime) for your OS.
 
 - Linux (`linux-proof`): With working Bubblewrap, run
   `pnpm exec run-p 'check:!(test)'` followed by
