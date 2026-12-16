@@ -61,9 +61,16 @@ await test(
     const lib = path.join(runtime, "lib", "lean");
     await mkdir(lib, { recursive: true });
     await Promise.all(
-      ["Init", "Std", "Lean", "Lake"].map(async (module) => {
-        await writeFile(path.join(lib, `${module}.olean`), "fixture");
-      })
+      ["Init", "Std", "Lean", "Lake"].flatMap((module) =>
+        ["olean", "olean.private", "olean.server", "ir"].map(
+          async (extension) => {
+            await writeFile(
+              path.join(lib, `${module}.${extension}`),
+              "fixture"
+            );
+          }
+        )
+      )
     );
     await Promise.all(
       ["leanchecker", "leanexport", "leanir"].map(async (tool) => {
@@ -111,6 +118,9 @@ await test(
     );
     await check("unavailable");
     await writeFile(child, JSON.stringify(manifest));
+    await rm(path.join(lib, "Std.olean.private"));
+    await check("unavailable");
+    await writeFile(path.join(lib, "Std.olean.private"), "fixture");
     await rm(path.join(runtime, "bin", "leanchecker"));
     await check("unavailable");
     await rm(path.join(modules, name));

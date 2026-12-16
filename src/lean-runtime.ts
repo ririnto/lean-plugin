@@ -6,7 +6,12 @@ import { fileURLToPath } from "node:url";
 
 import { z } from "zod/v4";
 
-import { hostPlatform, leanVersion, runtimeVersion } from "./lean-version.ts";
+import {
+  hostPlatform,
+  leanVersion,
+  runtimeFiles,
+  runtimeVersion
+} from "./lean-version.ts";
 import { approvedToolchain, pluginData } from "./workspace.ts";
 
 export const packageInfo = z
@@ -40,15 +45,7 @@ const bundledToolchain = async () => {
   }).parse(JSON.parse(await readFile(manifest, "utf-8")));
   const root = await realpath(path.dirname(manifest));
   await Promise.all(
-    [
-      "bin/leanchecker",
-      "bin/leanexport",
-      "bin/leanir",
-      "lib/lean/Init.olean",
-      "lib/lean/Lean.olean",
-      "lib/lean/Lake.olean",
-      "lib/lean/Std.olean"
-    ].map(async (entry) => {
+    runtimeFiles.map(async (entry) => {
       const file = path.join(root, entry);
       const info = await stat(file);
       if (

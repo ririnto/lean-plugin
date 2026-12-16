@@ -21,3 +21,16 @@ export const hostPlatform = leanPlatforms.find(
 export const runtimeDependencies = Object.fromEntries(
   leanPlatforms.map(({ name }) => [name, runtimeVersion])
 );
+
+export const runtimeFiles = [
+  "bin/lean",
+  "bin/lake",
+  "bin/leanchecker",
+  "bin/leanexport",
+  "bin/leanir",
+  ...["Init", "Std", "Lean", "Lake"].flatMap((module) =>
+    ["olean", "olean.private", "olean.server", "ir"].map(
+      (extension) => `lib/lean/${module}.${extension}`
+    )
+  )
+];
