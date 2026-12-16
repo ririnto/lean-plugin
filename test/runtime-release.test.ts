@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import childProcess, { execFileSync, spawnSync } from "node:child_process";
 import { hash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtempDisposable, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,15 +10,21 @@ import { test } from "node:test";
 import timers from "node:timers/promises";
 import { zstdCompressSync } from "node:zlib";
 
-import { registry, repository } from "../.github/scripts/release-state.ts";
+import { installForAudit } from "../.github/scripts/npm-install.ts";
+import {
+  clients,
+  registry,
+  repository
+} from "../.github/scripts/release-state.ts";
 import {
   checkRun,
   checkRuntimeManifest,
   planRuntime,
-  resolveRuntime,
+  installRuntime,
   runtimeArchive,
   runtimeState
 } from "../.github/scripts/runtime-release.ts";
+import type { RuntimePackage } from "../src/lean-version.ts";
 import {
   commonPackages,
   hostPlatform,
@@ -480,13 +486,17 @@ const useClock = (context: TestContext) => {
   });
 };
 
-const unavailable = (name: string, code = "ETARGET") => ({
+const unavailable = (
+  name: string,
+  code = "ETARGET",
+  version = runtimeVersion
+) => ({
   status: 1,
   signal: null,
   stdout: JSON.stringify({
     error: {
       code,
-      summary: `No matching version found for ${name}@${runtimeVersion}.`
+      summary: `No matching version found for ${name}@${version}.`
     }
   })
 });
@@ -506,17 +516,54 @@ const writeLock = (cwd: string, name: string, entry?: unknown) => {
   return { status: 0, signal: null, stdout: "{}" };
 };
 
+const installInTemp = async (target: RuntimePackage) => {
+  await using directory = await mkdtempDisposable(
+    path.join(tmpdir(), "audit-")
+  );
+  await installRuntime(directory.path, target, integrity, 0);
+};
+
+const mockInstall = (
+  context: TestContext,
+  name: string,
+  version = runtimeVersion
+) =>
+  context.mock.method(
+    childProcess,
+    "execFileSync",
+    (cmd: string, args: string[], { cwd }: { cwd: string }) => {
+      assert.equal(cmd, "npm");
+      assert.equal(args[0], "ci");
+      assert.ok(
+        args.includes("--ignore-scripts") && args.includes("--fetch-retries=0")
+      );
+      assert.ok(existsSync(path.join(cwd, "package-lock.json")));
+      const directory = path.join(cwd, "node_modules", name);
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(
+        path.join(directory, "package.json"),
+        JSON.stringify({ name, version })
+      );
+    }
+  );
+
 const locked = { version: runtimeVersion, resolved: tarball, integrity };
 
 await test("npm resolution uses fresh directories and the remaining archive deadline", async (context) => {
   useClock(context);
+  const ci = mockInstall(context, part.name);
   const directories = new Set<string>();
   const call = context.mock.method(
     childProcess,
     "spawnSync",
-    (cmd: string, args: string[], { cwd }: { cwd: string }) => {
+    (
+      cmd: string,
+      args: string[],
+      { cwd, timeout }: { cwd: string; timeout: number }
+    ) => {
       assert.equal(cmd, "npm");
       assert.equal(args[0], "install");
+      assert.equal(timeout, Math.min(60_000, 1_200_000 - performance.now()));
       assert.ok(
         args.includes("--package-lock-only") &&
           args.includes("--prefer-online") &&
@@ -531,13 +578,14 @@ await test("npm resolution uses fresh directories and the remaining archive dead
     }
   );
   await timers.setTimeout(980_000);
-  await resolveRuntime(part, integrity, 0);
+  await installInTemp(part);
   assert.equal(performance.now(), 990_000);
   assert.equal(call.mock.callCount(), 2);
-  await assert.rejects(resolveRuntime(part, integrity, 0), /1200s .*ETARGET/u);
+  await assert.rejects(installInTemp(part), /1200s .*ETARGET/u);
   assert.equal(performance.now(), 1_200_000);
-  await assert.rejects(resolveRuntime(part, integrity, 0), /1200s/u);
+  await assert.rejects(installInTemp(part), /1200s/u);
   assert.equal(call.mock.callCount(), 23);
+  assert.equal(ci.mock.callCount(), 1);
   for (const cwd of directories) {
     assert.ok(!existsSync(cwd));
   }
@@ -545,8 +593,10 @@ await test("npm resolution uses fresh directories and the remaining archive dead
 
 await test("unrelated npm errors, partial locks and wrong resolved bytes are terminal", async (context) => {
   useClock(context);
+  const ci = mockInstall(context, part.name);
   const attempts = [
     () => unavailable(runtimePackage.name),
+    () => unavailable(part.name, "ETARGET", "0.0.0-stage"),
     () => unavailable(part.name, "E401"),
     () => unavailable(part.name, "EINTEGRITY"),
     (cwd: string) => {
@@ -571,9 +621,10 @@ await test("unrelated npm errors, partial locks and wrong resolved bytes are ter
     }
   );
   await Array.fromAsync(attempts, async () => {
-    await assert.rejects(resolveRuntime(part, integrity, 0));
+    await assert.rejects(installInTemp(part));
   });
   assert.equal(index, attempts.length);
+  assert.equal(ci.mock.callCount(), 0);
   assert.equal(performance.now(), 0);
 });
 
@@ -582,10 +633,11 @@ await test("a silent platform omission only waits for a confirmed missing instal
   const [target] = leanPlatforms;
   const { name } = target;
   const resolved = `${registry}/${name}/-/${path.basename(name)}-${runtimeVersion}.tgz`;
+  const ci = mockInstall(context, name);
   const pending = {
     ...stub,
     name,
-    versions: { "0.0.0-stage": { name, version: "0.0.0-stage" } }
+    versions: { "0.0.0-stage": { name, version: "0.0.0-stage", stub: true } }
   };
   const current = {
     name,
@@ -599,7 +651,7 @@ await test("a silent platform omission only waits for a confirmed missing instal
     "dist-tags": releaseTags
   };
   let installable = false;
-  let lagging = true;
+  let installMetadata: unknown = pending;
   context.mock.method(globalThis, "fetch", (url: string, opts: RequestInit) => {
     assert.equal(url, `${registry}/${name.replace("/", "%2f")}`);
     assert.equal(opts.method ?? "GET", "GET");
@@ -607,7 +659,7 @@ await test("a silent platform omission only waits for a confirmed missing instal
     const headers = new Headers(opts.headers);
     assert.equal(headers.get("accept"), "application/json");
     assert.equal(headers.get("npm-command"), "install");
-    return Response.json(lagging ? pending : current);
+    return Response.json(installMetadata);
   });
   const call = context.mock.method(
     childProcess,
@@ -619,15 +671,63 @@ await test("a silent platform omission only waits for a confirmed missing instal
       return writeLock(cwd, name, entry);
     }
   );
-  await resolveRuntime(target, integrity, 0);
+  await installInTemp(target);
   assert.equal(performance.now(), 10_000);
-  lagging = false;
+  installMetadata = current;
   installable = false;
   await assert.rejects(
-    resolveRuntime(target, integrity, 0),
+    installInTemp(target),
     /omitted the available platform/u
   );
-  assert.equal(call.mock.callCount(), 3);
+  installMetadata = { ...pending, "dist-tags": { latest: runtimeVersion } };
+  installable = false;
+  await assert.rejects(installInTemp(target));
+  assert.equal(call.mock.callCount(), 4);
+  assert.equal(ci.mock.callCount(), 1);
+  assert.equal(performance.now(), 10_000);
+});
+
+await test("client installs require the exact locked release and never retry npm ci", async (context) => {
+  useClock(context);
+  const [name] = clients;
+  const version = "4.38.0-2026.12.14.10";
+  const target = { name, version, integrity };
+  let attempts = 0;
+  context.mock.method(
+    childProcess,
+    "spawnSync",
+    (_cmd: string, args: string[], { cwd }: { cwd: string }) => {
+      assert.ok(!args.includes("--omit=optional"));
+      assert.deepEqual(
+        JSON.parse(readFileSync(path.join(cwd, "package.json"), "utf-8")),
+        { dependencies: { [name]: version } }
+      );
+      attempts += 1;
+      return attempts === 1
+        ? unavailable(name, "ETARGET", version)
+        : writeLock(cwd, name, {
+            version,
+            integrity,
+            resolved: `${registry}/${name}/-/${path.basename(name)}-${version}.tgz`
+          });
+    }
+  );
+  const ci = mockInstall(context, name, version);
+  const run = async () => {
+    await using directory = await mkdtempDisposable(
+      path.join(tmpdir(), "client-audit-")
+    );
+    await installForAudit(directory.path, target, 0);
+  };
+  await run();
+  ci.mock.mockImplementationOnce(() => {
+    throw new Error("npm ci failed");
+  });
+  await assert.rejects(run(), /npm ci failed/u);
+  ci.mock.mockImplementationOnce(() => Buffer.alloc(0));
+  await assert.rejects(run(), { code: "ENOENT" });
+  assert.equal(ci.mock.callCount(), 3);
+  assert.equal(attempts, 4);
   assert.equal(performance.now(), 10_000);
 });
 

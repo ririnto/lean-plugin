@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { hash, X509Certificate } from "node:crypto";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { mkdtempDisposable } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -11,6 +11,7 @@ import packageInfo from "../../package.json" with { type: "json" };
 import { releaseVersion } from "../../scripts/release-version.ts";
 import { leanBaseVersion } from "../../src/lean-version.ts";
 import { inspectClient } from "./client-package.ts";
+import { installForAudit } from "./npm-install.ts";
 import {
   checkArtifacts,
   checkProvenance,
@@ -129,6 +130,7 @@ const verify = async () => {
     !initial && GITHUB_RUN_ATTEMPT === SUBMIT_ATTEMPT
       ? record(JSON.parse(process.env.PREVIOUS_TAGS ?? ""))
       : undefined;
+  const start = performance.now();
   await waitFor(`${name}@${version}`, async () => {
     const exact = await get(`${url}/${version}`);
     if (exact.status === 404) {
@@ -205,19 +207,7 @@ const verify = async () => {
   await using directory = await mkdtempDisposable(
     path.join(tmpdir(), "lean-release-")
   );
-  writeFileSync(path.join(directory.path, "package.json"), "{}");
-  execFileSync(
-    "npm",
-    [
-      "install",
-      `${name}@${version}`,
-      "--ignore-scripts",
-      "--no-audit",
-      "--no-fund",
-      `--registry=${registry}`
-    ],
-    { cwd: directory.path, stdio: "inherit" }
-  );
+  await installForAudit(directory.path, { name, version, integrity }, start);
   const certificate = checkProvenance(
     JSON.parse(
       execFileSync(
