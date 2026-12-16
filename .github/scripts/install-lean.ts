@@ -73,7 +73,14 @@ assert.equal(`sha256:${digest.digest("hex")}`, expected);
 await mkdir(target);
 const tar = spawn(
   "tar",
-  ["-xf", "-", "--directory", target, "--strip-components=1"],
+  [
+    ...(hostPlatform.os === "linux" ? ["--ignore-zeros"] : []),
+    "-xf",
+    "-",
+    "--directory",
+    target,
+    "--strip-components=1"
+  ],
   {
     stdio: ["pipe", "inherit", "inherit"]
   }

@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { hash } from "node:crypto";
+import { mkdtempDisposable, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
+import { zstdCompressSync } from "node:zlib";
 
 import { repository } from "../.github/scripts/release-state.ts";
 import {
@@ -9,6 +15,7 @@ import {
 } from "../.github/scripts/runtime-release.ts";
 import {
   commonPackages,
+  hostPlatform,
   leanBaseVersion,
   leanPlatforms,
   runtimePackage,
@@ -17,6 +24,78 @@ import {
   platformDependencies,
   runtimeVersion
 } from "../src/lean-version.ts";
+
+await test(
+  "the nightly installer drains padded GNU tar input and rejects truncated Zstd",
+  { skip: process.platform !== "linux" },
+  async () => {
+    assert.ok(hostPlatform);
+    const name = `${hostPlatform.release}.tar.zst`;
+    const pin = await readFile("lean-toolchain", "utf-8");
+    const [, tag] = pin.trim().split(":");
+    await using fixture = await mkdtempDisposable(
+      path.join(tmpdir(), "lean-asset-")
+    );
+    const root = fixture.path;
+    await writeFile(
+      path.join(root, "gh"),
+      '#!/bin/sh\nprintf "%s\\n" "$RELEASE"\n',
+      { mode: 0o755 }
+    );
+    await writeFile(
+      path.join(root, "curl"),
+      '#!/bin/sh\ncp "$INPUT" "$RUNNER_TEMP/$ASSET"\n',
+      { mode: 0o755 }
+    );
+    const tar = execFileSync("tar", ["-cf", "-", "src/lean-version.ts"]);
+    const padded = zstdCompressSync(
+      Buffer.concat([tar, Buffer.alloc(1024 * 1024)])
+    );
+    const install = async (data: Buffer) => {
+      await using directory = await mkdtempDisposable(
+        path.join(root, "runner-")
+      );
+      const input = path.join(directory.path, "input");
+      await writeFile(input, data);
+      const asset = {
+        name,
+        state: "uploaded",
+        size: data.length,
+        digest: `sha256:${hash("sha256", data)}`,
+        browser_download_url: `https://github.com/leanprover/lean4-nightly/releases/download/${tag}/${name}`
+      };
+      const result = spawnSync(
+        process.execPath,
+        [".github/scripts/install-lean.ts"],
+        {
+          encoding: "utf-8",
+          timeout: 10_000,
+          env: {
+            PATH: `${root}:/usr/bin:/bin`,
+            RUNNER_TEMP: directory.path,
+            ASSET: name,
+            INPUT: input,
+            RELEASE: JSON.stringify({
+              tag_name: tag,
+              draft: false,
+              assets: [asset]
+            })
+          }
+        }
+      );
+      assert.ifError(result.error);
+      if (result.status === 0) {
+        assert.deepEqual(
+          await readFile(path.join(directory.path, "lean/lean-version.ts")),
+          await readFile("src/lean-version.ts")
+        );
+      }
+      return result.status;
+    };
+    assert.equal(await install(padded), 0);
+    assert.equal(await install(padded.subarray(0, -1)), 1);
+  }
+);
 
 await test("only successful main builds of the exact revision can supply release artifacts", () => {
   const commit = "c".repeat(40);
