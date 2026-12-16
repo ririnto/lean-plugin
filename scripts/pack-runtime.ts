@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { constants } from "node:fs";
 import {
   access,
+  appendFile,
   cp,
   mkdir,
   mkdtempDisposable,
@@ -94,13 +95,13 @@ assert.ok(
 );
 await Array.fromAsync(runtimeParts, async (target) => {
   const root = path.join(packages, path.basename(target.name));
-  const first = target.part === 1;
-  await writeFile(
-    path.join(root, "modules.ltar"),
-    first
-      ? modulesArchive.subarray(0, offset)
-      : [moduleHeader, modulesArchive.subarray(offset)]
-  );
+  const part = path.join(root, "modules.ltar");
+  if (target.part === 1) {
+    await writeFile(part, modulesArchive.subarray(0, offset));
+  } else {
+    await writeFile(part, moduleHeader);
+    await appendFile(part, modulesArchive.subarray(offset));
+  }
   integrities[target.name] = await packRuntimePackage(
     source,
     destination,
