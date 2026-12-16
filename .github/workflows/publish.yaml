@@ -167,7 +167,7 @@ jobs:
           unzip -p "$1" lean-mcp-lean-mcp.tgz > "$GITHUB_WORKSPACE/lean-mcp-lean-mcp.tgz"
       - uses: actions/setup-node@v6
         with:
-          node-version: "24"
+          node-version: "24.24.0"
       - uses: pnpm/action-setup@v6
       - name: Compare the tested archive with a clean pack from the release commit
         shell: sh

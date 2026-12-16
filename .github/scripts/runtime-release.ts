@@ -327,7 +327,17 @@ export const runtimeState = (value: unknown, { name }: Platform) => {
   const metadata = record(value);
   assert.equal(metadata.name, name);
   const versions = record(metadata.versions);
-  for (const previous of Object.keys(versions)) {
+  const tags = record(metadata["dist-tags"]);
+  for (const [previous, entry] of Object.entries(versions)) {
+    if (previous === "0.0.0-stage") {
+      assert.partialDeepStrictEqual(entry, {
+        name,
+        version: previous,
+        stub: true
+      });
+      assert.ok(!Object.values(tags).includes(previous));
+      continue;
+    }
     if (previous === "0.0.1") {
       continue;
     }
@@ -340,7 +350,6 @@ export const runtimeState = (value: unknown, { name }: Platform) => {
       `Refusing to roll back ${name}`
     );
   }
-  const tags = record(metadata["dist-tags"]);
   assert.ok(
     typeof tags.latest === "string" && Object.hasOwn(versions, tags.latest)
   );
@@ -401,15 +410,21 @@ const publish = async () => {
       }
     }
   );
-  checkMain();
-  await Array.fromAsync(plan, async ({ target, tags, exists }) => {
-    const { tags: current } = await readState(target);
-    assert.deepEqual(
-      current,
-      exists ? tags : { ...tags, [tag]: runtimeVersion }
+  await Array.fromAsync(plan, async ({ target, tags }) => {
+    const current = await waitFor<Record<string, unknown>>(
+      `${target.name} ${tag}`,
+      async () => {
+        const { tags: updated } = await readState(target);
+        if (updated[tag] !== runtimeVersion) {
+          assert.deepEqual(updated, tags);
+          return false;
+        }
+        assert.deepEqual(updated, { ...tags, [tag]: runtimeVersion });
+        return updated;
+      }
     );
-    assert.equal(current[tag], runtimeVersion);
     if (current.latest !== runtimeVersion) {
+      checkMain();
       execFileSync(
         "npm",
         [

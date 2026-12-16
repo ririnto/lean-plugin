@@ -76,15 +76,42 @@ await test("the runtime package must match its target and contain no hooks or de
 await test("runtime release distinguishes the initial target check, a partial promotion, and a newer release", () => {
   const [target] = leanPlatforms;
   const tag = `lean-${leanBaseVersion}`;
+  const stub = { name: target.name, version: "0.0.0-stage", stub: true };
   const start = {
     name: target.name,
-    versions: { "0.0.1": {} },
+    versions: { [stub.version]: stub, "0.0.1": {} },
     "dist-tags": { latest: "0.0.1" }
   };
   assert.deepEqual(runtimeState(start, target), {
     tags: start["dist-tags"],
     exists: false
   });
+  for (const change of [
+    { stub: false },
+    { name: leanPlatforms[1].name },
+    { version: "0.0.1" }
+  ]) {
+    assert.throws(() =>
+      runtimeState(
+        {
+          ...start,
+          versions: {
+            ...start.versions,
+            [stub.version]: { ...stub, ...change }
+          }
+        },
+        target
+      )
+    );
+  }
+  for (const key of ["latest", tag, "other"]) {
+    assert.throws(() =>
+      runtimeState(
+        { ...start, "dist-tags": { latest: "0.0.1", [key]: stub.version } },
+        target
+      )
+    );
+  }
   for (const latest of ["0.0.1", runtimeVersion]) {
     const tags = { latest, [tag]: runtimeVersion };
     assert.deepEqual(
