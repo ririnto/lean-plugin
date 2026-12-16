@@ -414,23 +414,79 @@ export const checkRun = (value: unknown, commit: string) => {
   });
 };
 
+export const checkRuntimeJobs = (
+  inventory: unknown,
+  commit: string,
+  run: string,
+  reusable: boolean
+) => {
+  assert.ok(Array.isArray(inventory) && inventory.length > 0);
+  const pages = inventory.map(record);
+  const jobs = pages.flatMap((page) => {
+    assert.ok(Array.isArray(page.jobs));
+    return page.jobs.map(record);
+  });
+  assert.ok(pages.every((page) => page.total_count === jobs.length));
+  for (const job of [
+    "linux-proof",
+    "macos-proof",
+    "linux-arm64-proof",
+    "macos-x64-proof"
+  ]) {
+    const name = reusable ? `runtime-build / ${job}` : job;
+    const matching = jobs.filter((entry) => entry.name === name);
+    const attempts = new Map<number, Record<string, unknown>>();
+    for (const entry of matching) {
+      const attempt = entry.run_attempt;
+      assert.ok(
+        typeof attempt === "number" &&
+          Number.isSafeInteger(attempt) &&
+          attempt > 0
+      );
+      assert.equal(String(entry.run_id), run);
+      assert.equal(entry.head_sha, commit);
+      assert.ok(!attempts.has(attempt), `Duplicate runtime proof ${name}`);
+      attempts.set(attempt, entry);
+    }
+    assert.ok(matching.length, `Missing runtime proof ${name}`);
+    assert.partialDeepStrictEqual(attempts.get(Math.max(...attempts.keys())), {
+      status: "completed",
+      conclusion: "success"
+    });
+  }
+};
+
 const checkSource = () => {
   checkMain();
-  const { CHECKED_RUN, GITHUB_SHA } = process.env;
-  if (CHECKED_RUN !== undefined && CHECKED_RUN !== "") {
-    assert.match(CHECKED_RUN, /^[1-9]\d*$/u);
-    assert.ok(GITHUB_SHA !== undefined);
+  const { CHECKED_RUN, GITHUB_RUN_ID, GITHUB_SHA } = process.env;
+  assert.ok(GITHUB_SHA !== undefined);
+  const reuse = CHECKED_RUN !== undefined && CHECKED_RUN !== "";
+  const run = reuse ? CHECKED_RUN : GITHUB_RUN_ID;
+  assert.ok(run !== undefined && /^[1-9]\d*$/u.test(run));
+  const endpoint = `repos/${repo}/actions/runs/${run}`;
+  if (reuse) {
     checkRun(
-      JSON.parse(
-        execFileSync(
-          "gh",
-          ["api", `repos/${repo}/actions/runs/${CHECKED_RUN}`],
-          { encoding: "utf-8" }
-        )
-      ),
+      JSON.parse(execFileSync("gh", ["api", endpoint], { encoding: "utf-8" })),
       GITHUB_SHA
     );
   }
+  checkRuntimeJobs(
+    JSON.parse(
+      execFileSync(
+        "gh",
+        [
+          "api",
+          "--paginate",
+          "--slurp",
+          `${endpoint}/jobs?filter=all&per_page=100`
+        ],
+        { encoding: "utf-8" }
+      )
+    ),
+    GITHUB_SHA,
+    run,
+    !reuse
+  );
 };
 
 const prepare = async (preflight: boolean) => {

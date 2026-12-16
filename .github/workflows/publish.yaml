@@ -31,7 +31,7 @@ concurrency:
 
 jobs:
   runtime-build:
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'ririnto/lean-plugin' && inputs.checked_run == ''
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'ririnto/lean-plugin' && github.ref == 'refs/heads/main' && inputs.checked_run == ''
     uses: ./.github/workflows/check.yaml
     with:
       runtime_version: ${{ inputs.runtime_version }}
@@ -41,7 +41,7 @@ jobs:
     outputs:
       subjects: ${{ steps.archives.outputs.subjects }}
     if: >-
-      !cancelled() && github.event_name == 'workflow_dispatch' && github.repository == 'ririnto/lean-plugin' && github.ref == 'refs/heads/main' && (needs.runtime-build.result == 'success' ||
+      !cancelled() && github.event_name == 'workflow_dispatch' && github.repository == 'ririnto/lean-plugin' && github.ref == 'refs/heads/main' && !inputs.publish_runtime && ((inputs.checked_run == '' && needs.runtime-build.result == 'success') ||
         (inputs.checked_run != '' && needs.runtime-build.result == 'skipped'))
     runs-on: ubuntu-24.04
     timeout-minutes: 300
@@ -77,7 +77,6 @@ jobs:
           path: ${{ runner.temp }}/runtimes
           digest-mismatch: error
       - uses: actions/download-artifact@v8.0.2
-        if: ${{ !inputs.publish_runtime }}
         with:
           name: lean-plugin-clients
           github-token: ${{ github.token }}
@@ -85,26 +84,20 @@ jobs:
           path: ${{ runner.temp }}/clients
           digest-mismatch: error
       - name: Compare tested clients with a clean pack from main
-        if: ${{ !inputs.publish_runtime }}
         run: |-
           pnpm install --frozen-lockfile --ignore-scripts
           node scripts/pack-main.ts "$RUNNER_TEMP/reference-mcp.tgz" "$RUNNER_TEMP/reference-cli.tgz"
           cmp "$RUNNER_TEMP/reference-mcp.tgz" "$RUNNER_TEMP/clients/lean-plugin-mcp.tgz"
           cmp "$RUNNER_TEMP/reference-cli.tgz" "$RUNNER_TEMP/clients/lean-plugin-cli.tgz"
-      - name: Verify runtime archives and preflight the pnpm publisher
+      - name: Verify runtime archives and publication metadata
         id: archives
         env:
-          PUBLISH_RUNTIME: ${{ inputs.publish_runtime }}
+          PUBLISH_RUNTIME: "false"
           GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/runtime-release.ts prepare
       - uses: actions/attest@v4
         with:
           subject-path: ${{ runner.temp }}/runtimes/runtime-*/*.tgz
-      - name: Publish missing runtimes and verify the complete set
-        if: inputs.publish_runtime
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node .github/scripts/runtime-release.ts publish
 
   sign:
     needs: runtime
@@ -197,6 +190,7 @@ jobs:
           persist-credentials: false
       - &builds
         name: Require four platform checks and select the Linux upload
+        if: github.event_name == 'push'
         id: builds
         shell: sh
         env:
@@ -210,6 +204,7 @@ jobs:
             -f .github/scripts/release-artifacts.jq "$RUNNER_TEMP/builds.json" >> "$GITHUB_OUTPUT"
       - &download
         name: Download the selected artifact by immutable ID
+        if: github.event_name == 'push'
         uses: actions/download-artifact@v8.0.2
         with:
           artifact-ids: ${{ steps.builds.outputs.id }}
@@ -218,6 +213,7 @@ jobs:
           path: ${{ runner.temp }}/tested
       - &extract
         name: Require the tested CLI and MCP tarballs
+        if: github.event_name == 'push'
         shell: sh
         env:
           DIGEST: ${{ steps.builds.outputs.digest }}
@@ -247,14 +243,26 @@ jobs:
           cmp "$RUNNER_TEMP/reference-cli.tgz" lean-plugin-cli.tgz
 
   publish:
-    needs: [release, check, preflight]
+    needs: [runtime-build, release, check, preflight]
+    if: >-
+      !cancelled() && github.repository == 'ririnto/lean-plugin' && ((github.event_name == 'push' && needs.release.result == 'success' &&
+        needs.check.result == 'success' && needs.preflight.result == 'success') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_runtime &&
+        ((inputs.checked_run == '' && needs.runtime-build.result == 'success') ||
+         (inputs.checked_run != '' && needs.runtime-build.result == 'skipped'))))
     runs-on: ubuntu-24.04
-    timeout-minutes: 135
+    timeout-minutes: 300
     permissions:
       actions: read
+      attestations: write
       contents: read
       id-token: write
+    defaults:
+      run:
+        shell: sh
     env:
+      RUNTIME_VERSION: ${{ inputs.runtime_version }}
+      CHECKED_RUN: ${{ inputs.checked_run }}
       VERSION: ${{ needs.release.outputs.version }}
       LEAN_TAG: ${{ needs.release.outputs.lean_tag }}
       CLI_STEP: Publish the verified CLI tarball
@@ -267,8 +275,42 @@ jobs:
         with:
           node-version: "24.24.0"
           package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          version: "12.28.0"
+          cache: false
+      - name: Require the four successful platform jobs of the exact main commit
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/runtime-release.ts source
+      - uses: actions/download-artifact@v8.0.2
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          pattern: runtime-*
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.checked_run || github.run_id }}
+          path: ${{ runner.temp }}/runtimes
+          digest-mismatch: error
+      - name: Verify the complete runtime archives and publication metadata
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          PUBLISH_RUNTIME: "true"
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/runtime-release.ts prepare
+      - uses: actions/attest@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          subject-path: ${{ runner.temp }}/runtimes/runtime-*/*.tgz
+      - name: Publish missing runtimes and verify the complete set
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/runtime-release.ts publish
       - *builds
       - name: Check the preflight artifact identity
+        if: github.event_name == 'push'
         shell: sh
         env:
           EXPECTED_ID: ${{ needs.preflight.outputs.artifact }}
@@ -284,6 +326,7 @@ jobs:
       - *extract
       - &check-refs
         name: Check the release tag and current main commit
+        if: github.event_name == 'push'
         shell: sh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -295,6 +338,7 @@ jobs:
           test "$tag" = "$GITHUB_SHA"
           test "$main" = "$GITHUB_SHA"
       - name: Check the publisher and previous attempts
+        if: github.event_name == 'push'
         shell: sh
         env:
           GH_TOKEN: ${{ github.token }}

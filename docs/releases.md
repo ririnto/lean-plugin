@@ -3,7 +3,8 @@
 Use the [Publish workflow](../.github/workflows/publish.yaml) for packages
 with a trusted publisher. [Update the runtime](#update-the-runtime) with a
 manual run, then [release the clients](#update-the-cli-and-mcp-server) with
-a Git tag. Each job publishes directly to npm using GitHub Actions OIDC.
+a Git tag. The Linux `publish` job handles npm writes for both routes using
+GitHub Actions OIDC.
 
 ## Prepare a new package name
 
@@ -112,8 +113,9 @@ or keep it until promotion. The workflow leaves pending submissions alone.
 2. Merge the matching version through review. Push the tag at the current
    main commit when authorized. Keep both refs unchanged until verification
    finishes.
-3. All four jobs verify the existing published runtime. The workflow checks
-   both tested client tarballs against a clean pack of the tagged commit.
+3. All four platform jobs verify the existing published runtime. The publisher
+   uses job history as evidence and compares the two tarballs from
+   `linux-proof`'s `lean-plugin-clients` artifact with a clean pack of the tag.
    One job publishes both under the permanent Lean tag. It verifies their
    contents, dependencies, signatures and submitting workflow before
    moving `latest`.
@@ -125,6 +127,11 @@ retrying. A missing version alone cannot prove npm rejected a submission.
 For a first registration, compare each public version with its original
 archive and resume with the first confirmed missing package. Stop on
 different bytes or ambiguous status.
+
+If only `macos-proof` failed, rerun failed jobs in the original client release.
+When macOS succeeds, the publisher still checks the `linux-proof` upload from
+its earlier successful attempt of that run. Artifacts from other runs or
+commits cannot supply that evidence.
 
 For later runtime releases, reconcile each submission before dispatching
 again with the same Check run. The workflow skips exact published versions

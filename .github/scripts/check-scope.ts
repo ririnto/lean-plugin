@@ -51,18 +51,5 @@ const scope = () => {
 };
 
 if (import.meta.main) {
-  const mode = scope();
-  const targets = [
-    { job: "linux-proof", runner: "ubuntu-22.04", platform: "linux-x64-gnu" },
-    { job: "macos-proof", runner: "macos-15", platform: "darwin-arm64" },
-    {
-      job: "linux-arm64-proof",
-      runner: "ubuntu-22.04-arm",
-      platform: "linux-arm64-gnu"
-    },
-    { job: "macos-x64-proof", runner: "macos-15-intel", platform: "darwin-x64" }
-  ];
-  const selected = { docs: 1, server: 2, runtime: 4, release: 4 };
-  console.log(`mode=${mode}`);
-  console.log(`matrix=${JSON.stringify(targets.slice(0, selected[mode]))}`);
+  console.log(`mode=${scope()}`);
 }

@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { checkScope } from "../.github/scripts/check-scope.ts";
 
-await test("only runtime inputs require the native package matrix", () => {
+await test("only runtime inputs require all native platform builds", () => {
   assert.equal(checkScope(["README.md", "docs/macos.md"]), "docs");
   assert.equal(checkScope(["src/server.ts", "README.md"]), "server");
   assert.equal(checkScope(["assets/verification.html"]), "server");
