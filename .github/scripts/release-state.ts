@@ -67,6 +67,19 @@ export const waitFor = async <T extends object | true>(
   return await poll();
 };
 
+export const provenanceUrl = (
+  name: string,
+  version: string,
+  metadata: unknown
+) => {
+  const url = `${registry}/-/npm/v1/attestations/${name.replace("/", "%2f")}@${version}`;
+  assert.partialDeepStrictEqual(metadata, {
+    url,
+    provenance: { predicateType }
+  });
+  return url;
+};
+
 export const checkArtifacts = async (
   version: string,
   metadata: unknown,
@@ -74,11 +87,7 @@ export const checkArtifacts = async (
   bytes: Buffer,
   name: string
 ) => {
-  const url = `${registry}/-/npm/v1/attestations/${name.replace("/", "%2f")}@${version}`;
-  assert.partialDeepStrictEqual(metadata, {
-    url,
-    provenance: { predicateType }
-  });
+  const url = provenanceUrl(name, version, metadata);
   const download = await get(tarball);
   if (download.status === 404) {
     return "tarball returned 404";
@@ -88,8 +97,14 @@ export const checkArtifacts = async (
     bytes.equals(Buffer.from(await download.arrayBuffer())),
     "Registry tarball differs from CI"
   );
+  const proof = await readProvenance(url);
+  return typeof proof === "string" ? proof : (true as const);
+};
+
+export const readProvenance = async (url: string) => {
   const response = await get(url);
   if (response.status === 404) {
+    await response.body?.cancel();
     return "provenance returned 404";
   }
   assert.equal(response.status, 200);
@@ -99,12 +114,11 @@ export const checkArtifacts = async (
     assert.ok(typeof proof.predicateType === "string" && proof.predicateType);
     assert.ok(typeof payload === "string" && payload);
   }
-  assert.equal(
-    proofs.filter((proof) => proof.predicateType === predicateType).length,
-    1,
-    "Expected one npm provenance attestation"
+  const provenance = proofs.filter(
+    (proof) => proof.predicateType === predicateType
   );
-  return true as const;
+  assert.equal(provenance.length, 1, "Expected one npm provenance attestation");
+  return record(provenance[0].bundle);
 };
 
 export const previewVersion = "4.38.0-0.alpha.20261209.1";
@@ -276,20 +290,30 @@ export const verifiedProvenance = (
     "Expected one verified npm provenance attestation"
   );
   const bundle = record(proofs[0].bundle);
+  const statement = provenanceStatement(bundle, packageName, version, sha512);
+  const { rawBytes } = record(record(bundle.verificationMaterial).certificate);
+  assert.ok(typeof rawBytes === "string");
+  return { statement, certificate: Buffer.from(rawBytes, "base64") };
+};
+
+export const provenanceStatement = (
+  bundle: Record<string, unknown>,
+  packageName: string,
+  version: string,
+  sha512: string
+) => {
   const { payload } = record(bundle.dsseEnvelope);
   assert.ok(typeof payload === "string");
-  const statement = record(
-    JSON.parse(Buffer.from(payload, "base64").toString())
-  );
+  const bytes = Buffer.from(payload, "base64");
+  assert.ok(bytes.toString("base64") === payload, "Invalid provenance payload");
+  const statement = record(JSON.parse(bytes.toString()));
   assert.deepEqual(statement.subject, [
     {
       name: `pkg:npm/${packageName.replace("@", "%40")}@${version}`,
       digest: { sha512 }
     }
   ]);
-  const { rawBytes } = record(record(bundle.verificationMaterial).certificate);
-  assert.ok(typeof rawBytes === "string");
-  return { statement, certificate: Buffer.from(rawBytes, "base64") };
+  return statement;
 };
 
 export const checkProvenance = (

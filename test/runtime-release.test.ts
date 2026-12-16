@@ -4,6 +4,7 @@ import { hash } from "node:crypto";
 import { mkdtempDisposable, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { TestContext } from "node:test";
 import { test } from "node:test";
 import timers from "node:timers/promises";
 import { zstdCompressSync } from "node:zlib";
@@ -419,7 +420,8 @@ const published = {
   repository: { type: "git", url: `git+${repository}.git` },
   dist: { tarball, integrity }
 };
-const releaseTags = { [`lean-${leanBaseVersion}`]: runtimeVersion };
+const permanentTag = `lean-${leanBaseVersion}`;
+const releaseTags = { [permanentTag]: runtimeVersion };
 const available = {
   name: part.name,
   versions: { [runtimeVersion]: published },
@@ -433,12 +435,51 @@ const stub = {
   "dist-tags": { latest: "0.0.0-stage" }
 };
 
-await test("a published runtime waits for the version, provenance and tarball without resubmitting", async (context) => {
+const predicateType = "https://slsa.dev/provenance/v1";
+const attestations = {
+  url: `${registry}/-/npm/v1/attestations/${part.name.replace("/", "%2f")}@${runtimeVersion}`,
+  provenance: { predicateType }
+};
+const signed = { ...published, dist: { ...published.dist, attestations } };
+const statement = {
+  _type: "https://in-toto.io/Statement/v1",
+  predicateType,
+  subject: [
+    {
+      name: `pkg:npm/${part.name.replace("@", "%40")}@${runtimeVersion}`,
+      digest: { sha512: hash("sha512", archiveBytes) }
+    }
+  ],
+  predicate: {
+    buildDefinition: {
+      internalParameters: { github: { event_name: "workflow_dispatch" } },
+      externalParameters: {
+        workflow: {
+          repository,
+          ref: "refs/heads/main",
+          path: ".github/workflows/publish.yaml"
+        }
+      }
+    }
+  }
+};
+const proof = (value: unknown = statement) => {
+  const payload = Buffer.from(JSON.stringify(value)).toString("base64");
+  return Response.json({
+    attestations: [{ predicateType, bundle: { dsseEnvelope: { payload } } }]
+  });
+};
+
+const useClock = (context: TestContext) => {
   let now = 0;
   context.mock.method(performance, "now", () => now);
   context.mock.method(timers, "setTimeout", (ms: number) => {
     now += ms;
   });
+};
+
+await test("a published runtime waits for the version, provenance and tarball without resubmitting", async (context) => {
+  useClock(context);
   context.mock.method(
     globalThis,
     "fetch",
@@ -448,52 +489,116 @@ await test("a published runtime waits for the version, provenance and tarball wi
         return Response.json(available);
       }
       if (url === tarball) {
-        return now < 977_000
+        return performance.now() < 977_000
           ? new Response(null, { status: 404 })
           : new Response(archiveBytes);
       }
+      if (url === attestations.url) {
+        return proof();
+      }
       assert.equal(url, exact);
-      if (now < 680_000) {
+      if (performance.now() < 680_000) {
         return new Response(null, { status: 404 });
       }
-      if (now < 700_000) {
-        return Response.json(published);
-      }
-      const attestations = {
-        url: `${registry}/-/npm/v1/attestations/${part.name.replace("/", "%2f")}@${runtimeVersion}`,
-        provenance: { predicateType: "https://slsa.dev/provenance/v1" }
-      };
-      return Response.json({
-        ...published,
-        dist: { ...published.dist, attestations }
-      });
+      return Response.json(performance.now() < 700_000 ? published : signed);
     }
   );
   assert.deepEqual(await planRuntime(part, integrity), {
     exists: true,
+    history: [],
     tags: releaseTags
   });
   const archive = await runtimeArchive(part, integrity);
-  assert.equal(now, 980_000);
+  assert.equal(performance.now(), 980_000);
   assert.deepEqual(
     Buffer.from(await new Response(archive.body).arrayBuffer()),
     archiveBytes
   );
 });
 
-await test("an exact version ahead of package metadata never permits a second upload", async (context) => {
-  let now = 0;
-  context.mock.method(performance, "now", () => now);
-  context.mock.method(timers, "setTimeout", (ms: number) => {
-    now += ms;
+await test("a delayed npm proof shares the version deadline and downloads the runtime once", async (context) => {
+  useClock(context);
+  let downloads = 0;
+  let readyAt = Infinity;
+  context.mock.method(
+    globalThis,
+    "fetch",
+    (url: string, options: RequestInit) => {
+      assert.equal(options.method ?? "GET", "GET");
+      assert.equal(options.redirect, "error");
+      if (url === exact) {
+        return performance.now() < 600_000
+          ? new Response(null, { status: 404 })
+          : Response.json(signed);
+      }
+      if (url === attestations.url) {
+        return performance.now() >= readyAt
+          ? proof()
+          : new Response(null, { status: 404 });
+      }
+      assert.equal(url, tarball);
+      downloads += 1;
+      return new Response(archiveBytes);
+    }
+  );
+  await assert.rejects(
+    runtimeArchive(part, integrity),
+    /1200s .*provenance returned 404/u
+  );
+  assert.equal(performance.now(), 1_200_000);
+  assert.equal(downloads, 0);
+  const start = performance.now();
+  readyAt = start + 977_000;
+  const archive = await runtimeArchive(part, integrity);
+  await archive.body.cancel();
+  assert.equal(performance.now() - start, 980_000);
+  assert.equal(downloads, 1);
+});
+
+await test("runtime provenance rejects wrong URLs, HTTP errors, invalid subjects and sources without retrying", async (context) => {
+  const responses = [
+    Response.json({
+      ...signed,
+      dist: { ...signed.dist, attestations: { ...attestations, url: tarball } }
+    }),
+    Response.json(signed),
+    new Response(null, { status: 503 }),
+    Response.json(signed),
+    proof({ ...statement, subject: [] }),
+    Response.json(signed),
+    proof({ ...statement, predicate: {} }),
+    Response.json(signed),
+    proof(null)
+  ];
+  const pause = context.mock.method(timers, "setTimeout", () =>
+    assert.fail("Unexpected retry")
+  );
+  const request = context.mock.method(globalThis, "fetch", (url: string) => {
+    assert.ok(url === exact || url === attestations.url);
+    const response = responses.shift();
+    assert.ok(response);
+    return response;
   });
+  await assert.rejects(runtimeArchive(part, integrity));
+  assert.equal(responses.length, 8);
+  await assert.rejects(runtimeArchive(part, integrity), /503/u);
+  await assert.rejects(runtimeArchive(part, integrity));
+  await assert.rejects(runtimeArchive(part, integrity));
+  await assert.rejects(runtimeArchive(part, integrity));
+  assert.equal(responses.length, 0);
+  assert.equal(request.mock.callCount(), 9);
+  assert.equal(pause.mock.callCount(), 0);
+});
+
+await test("an exact version ahead of package metadata never permits a second upload", async (context) => {
+  useClock(context);
   context.mock.method(globalThis, "fetch", (url: string) => {
     if (url === exact) {
       return Response.json(published);
     }
     assert.equal(url, metadata);
     return Response.json(
-      now < 30_000
+      performance.now() < 30_000
         ? stub
         : {
             ...available,
@@ -503,7 +608,116 @@ await test("an exact version ahead of package metadata never permits a second up
   });
   const plan = await planRuntime(part, integrity);
   assert.equal(plan.exists, true);
-  assert.equal(now, 30_000);
+  assert.equal(performance.now(), 30_000);
+});
+
+const priorVersion = "4.37.0-nightly-2026-11-12";
+const priorRelease = {
+  name: part.name,
+  versions: { [priorVersion]: { name: part.name, version: priorVersion } },
+  "dist-tags": { latest: priorVersion, [permanentTag]: priorVersion }
+};
+const listed = {
+  name: part.name,
+  version: runtimeVersion,
+  dist: { integrity }
+};
+
+await test("a runtime with its prior tags waits without authorizing another upload", async (context) => {
+  const cases = [stub, priorRelease].flatMap((initial) =>
+    [false, true].map((exactFirst) => ({ initial, exactFirst }))
+  );
+  await Promise.all(
+    cases.map(async ({ initial, exactFirst }) => {
+      await context.test(
+        `${initial["dist-tags"].latest}, exact first ${exactFirst}`,
+        async (subtest) => {
+          useClock(subtest);
+          const previous = initial["dist-tags"];
+          const tags = { ...previous, ...releaseTags };
+          const versions = { ...initial.versions, [runtimeVersion]: listed };
+          let first = exactFirst;
+          subtest.mock.method(
+            globalThis,
+            "fetch",
+            (url: string, options: RequestInit) => {
+              assert.equal(options.method ?? "GET", "GET");
+              if (url === exact) {
+                return Response.json(published);
+              }
+              assert.equal(url, metadata);
+              if (first) {
+                first = false;
+                return Response.json(initial);
+              }
+              return Response.json({
+                name: part.name,
+                versions,
+                "dist-tags": performance.now() < 30_000 ? previous : tags
+              });
+            }
+          );
+          const state = await planRuntime(part, integrity);
+          assert.equal(state.exists, true);
+          assert.deepEqual(state.tags, tags);
+          assert.equal(performance.now(), 30_000);
+        }
+      );
+    })
+  );
+});
+
+await test("package metadata and the Lean tag share five minutes", async (context) => {
+  useClock(context);
+  context.mock.method(globalThis, "fetch", (url: string) => {
+    if (url === exact) {
+      return Response.json(published);
+    }
+    assert.equal(url, metadata);
+    return Response.json(
+      performance.now() < 240_000
+        ? stub
+        : { ...stub, versions: { ...stub.versions, ...available.versions } }
+    );
+  });
+  await assert.rejects(
+    planRuntime(part, integrity),
+    /300s .*waiting for Lean tag/u
+  );
+  assert.equal(performance.now(), 300_000);
+});
+
+await test("waiting for a runtime tag stops on registry drift", async (context) => {
+  const versions = { ...priorRelease.versions, ...available.versions };
+  const pending = { ...priorRelease, versions };
+  const tags = priorRelease["dist-tags"];
+  const changes = [
+    { "dist-tags": { ...tags, next: priorVersion } },
+    { "dist-tags": { ...tags, latest: runtimeVersion } },
+    { versions: { ...versions, "4.36.0-nightly-2026-10-01": {} } },
+    { versions: { ...versions, [`${runtimeVersion}.1`]: {} } },
+    { versions: priorRelease.versions },
+    ...[
+      { ...listed, version: priorVersion },
+      { ...listed, dist: { integrity, tarball: exact } },
+      { ...listed, dist: { integrity: "wrong" } }
+    ].map((entry) => ({ versions: { ...versions, [runtimeVersion]: entry } }))
+  ];
+  const responses = changes.flatMap((change) => [
+    pending,
+    { ...pending, ...change }
+  ]);
+  const pause = context.mock.method(timers, "setTimeout", () =>
+    assert.fail("Unexpected retry")
+  );
+  context.mock.method(globalThis, "fetch", () =>
+    Response.json(responses.shift())
+  );
+  await Array.fromAsync(changes, async () => {
+    await assert.rejects(planRuntime(part, integrity));
+  });
+  assert.equal(responses.length, 0);
+  assert.equal(pause.mock.callCount(), 0);
 });
 
 await test("a different runtime digest fails before waiting for provenance", async (context) => {
