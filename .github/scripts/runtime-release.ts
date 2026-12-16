@@ -21,6 +21,7 @@ import {
   hostPlatform,
   leanBaseVersion,
   leanPlatforms,
+  runtimeAlias,
   runtimePackage,
   nativeFiles,
   nativeLibrary,
@@ -351,7 +352,8 @@ const checkRuntimeSource = (statement: Record<string, unknown>) => {
 const verifyInstalled = async (
   cwd: string,
   targets: readonly RuntimePackage[],
-  checked: Record<string, unknown>
+  checked: Record<string, unknown>,
+  fromClient = false
 ) => {
   const { packages } = record(
     JSON.parse(await readFile(path.join(cwd, "package-lock.json"), "utf-8"))
@@ -372,7 +374,8 @@ const verifyInstalled = async (
   for (const { name } of targets) {
     const expected = checked[name];
     assert.ok(typeof expected === "string");
-    assert.partialDeepStrictEqual(record(packages)[`node_modules/${name}`], {
+    const location = `node_modules/${fromClient && name === runtimePackage.name ? runtimeAlias : name}`;
+    assert.partialDeepStrictEqual(record(packages)[location], {
       version: runtimeVersion,
       integrity: expected
     });
@@ -380,7 +383,8 @@ const verifyInstalled = async (
       report,
       name,
       runtimeVersion,
-      digestHex(expected)
+      digestHex(expected),
+      location
     );
     checkRuntimeSource(statement);
     assert.equal(
@@ -398,7 +402,8 @@ export const verifyInstalledRuntime = async (
   await verifyInstalled(
     cwd,
     [...commonPackages, platform],
-    record(JSON.parse(integrities))
+    record(JSON.parse(integrities)),
+    true
   );
 };
 

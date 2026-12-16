@@ -287,7 +287,8 @@ export const verifiedProvenance = (
   audit: unknown,
   packageName: string,
   version: string,
-  sha512: string
+  sha512: string,
+  location = `node_modules/${packageName}`
 ) => {
   const report = record(audit);
   assert.deepEqual(report.invalid, []);
@@ -298,7 +299,7 @@ export const verifiedProvenance = (
         entry.registry === "https://registry.npmjs.org/" &&
         entry.name === packageName &&
         entry.version === version &&
-        entry.location === `node_modules/${packageName}`
+        entry.location === location
     )
     .flatMap((entry) => records(entry.attestationBundles))
     .filter((proof) => proof.predicateType === predicateType);

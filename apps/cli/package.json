@@ -28,7 +28,7 @@
   ],
   "type": "module",
   "dependencies": {
-    "@lean-plugin/runtime": "workspace:*",
+    "lean-plugin-runtime": "workspace:@lean-plugin/runtime@*",
     "zod": "catalog:"
   },
   "engines": {

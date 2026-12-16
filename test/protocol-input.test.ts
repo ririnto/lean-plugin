@@ -129,6 +129,21 @@ const malformedCalls = async (request: Request) => {
 };
 
 const verifyWithoutArguments = async (request: Request) => {
+  const list = await request("tools/list", {
+    _meta: {
+      "io.modelcontextprotocol/protocolVersion": "2025-11-25",
+      "io.modelcontextprotocol/clientCapabilities": {},
+      "io.modelcontextprotocol/clientInfo": {
+        name: "lean-plugin-protocol-test",
+        version: "0.0.0"
+      }
+    }
+  });
+  assert.equal(list.error, undefined);
+  const { tools } = z
+    .object({ tools: z.array(z.object({ name: z.string() })) })
+    .parse(list.result);
+  assert.ok(tools.some(({ name }) => name === "lean_diagnostics"));
   const verification = await request("tools/call", { name: "lean_verify" });
   assert.equal(verification.error, undefined);
   assert.equal(

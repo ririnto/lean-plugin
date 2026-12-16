@@ -44,7 +44,10 @@ export const moduleHeader = Buffer.concat([
   Buffer.alloc(8),
   Buffer.from("modules.trace\0")
 ]);
-export const runtimeDependencies = { [runtimePackage.name]: runtimeVersion };
+export const runtimeAlias = "lean-plugin-runtime";
+export const runtimeDependencies = {
+  [runtimeAlias]: `npm:${runtimePackage.name}@${runtimeVersion}`
+};
 export type RuntimePackage =
   | (typeof leanPlatforms)[number]
   | (typeof runtimeParts)[number]

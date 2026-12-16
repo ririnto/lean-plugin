@@ -4,6 +4,12 @@ Use Node.js 24 or later on macOS or glibc Linux, on x64 or arm64.
 Install outside the Lake project.
 Install one package that provides `lean` per tools directory.
 The standalone CLI and standalone runtime also provide that command.
+Use a separate tools directory for either package.
+An older standalone MCP package can also expose its runtime's `lean`
+command in the same npm installation.
+If an older CLI supplies a local `lean-plugin` bin, npm runs that bin
+when you use `npx lean-plugin`. Run the integrated package from its own
+tools directory.
 
 ```sh
 npm install lean-plugin

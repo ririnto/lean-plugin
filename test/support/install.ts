@@ -7,7 +7,11 @@ import type { CustomPromisify } from "node:util";
 import { promisify } from "node:util";
 
 import { packMain } from "../../scripts/pack-main.ts";
-import { commonPackages } from "../../src/lean-version.ts";
+import {
+  commonPackages,
+  runtimeAlias,
+  runtimePackage
+} from "../../src/lean-version.ts";
 
 const command: CustomPromisify<typeof execFile.__promisify__> = execFile;
 export const runCommand = promisify(command);
@@ -65,7 +69,7 @@ export const installPackage = async (
       ...(runtime !== undefined && {
         overrides: Object.fromEntries(
           commonPackages.map(({ name }) => [
-            name,
+            name === runtimePackage.name ? runtimeAlias : name,
             `file:${path.join(path.dirname(runtime), path.basename(name))}.tgz`
           ])
         )

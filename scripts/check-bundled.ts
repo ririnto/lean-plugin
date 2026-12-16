@@ -26,6 +26,7 @@ import {
   runtimeVersion
 } from "../src/lean-version.ts";
 import { checkTool, withInstalledClient } from "../test/support/mcp.ts";
+import { checkModernStdio } from "../test/support/modern-stdio.ts";
 import {
   checkCli,
   checkClients,
@@ -105,11 +106,11 @@ if (process.env.PLATFORM !== undefined) {
 }
 await checkClients();
 await checkCli();
-if (runtimes.length === 0) {
+{
   await using combined = await mkdtempDisposable(
     path.join(tmpdir(), "lean-plugin-install-")
   );
-  await install(combined.path, ["plugin"]);
+  await install(combined.path, ["plugin", "mcp"]);
   const command = path.join(combined.path, "node_modules/.bin/lean");
   const cwd = path.join(combined.path, "Approved project α");
   await writeProof(cwd);
@@ -160,6 +161,25 @@ if (runtimes.length === 0) {
       assert.equal(result.project, await realpath(cwd));
     }
   );
+  const project = await realpath(cwd);
+  await checkModernStdio({
+    command,
+    args: ["mcp"],
+    cwd,
+    env,
+    server: plugin,
+    project
+  });
+  if (manager === "npm") {
+    await checkModernStdio({
+      command: "npx",
+      args: ["--offline", "lean-plugin", "mcp"],
+      cwd: combined.path,
+      env: { ...env, LEAN_PLUGIN_PROJECT: project },
+      server: plugin,
+      project
+    });
+  }
 }
 await using directory = await mkdtempDisposable(
   path.join(tmpdir(), "lean-mcp-install-")
@@ -188,6 +208,14 @@ assert.partialDeepStrictEqual(
   }
 );
 const command = await realpath(path.join(installed, metadata.bin["lean-mcp"]));
+await checkModernStdio({
+  command: path.join(root, "node_modules/.bin/lean-mcp"),
+  args: [],
+  cwd: project,
+  env: { HOME: home, PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin` },
+  server: metadata,
+  project: await realpath(project)
+});
 await withInstalledClient(
   {
     name: "lean-runtime-consumer",

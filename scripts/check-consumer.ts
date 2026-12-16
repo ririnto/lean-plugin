@@ -23,6 +23,7 @@ import {
   hostPlatform,
   leanPlatforms,
   leanVersion,
+  runtimeAlias,
   runtimePackage,
   runtimeParts,
   runtimeVersion
@@ -43,6 +44,10 @@ if (runtimes.length > 0) {
     Object.keys(files).toSorted(),
     [...commonPackages, hostPlatform].map(({ name }) => name).toSorted()
   );
+}
+const overrides = { ...files };
+if (files[runtimePackage.name] !== undefined) {
+  overrides[runtimeAlias] = files[runtimePackage.name];
 }
 const clients = {
   plugin: { name: "lean-plugin", spec: `file:${path.resolve(pluginArchive)}` },
@@ -66,7 +71,7 @@ export const install = async (
     JSON.stringify({
       private: true,
       devDependencies,
-      ...(manager === "npm" && { overrides: files })
+      ...(manager === "npm" && { overrides })
     })
   );
   if (manager === "pnpm" && runtimes.length > 0) {
@@ -74,7 +79,7 @@ export const install = async (
       path.join(root, "pnpm-workspace.yaml"),
       [
         "overrides:",
-        ...Object.entries(files).map(
+        ...Object.entries(overrides).map(
           ([name, spec]) => `  ${JSON.stringify(name)}: ${JSON.stringify(spec)}`
         ),
         ""
@@ -113,12 +118,7 @@ export const install = async (
         path.join(root, "node_modules", clients[key].name, "package.json")
       );
       const pkg =
-        key === "runtime"
-          ? manifest
-          : findPackageJSON(
-              key === "plugin" ? "lean-plugin-runtime" : runtimePackage.name,
-              manifest
-            );
+        key === "runtime" ? manifest : findPackageJSON(runtimeAlias, manifest);
       assert.ok(pkg !== undefined);
       return await realpath(pkg);
     })
@@ -128,6 +128,17 @@ export const install = async (
     1,
     "Consumers installed different runtimes"
   );
+  assert.partialDeepStrictEqual(JSON.parse(await readFile(roots[0], "utf-8")), {
+    name: runtimePackage.name,
+    version: runtimeVersion
+  });
+  if (!packages.includes("runtime")) {
+    assert.throws(
+      () =>
+        findPackageJSON(runtimePackage.name, path.join(root, "package.json")),
+      { code: "ERR_MODULE_NOT_FOUND" }
+    );
+  }
   await Promise.all(
     runtimeParts.map(async ({ name }) => {
       const manifest = findPackageJSON(name, roots[0]);
@@ -185,9 +196,9 @@ export const checkClients = async () => {
     path.join(tmpdir(), "lean-clients-")
   );
   const root = directory.path;
-  await install(root, ["mcp", "cli", "runtime"]);
+  await install(root, ["mcp", "cli"]);
   await Promise.all(
-    ["lean-mcp", "lean", "lake"].map(async (bin) => {
+    ["lean-mcp", "lean"].map(async (bin) => {
       await access(path.join(root, "node_modules", ".bin", bin));
     })
   );

@@ -24,6 +24,7 @@ import { stageWorkspace } from "../scripts/stage-workspace.ts";
 import {
   hostPlatform,
   moduleHeader,
+  runtimeAlias,
   runtimePackage,
   runtimeParts,
   leanVersion,
@@ -109,7 +110,7 @@ fi
 `
     );
     await symlink(runtime, path.join(modules, name), "dir");
-    const shared = path.join(modules, runtimePackage.name);
+    const shared = path.join(modules, runtimeAlias);
     const sharedManifest = path.join(shared, "package.json");
     const sharedMetadata = await readFile(sharedManifest, "utf-8");
     const archive = path.join(modules, runtimeParts[0].name, "modules.ltar");

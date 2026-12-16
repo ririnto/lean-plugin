@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import { releaseVersion } from "../../scripts/release-version.ts";
-import { runtimePackage, runtimeVersion } from "../../src/lean-version.ts";
+import { runtimeAlias, runtimeDependencies } from "../../src/lean-version.ts";
 import {
   clientManifest,
   clients,
@@ -59,16 +59,12 @@ export const inspectClient = (file: string) => {
     assert.equal(manifest[key], undefined, `Unexpected package field ${key}`);
   }
   const dependencies = record(manifest.dependencies);
-  const runtime = plugin ? "lean-plugin-runtime" : runtimePackage.name;
-  assert.equal(
-    dependencies[runtime],
-    plugin ? `npm:${runtimePackage.name}@${runtimeVersion}` : runtimeVersion
-  );
+  assert.partialDeepStrictEqual(dependencies, runtimeDependencies);
   const external =
     mcp || plugin ? ["@modelcontextprotocol/server", "zod"] : ["zod"];
   assert.deepEqual(
     Object.keys(dependencies).toSorted(),
-    [runtime, ...external].toSorted()
+    [runtimeAlias, ...external].toSorted()
   );
   for (const dependency of external) {
     const spec = dependencies[dependency];
