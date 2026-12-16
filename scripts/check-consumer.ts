@@ -183,9 +183,17 @@ export const checkClients = async () => {
   const root = directory.path;
   await install(root, ["mcp", "cli", "runtime"]);
   await Promise.all(
-    ["lean-mcp", "lean-plugin", "lean", "lake"].map(async (bin) => {
+    ["lean-mcp", "lean", "lake"].map(async (bin) => {
       await access(path.join(root, "node_modules", ".bin", bin));
     })
+  );
+  assert.match(
+    execFileSync(
+      path.join(root, "node_modules/.bin/lean"),
+      ["verify", "--help"],
+      { encoding: "utf-8" }
+    ),
+    /lean verify/u
   );
 };
 
@@ -199,17 +207,22 @@ export const checkCli = async () => {
   await mkdir(home);
   const project = path.join(root, "proof α");
   const proof = await writeProof(project);
-  const command = await realpath(
-    path.join(root, "node_modules/@lean-plugin/cli/dist/cli.js")
-  );
+  const command = path.join(root, "node_modules/.bin/lean");
   assert.throws(
-    () => findPackageJSON("@modelcontextprotocol/server", command),
+    () =>
+      findPackageJSON(
+        "@modelcontextprotocol/server",
+        path.join(root, "node_modules/@lean-plugin/cli/dist/cli.js")
+      ),
     { code: "ERR_MODULE_NOT_FOUND" }
   );
   const run = (args: string[], expected: number) => {
-    const result = spawnSync(process.execPath, [command, ...args], {
+    const result = spawnSync(command, args, {
       cwd: root,
-      env: { HOME: home, PATH: "" },
+      env: {
+        HOME: home,
+        PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`
+      },
       encoding: "utf-8",
       timeout: 420_000
     });
@@ -228,6 +241,30 @@ export const checkCli = async () => {
     run(["verify", "--project", "relative"], 2).status,
     "invalid_input"
   );
+  const native = (...argv: string[]) =>
+    execFileSync(command, argv, {
+      cwd: root,
+      env: {
+        HOME: home,
+        PATH: `${path.dirname(process.execPath)}:${root}/node_modules/.bin:/usr/bin:/bin`,
+        LEAN: command,
+        LEAN_SYSROOT: root,
+        LAKE: command,
+        LEAN_PATH: root
+      },
+      encoding: "utf-8",
+      timeout: 300_000
+    }).trim();
+  assert.ok(native("--version").includes(leanVersion));
+  assert.ok(native("lake", "--version").includes(leanVersion));
+  assert.match(native(path.join(project, "Example.lean")), /3/u);
+  const prefix = native("--print-prefix");
+  assert.equal(
+    native("lake", "--dir", project, "env", "lean", "--print-prefix"),
+    prefix
+  );
+  await writeFile(proof, "theorem one_add_one : 1 + 1 = 2 := rfl\n");
+  native("lake", "--dir", project, "check");
 };
 
 export const checkRuntime = async (root: string) => {

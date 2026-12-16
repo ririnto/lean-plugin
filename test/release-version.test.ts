@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 
+import metadata from "../package.json" with { type: "json" };
+import { cliVersion } from "../scripts/cli-version.ts";
 import { leanBaseVersion } from "../src/lean-version.ts";
 
 const preview = (tag: string, previous = "") =>
@@ -72,4 +74,25 @@ await test("release tags reject invalid dates and sequences", () => {
   ]) {
     assert.throws(() => preview(tag), /Expected a .*release tag/u, tag);
   }
+});
+
+const plan = (tag: string, input = "") =>
+  execFileSync(process.execPath, [".github/scripts/client-package.ts", tag], {
+    input,
+    encoding: "utf-8",
+    stdio: "pipe"
+  });
+
+await test("a tag selects only clients with that release version", () => {
+  for (const version of new Set([cliVersion, metadata.version])) {
+    const tag = version
+      .slice(leanBaseVersion.length + 1)
+      .replace(/\.(?=\d+$)/u, "-");
+    assert.equal(
+      plan(tag),
+      `version=${version}\nlean_tag=lean-${leanBaseVersion}\ncli=${version === cliVersion}\nmcp=${version === metadata.version}\n`
+    );
+    assert.throws(() => plan(tag, tag), /must be newer/u);
+  }
+  assert.throws(() => plan("2000.1.1-1"), /No client version matches/u);
 });

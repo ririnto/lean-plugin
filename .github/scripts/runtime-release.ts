@@ -13,7 +13,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 
-import packageInfo from "../../package.json" with { type: "json" };
 import type { RuntimePackage } from "../../src/lean-version.ts";
 import {
   checkRuntimePackage,
@@ -32,6 +31,7 @@ import { installForAudit } from "./npm-install.ts";
 import { checkPayloadSize } from "./npm-payload.ts";
 import {
   clients,
+  clientVersion,
   get,
   provenanceStatement,
   provenanceUrl,
@@ -787,7 +787,7 @@ if (import.meta.main) {
               inspectClient(file);
               return subject(
                 name,
-                packageInfo.version,
+                clientVersion(name),
                 file,
                 await integrity(file),
                 "lean-plugin-clients"

@@ -36,8 +36,13 @@ export const assertNewer = (tag: string, prior: string) => {
   }
 };
 
-export const releaseVersion = (tag: string) => {
+export const releaseVersion = (tag: string, previous = "") => {
   parseRelease(tag);
+  for (const prior of previous.split("\n")) {
+    if (prior !== "") {
+      assertNewer(tag, prior);
+    }
+  }
   return {
     version: `${leanBaseVersion}-${tag.replace("-", ".")}`,
     toolsTag: `lean-${leanBaseVersion}`
@@ -52,16 +57,9 @@ if (import.meta.main) {
       json: { type: "boolean", default: false }
     }
   });
-  const tag = positionals[0] ?? "";
-  const release = releaseVersion(tag);
-  if (values["check-order"]) {
-    for (const prior of readFileSync(0, "utf-8").split("\n")) {
-      if (prior === "") {
-        continue;
-      }
-      assertNewer(tag, prior);
-    }
-  }
-
+  const release = releaseVersion(
+    positionals[0] ?? "",
+    values["check-order"] ? readFileSync(0, "utf-8") : ""
+  );
   console.log(values.json ? JSON.stringify(release) : release.version);
 }
