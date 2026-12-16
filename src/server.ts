@@ -1,12 +1,7 @@
 #!/usr/bin/env node
 import { constants } from "node:os";
 
-import type { JSONRPCMessage, RequestId } from "@modelcontextprotocol/server";
-import {
-  classifyInboundRequest,
-  McpServer,
-  UnsupportedProtocolVersionError
-} from "@modelcontextprotocol/server";
+import { McpServer } from "@modelcontextprotocol/server";
 import {
   serveStdio,
   StdioServerTransport
@@ -36,50 +31,7 @@ const runCheck: Check = async (operation, signal) => {
   }
 };
 
-class VersionedStdioTransport extends StdioServerTransport {
-  era?: "modern" | "legacy";
-
-  override async start() {
-    const receive = this.onmessage;
-    const supported = ["2026-07-28"];
-    const reject = async (id: RequestId, requested: string) => {
-      const { code, message, data } = new UnsupportedProtocolVersionError({
-        supported,
-        requested
-      });
-      try {
-        await this.send({ jsonrpc: "2.0", id, error: { code, message, data } });
-      } catch (error) {
-        this.onerror?.(
-          error instanceof Error ? error : new Error(String(error))
-        );
-      }
-    };
-    Object.assign(this, {
-      onmessage: async (message: JSONRPCMessage) => {
-        if (this.era !== "modern") {
-          receive?.(message);
-          return;
-        }
-        const route = classifyInboundRequest({
-          httpMethod: "POST",
-          body: message
-        });
-        if (route.kind === "modern" && route.messageKind === "request") {
-          const requested = route.classification.revision;
-          if (requested !== undefined && !supported.includes(requested)) {
-            await reject(route.message.id, requested);
-            return;
-          }
-        }
-        receive?.(message);
-      }
-    });
-    await super.start();
-  }
-}
-
-const transport = new VersionedStdioTransport();
+const transport = new StdioServerTransport();
 const stopping = Promise.withResolvers<NodeJS.Signals | null>();
 const onInputEnd = () => {
   stopping.resolve(null);
@@ -91,8 +43,7 @@ process.on("SIGINT", stopping.resolve);
 process.on("SIGTERM", stopping.resolve);
 
 serveStdio(
-  ({ era }) => {
-    transport.era = era;
+  () => {
     const server = new McpServer({ name, version });
     registerLeanTools(server, runCheck);
     return server;

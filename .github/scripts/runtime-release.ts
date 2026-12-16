@@ -453,16 +453,22 @@ const checkSource = () => {
 
 const prepare = async (preflight: boolean) => {
   checkMain();
-  assert.equal(
-    execFileSync("pnpm", ["--version"], { encoding: "utf-8" }).trim(),
-    "12.28.0"
-  );
+  assert.ok(process.env.RUNNER_TEMP !== undefined);
+  const root = path.join(process.env.RUNNER_TEMP, "runtimes");
+  const publishes = !preflight || process.env.PUBLISH_RUNTIME === "true";
+  if (publishes) {
+    assert.equal(
+      execFileSync("pnpm", ["--version"], {
+        cwd: root,
+        encoding: "utf-8"
+      }).trim(),
+      "12.28.0"
+    );
+  }
   assert.equal(
     execFileSync("npm", ["--version"], { encoding: "utf-8" }).trim(),
     "11.21.3"
   );
-  assert.ok(process.env.RUNNER_TEMP !== undefined);
-  const root = path.join(process.env.RUNNER_TEMP, "runtimes");
   const shared = path.join(root, "runtime-common");
   const folders = await readdir(root);
   assert.equal(folders.length, leanPlatforms.length + 1);
@@ -502,17 +508,26 @@ const prepare = async (preflight: boolean) => {
       }
       if (preflight) {
         checkPayloadSize(size, inspectArchive(file, target, "built"));
-        const summary = record(
-          JSON.parse(
-            execFileSync(
-              "pnpm",
-              [...publishArgs(file), "--dry-run", "--json"],
-              {
-                encoding: "utf-8"
-              }
-            )
+        const packed: unknown = JSON.parse(
+          execFileSync(
+            publishes ? "pnpm" : "npm",
+            publishes
+              ? [...publishArgs(file), "--dry-run", "--json"]
+              : [
+                  "pack",
+                  "--dry-run",
+                  "--json",
+                  "--offline",
+                  "--ignore-scripts",
+                  file
+                ],
+            { cwd: folder, encoding: "utf-8" }
           )
         );
+        if (!publishes) {
+          assert.ok(Array.isArray(packed) && packed.length === 1);
+        }
+        const summary = record(Array.isArray(packed) ? packed[0] : packed);
         assert.partialDeepStrictEqual(summary, {
           name: target.name,
           version: runtimeVersion,
@@ -706,6 +721,7 @@ const publish = async () => {
       assert.deepEqual(await planRuntime(target, expected), state);
       checkMain();
       execFileSync("pnpm", [...publishArgs(file), "--provenance"], {
+        cwd: path.dirname(file),
         stdio: "inherit"
       });
       assert.equal(await signedRuntime(target, expected), expected);

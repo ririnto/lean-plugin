@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cp, mkdtempDisposable, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtempDisposable, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -18,37 +18,40 @@ export const packMain = async (
     path.join(tmpdir(), "lean-plugin-pack-")
   );
   const workspace = stage.path;
-  await stageWorkspace(workspace);
+  const product = await stageWorkspace(workspace);
   const dist = path.join(workspace, "dist");
   await build(dist);
+  const mcpDirectory = path.join(workspace, "apps/mcp");
   const clients = [
-    ["apps/mcp", artifact, "README.md"],
-    ["apps/cli", cli, "docs/cli.md"],
-    [".", plugin, "docs/lean-plugin.md"]
+    [mcpDirectory, artifact, "README.md"],
+    [path.join(workspace, "apps/cli"), cli, "docs/cli.md"],
+    [product, plugin, "docs/lean-plugin.md"]
   ] as const;
   await Promise.all(
-    clients.map(async ([project, output, readme]) => {
+    clients.map(async ([cwd, output, readme]) => {
       if (output === undefined) {
         return;
       }
-      const cwd = path.join(workspace, project);
+      if (cwd === product) {
+        await mkdir(path.join(cwd, "dist"));
+      }
       await Promise.all([
-        ...(project === "."
-          ? []
-          : [cp(dist, path.join(cwd, "dist"), { recursive: true })]),
+        cwd === product
+          ? cp(path.join(dist, "plugin.js"), path.join(cwd, "dist/plugin.js"))
+          : cp(dist, path.join(cwd, "dist"), { recursive: true }),
         cp("LICENSE", path.join(cwd, "LICENSE")),
         cp(readme, path.join(cwd, "README.md")),
-        ...(project === "apps/cli"
-          ? []
-          : [
+        ...(cwd === mcpDirectory
+          ? [
               cp(
                 "assets/verification.html",
                 path.join(cwd, "assets", "verification.html")
               ),
               cp("docs/macos.md", path.join(cwd, "docs", "macos.md"))
-            ])
+            ]
+          : [])
       ]);
-      if (runtime === "managed" && project === "apps/mcp") {
+      if (runtime === "managed" && cwd === mcpDirectory) {
         await writeFile(
           path.join(cwd, "package.json"),
           JSON.stringify({
@@ -61,10 +64,11 @@ export const packMain = async (
           })
         );
       }
-      execFileSync("pnpm", ["pack", "--out", path.resolve(output)], {
-        cwd,
-        timeout
-      });
+      execFileSync(
+        "bun",
+        ["pm", "pack", "--ignore-scripts", "--filename", path.resolve(output)],
+        { cwd, timeout }
+      );
     })
   );
   return artifact;

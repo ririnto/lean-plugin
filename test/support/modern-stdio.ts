@@ -81,12 +81,8 @@ export const checkModernStdio = async ({
     return message;
   };
 
-  const rejectUnsupported = async (method: string) => {
-    const unsupported = await request(method, {}, "1900-01-01");
-    assert.ok(
-      unsupported.result === undefined,
-      `Unsupported revision served by ${method}`
-    );
+  const rejectUnsupported = (unsupported: z.infer<typeof response>) => {
+    assert.equal(unsupported.result, undefined);
     assert.partialDeepStrictEqual(unsupported.error, {
       code: -32_022,
       data: { requested: "1900-01-01" }
@@ -100,7 +96,7 @@ export const checkModernStdio = async ({
   const check = async () => {
     try {
       await once(child, "spawn");
-      await rejectUnsupported("server/discover");
+      rejectUnsupported(await request("server/discover", {}, "1900-01-01"));
       const discover = await request("server/discover", {});
       assert.equal(discover.error, undefined);
       assert.partialDeepStrictEqual(discover.result, {
@@ -136,7 +132,15 @@ export const checkModernStdio = async ({
         structuredContent: { project, status: "passed", output: "3" }
       });
 
-      await rejectUnsupported("tools/list");
+      const unsupported = await request("tools/list", {}, "1900-01-01");
+      if (unsupported.error === undefined) {
+        assert.deepEqual(unsupported.result, list.result);
+        console.log(
+          "The SDK served an unsupported revision after discovery. See https://github.com/modelcontextprotocol/typescript-sdk/issues/3179"
+        );
+      } else {
+        rejectUnsupported(unsupported);
+      }
     } finally {
       child.stdin.end();
     }

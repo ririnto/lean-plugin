@@ -6,9 +6,9 @@ import { runtimeMetadata } from "../src/runtime-metadata.ts";
 
 export const build = async (outDir: string, runtime = false) => {
   execFileSync(
-    "pnpm",
+    "bun",
     [
-      "exec",
+      "run",
       "tsc",
       "-p",
       runtime ? "src/tsconfig.runtime.json" : "src/tsconfig.build.json",

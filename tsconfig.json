@@ -1,13 +1,20 @@
 {
-  "extends": "@tsconfig/node-lts/tsconfig.json",
+  "extends": "@tsconfig/bun/tsconfig.json",
   "compilerOptions": {
     "lib": ["ES2024", "ESNext.Array"],
     "noEmit": true,
     "paths": {
       "@lean-plugin/runtime": ["./src/runtime.ts"],
-      "lean-plugin-runtime": ["./src/runtime.ts"]
+      "lean-plugin-runtime": ["./src/runtime.ts"],
+      "@lean-plugin/cli/command": ["./src/cli.ts"],
+      "@lean-plugin/mcp/stdio": ["./src/server.ts"]
     },
-    "rewriteRelativeImportExtensions": true
+    "rewriteRelativeImportExtensions": true,
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"],
+    "noUncheckedIndexedAccess": false,
+    "allowJs": false
   },
   "include": ["**/*.ts", "**/.*/**/*.ts", "**/.*.ts", "**/.*/**/.*.ts"],
   "exclude": ["dist"]

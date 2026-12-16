@@ -61,10 +61,11 @@ export const packRuntimePackage = async (
   );
   await writeFile(path.join(root, "NOTICE"), notice);
   const artifact = path.join(destination, `${path.basename(name)}.tgz`);
-  execFileSync("pnpm", ["pack", "--silent", "--out", artifact], {
-    cwd: root,
-    stdio: "inherit"
-  });
+  execFileSync(
+    "bun",
+    ["pm", "pack", "--ignore-scripts", "--quiet", "--filename", artifact],
+    { cwd: root, stdio: "inherit" }
+  );
   const contents = execFileSync("tar", [
     "-xOzf",
     artifact,

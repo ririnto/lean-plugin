@@ -42,6 +42,10 @@ export const inspectClient = (file: string) => {
     engines: metadata.engines
   });
   assert.deepEqual(manifest.bin, metadata.bin);
+  assert.deepEqual(
+    manifest.exports,
+    "exports" in metadata ? metadata.exports : undefined
+  );
   for (const key of [
     "scripts",
     "tag",
@@ -54,21 +58,44 @@ export const inspectClient = (file: string) => {
     "peerDependencies",
     "bundledDependencies",
     "bundleDependencies",
-    "devDependencies"
+    "devDependencies",
+    "workspaces",
+    "catalog",
+    "catalogs",
+    "packageManager"
   ]) {
     assert.equal(manifest[key], undefined, `Unexpected package field ${key}`);
   }
   const dependencies = record(manifest.dependencies);
-  assert.partialDeepStrictEqual(dependencies, runtimeDependencies);
-  const external =
-    mcp || plugin ? ["@modelcontextprotocol/server", "zod"] : ["zod"];
-  assert.deepEqual(
-    Object.keys(dependencies).toSorted(),
-    [runtimeAlias, ...external].toSorted()
-  );
-  for (const dependency of external) {
-    const spec = dependencies[dependency];
-    assert.ok(typeof spec === "string" && /^\^\d+\.\d+\.\d+$/u.test(spec));
+  if (plugin) {
+    assert.deepEqual(dependencies, {
+      "@lean-plugin/cli": clientVersion("@lean-plugin/cli"),
+      "@lean-plugin/mcp": clientVersion("@lean-plugin/mcp")
+    });
+    assert.deepEqual(manifest.files, ["dist/plugin.js"]);
+    assert.deepEqual(
+      execFileSync("tar", ["-tzf", file], { encoding: "utf-8" })
+        .trim()
+        .split("\n")
+        .toSorted(),
+      [
+        "package/LICENSE",
+        "package/README.md",
+        "package/dist/plugin.js",
+        "package/package.json"
+      ]
+    );
+  } else {
+    assert.partialDeepStrictEqual(dependencies, runtimeDependencies);
+    const external = mcp ? ["@modelcontextprotocol/server", "zod"] : ["zod"];
+    assert.deepEqual(
+      Object.keys(dependencies).toSorted(),
+      [runtimeAlias, ...external].toSorted()
+    );
+    for (const dependency of external) {
+      const spec = dependencies[dependency];
+      assert.ok(typeof spec === "string" && /^\^\d+\.\d+\.\d+$/u.test(spec));
+    }
   }
   return { name, manifest };
 };

@@ -167,6 +167,7 @@ const verify = async () => {
     }
     assert.deepEqual(published.dependencies, manifest.dependencies);
     assert.deepEqual(published.bin, manifest.bin);
+    assert.deepEqual(published.exports, manifest.exports);
     assert.deepEqual(published.engines, manifest.engines);
     const { attestations } = record(published.dist);
     if (attestations === undefined) {

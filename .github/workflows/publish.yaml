@@ -64,7 +64,15 @@ jobs:
         with:
           node-version: "24.24.0"
           package-manager-cache: false
+      - uses: oven-sh/setup-bun@v2.2.0
+        if: ${{ !inputs.publish_runtime }}
+        with:
+          bun-version-file: package.json
       - uses: pnpm/action-setup@v6
+        if: inputs.publish_runtime
+        with:
+          version: "12.28.0"
+          cache: false
       - name: Require successful builds of the exact main commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -87,11 +95,11 @@ jobs:
       - name: Compare tested clients with a clean pack from main
         if: ${{ !inputs.publish_runtime }}
         run: |-
-          pnpm install --frozen-lockfile --ignore-scripts
-          node scripts/pack-main.ts "$RUNNER_TEMP/reference-mcp.tgz" "$RUNNER_TEMP/reference-cli.tgz"
+          bun install --frozen-lockfile --ignore-scripts
+          bun scripts/pack-main.ts "$RUNNER_TEMP/reference-mcp.tgz" "$RUNNER_TEMP/reference-cli.tgz"
           cmp "$RUNNER_TEMP/reference-mcp.tgz" "$RUNNER_TEMP/clients/lean-plugin-mcp.tgz"
           cmp "$RUNNER_TEMP/reference-cli.tgz" "$RUNNER_TEMP/clients/lean-plugin-cli.tgz"
-      - name: Verify runtime archives and preflight the pnpm publisher
+      - name: Verify runtime archives and publication metadata
         id: archives
         env:
           PUBLISH_RUNTIME: ${{ inputs.publish_runtime }}
@@ -240,12 +248,14 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "24.24.0"
-      - uses: pnpm/action-setup@v6
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version-file: package.json
       - name: Compare the tested archive with a clean pack from the release commit
         shell: sh
         run: |-
-          pnpm install --frozen-lockfile --ignore-scripts
-          node scripts/pack-main.ts "$RUNNER_TEMP/reference-mcp.tgz" "$RUNNER_TEMP/reference-cli.tgz" "$RUNNER_TEMP/reference-plugin.tgz"
+          bun install --frozen-lockfile --ignore-scripts
+          bun scripts/pack-main.ts "$RUNNER_TEMP/reference-mcp.tgz" "$RUNNER_TEMP/reference-cli.tgz" "$RUNNER_TEMP/reference-plugin.tgz"
           cmp "$RUNNER_TEMP/reference-mcp.tgz" lean-plugin-mcp.tgz
           cmp "$RUNNER_TEMP/reference-cli.tgz" lean-plugin-cli.tgz
           cmp "$RUNNER_TEMP/reference-plugin.tgz" lean-plugin.tgz
@@ -314,6 +324,20 @@ jobs:
             [.[].workflow_runs[] | select(.display_title == $title) | .id | tostring] == [$id]
           ' "$RUNNER_TEMP/runs.json"
           jq -es 'map(select(has("jobs"))) | select(length > 0)' "$RUNNER_TEMP/builds.json" > "$RUNNER_TEMP/jobs.json"
+      - name: Confirm the standalone CLI and MCP packages are published
+        if: needs.release.outputs.plugin == 'true'
+        shell: sh
+        run: |-
+          tar -xOzf lean-plugin.tgz package/package.json > "$RUNNER_TEMP/lean-plugin.json"
+          for client in cli mcp; do
+            tar -xOzf "lean-plugin-$client.tgz" package/package.json > "$RUNNER_TEMP/client.json"
+            spec=$(jq -er --slurpfile root "$RUNNER_TEMP/lean-plugin.json" '
+              select($root[0].dependencies[.name] == .version) | "\(.name)@\(.version)"
+            ' "$RUNNER_TEMP/client.json")
+            npm view "$spec" name version exports bin dependencies --json --prefer-online \
+              --fetch-retries=0 --registry=https://registry.npmjs.org > "$RUNNER_TEMP/published.json"
+            jq -es '(.[0] | {name,version,exports,bin,dependencies}) == .[1]' "$RUNNER_TEMP/client.json" "$RUNNER_TEMP/published.json"
+          done
       - name: Check the tested CLI package and registry
         id: plan-cli
         if: (needs.release.outputs.cli == 'true' || needs.release.outputs.plugin == 'true')

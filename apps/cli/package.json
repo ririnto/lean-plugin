@@ -1,6 +1,6 @@
 {
   "name": "@lean-plugin/cli",
-  "version": "4.38.0-2026.12.16.2",
+  "version": "4.38.0-2026.12.16.3",
   "description": "Run Lean and Lake or check a project in isolation.",
   "license": "MIT",
   "repository": {
@@ -8,7 +8,7 @@
     "url": "git+https://github.com/ririnto/lean-plugin.git"
   },
   "bin": {
-    "lean": "dist/cli.js"
+    "lean-cli": "dist/cli.js"
   },
   "files": [
     "dist/cli.js",
@@ -27,6 +27,9 @@
     "dist/runtime-metadata.js"
   ],
   "type": "module",
+  "exports": {
+    "./command": "./dist/cli.js"
+  },
   "dependencies": {
     "lean-plugin-runtime": "workspace:@lean-plugin/runtime@*",
     "zod": "catalog:"

@@ -14,7 +14,7 @@ Choose the package for your workflow.
 | --- | --- | --- |
 | [`lean-plugin`](https://github.com/ririnto/lean-plugin/blob/main/docs/lean-plugin.md) | `lean`, `lean mcp` | CLI and MCP server in one installation |
 | `@lean-plugin/mcp` | `lean-mcp` | MCP tools and skill resources |
-| [`@lean-plugin/cli`](https://github.com/ririnto/lean-plugin/blob/main/docs/cli.md) | `lean` | Lean, Lake, isolated diagnostics and proof checks |
+| [`@lean-plugin/cli`](https://github.com/ririnto/lean-plugin/blob/main/docs/cli.md) | `lean-cli` | Lean, Lake, isolated diagnostics and proof checks |
 | [`@lean-plugin/runtime`](https://github.com/ririnto/lean-plugin/blob/main/docs/runtime.md) | `lean`, `lake`, `openRuntime()` | Native commands and a Node.js API |
 
 The CLI and MCP server depend on the same runtime version.
@@ -291,7 +291,8 @@ Reopen the report to run verification again.
 
 ## Check the plugin from source
 
-From the repository root, run `pnpm run check` for Markdownlint, TypeScript,
+From the repository root, install dependencies with `bun install --frozen-lockfile`.
+Run `bun run check` for Markdownlint, TypeScript,
 Ultracite, and tests. The tests run in temporary Lake workspaces.
 To verify your own package, use [`lean_verify`](#tools).
 
@@ -302,11 +303,12 @@ set `LEAN_SYSROOT` to the absolute path of the
 [unpacked Lean nightly](#choose-the-runtime) for your OS.
 
 - Linux (`linux-proof`): With working Bubblewrap, run
-  `pnpm exec run-p 'check:!(test)'` followed by
+  `bun run --parallel check:markdownlint-cli2 check:typecheck check:ultracite`
+  followed by
   `node scripts/check-linux-proof.ts`. This script runs the full test suite
   and fails if a required case is missing or skipped.
 - macOS (`macos-proof`): With the [native sandbox](docs/macos.md),
-  run `pnpm run check`. Confirm that `accepts a valid proof` and
+  run `bun run check`. Confirm that `accepts a valid proof` and
   `rejects a proof with sorry` both passed rather than skipped.
 
 [editor]: https://marketplace.visualstudio.com/items?itemName=leanprover.lean4

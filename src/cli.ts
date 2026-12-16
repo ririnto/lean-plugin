@@ -3,18 +3,18 @@ import { constants } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
-const usage = `lean [options] [file.lean]
-lean lake [args...]
-lean verify [--project <absolute Lake root>]
-lean diagnostics <relative .lean file> [--project <absolute Lake root>]
+const usage = (command: string) => `${command} [options] [file.lean]
+${command} lake [args...]
+${command} verify [--project <absolute Lake root>]
+${command} diagnostics <relative .lean file> [--project <absolute Lake root>]
 
 Only verify and diagnostics run in an isolated project copy.
 Lean and Lake run with your permissions.`;
 
-const main = async (signal: AbortSignal) => {
+const main = async (command: string, signal: AbortSignal) => {
   const [kind, ...args] = process.argv.slice(2);
   if (kind === "--help" || kind === "-h") {
-    console.log(usage);
+    console.log(usage(command));
     return;
   }
   if (kind !== "verify" && kind !== "diagnostics") {
@@ -40,10 +40,10 @@ const main = async (signal: AbortSignal) => {
           ].includes(key)
       )
     );
-    const command = kind === "lake" ? runtime.lake : runtime.lean;
+    const executable = kind === "lake" ? runtime.lake : runtime.lean;
     process.execve(
-      command,
-      [command, ...(kind === "lake" ? args : process.argv.slice(2))],
+      executable,
+      [executable, ...(kind === "lake" ? args : process.argv.slice(2))],
       { ...env, ...runtime.env }
     );
     return;
@@ -57,14 +57,14 @@ const main = async (signal: AbortSignal) => {
     }
   });
   if (values.help === true) {
-    console.log(usage);
+    console.log(usage(command));
     return;
   }
   if (values.project !== undefined) {
     process.env.LEAN_PLUGIN_PROJECT ??= values.project;
   }
   if (positionals.length !== (kind === "verify" ? 0 : 1)) {
-    console.error(usage);
+    console.error(usage(command));
     process.exitCode = 2;
     return;
   }
@@ -88,24 +88,30 @@ const main = async (signal: AbortSignal) => {
   }[result.status];
 };
 
-const shutdown = new AbortController();
-const stop = (signal: NodeJS.Signals) => {
-  process.exitCode = 128 + constants.signals[signal];
-  shutdown.abort();
-};
-process.on("SIGINT", stop);
-process.on("SIGTERM", stop);
-process.on("SIGHUP", stop);
+export const runCli = async (command: string) => {
+  const shutdown = new AbortController();
+  const stop = (signal: NodeJS.Signals) => {
+    process.exitCode = 128 + constants.signals[signal];
+    shutdown.abort();
+  };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+  process.on("SIGHUP", stop);
 
-try {
-  await main(shutdown.signal);
-} catch (error) {
-  if (!shutdown.signal.aborted) {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = 2;
+  try {
+    await main(command, shutdown.signal);
+  } catch (error) {
+    if (!shutdown.signal.aborted) {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exitCode = 2;
+    }
+  } finally {
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
+    process.off("SIGHUP", stop);
   }
-} finally {
-  process.off("SIGINT", stop);
-  process.off("SIGTERM", stop);
-  process.off("SIGHUP", stop);
+};
+
+if (import.meta.main) {
+  await runCli("lean-cli");
 }

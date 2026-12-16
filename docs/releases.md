@@ -108,13 +108,13 @@ or keep it until promotion. The workflow leaves pending submissions alone.
 
 ## Pack the clients locally
 
-Run these commands from the workspace root after installing Node.js and pnpm.
-The pack command builds the shared sources and invokes pnpm for each package.
+Install Node.js 24 and Bun 1.4.5. Run these commands from the workspace root.
+The pack command builds the shared sources. Bun packs each workspace project.
 The manifests in the root, `apps/cli`, and `apps/mcp` define the three packages.
 
 ```sh
-pnpm install --frozen-lockfile
-node scripts/pack-main.ts /tmp/lean-plugin-mcp.tgz /tmp/lean-plugin-cli.tgz /tmp/lean-plugin.tgz
+bun install --frozen-lockfile
+bun scripts/pack-main.ts /tmp/lean-plugin-mcp.tgz /tmp/lean-plugin-cli.tgz /tmp/lean-plugin.tgz
 ```
 
 ## Update the CLI and MCP server
@@ -126,6 +126,7 @@ node scripts/pack-main.ts /tmp/lean-plugin-mcp.tgz /tmp/lean-plugin-cli.tgz /tmp
    The root manifest controls `lean-plugin`.
    The manifests in `apps/cli` and `apps/mcp` control the scoped packages.
    Use a separate release tag for `lean-plugin`.
+   Release its exact scoped dependencies before the integrated package.
    Before that release, confirm that npm trusts this repository's
    `publish.yaml` for the package and set the repository variable
    `LEAN_PLUGIN_TRUSTED_PUBLISHER` to `true`.

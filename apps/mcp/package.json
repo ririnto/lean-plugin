@@ -1,6 +1,6 @@
 {
   "name": "@lean-plugin/mcp",
-  "version": "4.38.0-2026.12.16.1",
+  "version": "4.38.0-2026.12.16.3",
   "description": "Run Lean diagnostics and package proof checks over MCP stdio.",
   "license": "MIT",
   "repository": {
@@ -31,6 +31,9 @@
     "dist/runtime-metadata.js"
   ],
   "type": "module",
+  "exports": {
+    "./stdio": "./dist/server.js"
+  },
   "dependencies": {
     "@modelcontextprotocol/server": "catalog:",
     "lean-plugin-runtime": "workspace:@lean-plugin/runtime@*",

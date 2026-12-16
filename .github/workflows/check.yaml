@@ -58,14 +58,23 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "24.24.0"
-      - uses: pnpm/action-setup@v6
+      - uses: oven-sh/setup-bun@v2.2.0
         with:
-          cache: true
-      - run: pnpm install --frozen-lockfile
+          bun-version-file: package.json
+      - uses: actions/cache@v5
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+      - run: bun install --frozen-lockfile
+      - uses: pnpm/action-setup@v6
+        if: env.MODE != 'docs'
+        with:
+          version: "12.26.0"
+          cache: false
       - name: Check documentation and installed resources
         if: env.MODE == 'docs'
         run: |-
-          pnpm run check:markdownlint-cli2
+          bun run check:markdownlint-cli2
           node --test test/installed-command.test.ts
       - name: Install Bubblewrap
         if: env.MODE != 'docs' && runner.os == 'Linux'
@@ -84,10 +93,10 @@ jobs:
         run: node .github/scripts/runtime-release.ts verify
       - name: Pack the npm distribution
         if: env.MODE != 'docs'
-        run: node scripts/pack-main.ts "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz" "$RUNNER_TEMP/lean-plugin.tgz"
+        run: bun scripts/pack-main.ts "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz" "$RUNNER_TEMP/lean-plugin.tgz"
       - name: Pack the platform runtime and shared Lean modules
         if: env.MODE == 'runtime'
-        run: node scripts/pack-runtime.ts "$RUNNER_TEMP/lean" "$RUNNER_TEMP/runtime"
+        run: bun scripts/pack-runtime.ts "$RUNNER_TEMP/lean" "$RUNNER_TEMP/runtime"
       - name: Check client tarballs and request sizes
         if: env.MODE != 'docs'
         run: node .github/scripts/npm-payload.ts "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz" "$RUNNER_TEMP/lean-plugin.tgz"

@@ -6,15 +6,21 @@ import root from "../package.json" with { type: "json" };
 import { runtimeMetadata } from "../src/runtime-metadata.ts";
 
 export const stageWorkspace = async (directory: string) => {
-  await mkdir(directory, { recursive: true });
+  const product = path.join(directory, "apps/lean-plugin");
   const {
+    workspaces,
+    packageManager: _packageManager,
     scripts: _scripts,
     devDependencies: _devDependencies,
     ...manifest
   } = root;
+  await mkdir(product, { recursive: true });
   await Promise.all([
-    cp("pnpm-workspace.yaml", path.join(directory, "pnpm-workspace.yaml")),
-    writeFile(path.join(directory, "package.json"), JSON.stringify(manifest)),
+    writeFile(
+      path.join(directory, "package.json"),
+      JSON.stringify({ private: true, workspaces })
+    ),
+    writeFile(path.join(product, "package.json"), JSON.stringify(manifest)),
     ...["apps", "packages"].map(async (group) => {
       const entries = await readdir(group, { withFileTypes: true });
       await Promise.all(
@@ -38,4 +44,5 @@ export const stageWorkspace = async (directory: string) => {
       );
     })
   ]);
+  return product;
 };

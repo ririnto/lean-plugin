@@ -97,10 +97,20 @@ if (process.env.PLATFORM !== undefined) {
       stdio: "inherit"
     } as const;
     if (process.platform === "linux") {
-      execFileSync("pnpm", ["exec", "run-p", "check:!(test)"], options);
+      execFileSync(
+        "bun",
+        [
+          "run",
+          "--parallel",
+          "check:markdownlint-cli2",
+          "check:typecheck",
+          "check:ultracite"
+        ],
+        options
+      );
       execFileSync(process.execPath, ["scripts/check-linux-proof.ts"], options);
     } else {
-      execFileSync("pnpm", ["run", "check"], options);
+      execFileSync("bun", ["run", "check"], options);
     }
   }
 }
@@ -110,8 +120,10 @@ await checkCli();
   await using combined = await mkdtempDisposable(
     path.join(tmpdir(), "lean-plugin-install-")
   );
-  await install(combined.path, ["plugin", "mcp"]);
-  const command = path.join(combined.path, "node_modules/.bin/lean");
+  await install(combined.path, ["plugin"]);
+  const [bin] = Object.keys(plugin.bin);
+  assert.ok(bin !== undefined);
+  const command = path.join(combined.path, "node_modules/.bin", bin);
   const cwd = path.join(combined.path, "Approved project α");
   await writeProof(cwd);
   const env = {
@@ -140,6 +152,27 @@ await checkCli();
       timeout: 300_000
     }).includes(leanVersion)
   );
+  assert.ok(
+    execFileSync(command, ["--version"], {
+      cwd,
+      env,
+      encoding: "utf-8",
+      timeout: 300_000
+    }).includes(leanVersion)
+  );
+  const project = await realpath(cwd);
+  for (const args of [["diagnostics", "Example.lean"], ["verify"]]) {
+    const output = execFileSync(command, args, {
+      cwd,
+      env,
+      encoding: "utf-8",
+      timeout: 420_000
+    });
+    assert.partialDeepStrictEqual(JSON.parse(output), {
+      status: "passed",
+      project
+    });
+  }
   await withInstalledClient(
     {
       name: "lean-plugin-consumer",
@@ -147,8 +180,8 @@ await checkCli();
     },
     async (client) => {
       assert.deepEqual(client.getServerVersion(), {
-        name: "lean-plugin",
-        version: plugin.version
+        name: metadata.name,
+        version: metadata.version
       });
       const { tools } = await client.listTools();
       assert.deepEqual(tools.map(({ name }) => name).toSorted(), [
@@ -161,13 +194,12 @@ await checkCli();
       assert.equal(result.project, await realpath(cwd));
     }
   );
-  const project = await realpath(cwd);
   await checkModernStdio({
     command,
     args: ["mcp"],
     cwd,
     env,
-    server: plugin,
+    server: metadata,
     project
   });
   if (manager === "npm") {
@@ -176,7 +208,7 @@ await checkCli();
       args: ["--offline", "lean-plugin", "mcp"],
       cwd: combined.path,
       env: { ...env, LEAN_PLUGIN_PROJECT: project },
-      server: plugin,
+      server: metadata,
       project
     });
   }

@@ -1,15 +1,14 @@
 # Run Lean and Lake
 
 Use Node.js 24 or later. Install the CLI in a tools directory outside
-the Lake project. The CLI depends on the matching runtime. Both packages
-provide a `lean` command, so install only the CLI as a direct dependency.
-You can install `@lean-plugin/mcp` alongside it.
+the Lake project. The CLI installs its pinned runtime.
+You can install it alongside the standalone MCP server.
 
 ```sh
 pnpm add -D @lean-plugin/cli
-pnpm exec lean --help
-pnpm exec lean --version
-pnpm exec lean lake --version
+pnpm exec lean-cli --help
+pnpm exec lean-cli --version
+pnpm exec lean-cli lake --version
 ```
 
 ## Run native commands
@@ -20,9 +19,9 @@ and share its local cache. The CLI passes arguments after `lake` to Lake.
 
 ```sh
 project=/absolute/path/to/project
-pnpm exec lean "$project/Example.lean"
-pnpm exec lean lake --dir "$project" check
-pnpm exec lean lake --dir "$project" env lean --print-prefix
+pnpm exec lean-cli "$project/Example.lean"
+pnpm exec lean-cli lake --dir "$project" check
+pnpm exec lean-cli lake --dir "$project" env lean --print-prefix
 ```
 
 ## Check a project in isolation
@@ -32,8 +31,8 @@ Prepare a regular `lake-manifest.json` and any project dependencies first.
 Pass a project-relative file to `diagnostics`.
 
 ```sh
-pnpm exec lean verify --project "$project"
-pnpm exec lean diagnostics Main.lean --project "$project"
+pnpm exec lean-cli verify --project "$project"
+pnpm exec lean-cli diagnostics Main.lean --project "$project"
 ```
 
 Without `--project`, the CLI uses the working directory or the absolute

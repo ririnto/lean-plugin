@@ -8,7 +8,8 @@ if (command !== "mcp") {
   if (command === "--help" || command === "-h") {
     console.log("lean mcp  Start the MCP server over stdio");
   }
-  await import("./cli.ts");
+  const { runCli } = await import("@lean-plugin/cli/command");
+  await runCli("lean");
 } else if (args.length > 0) {
   if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
     console.log("Usage: lean mcp\nStart the MCP server over stdio.");
@@ -19,7 +20,7 @@ if (command !== "mcp") {
 } else if (!Object.hasOwn(process, "connected") || process.connected) {
   process.once("disconnect", disconnect);
   try {
-    await import("./server.ts");
+    await import("@lean-plugin/mcp/stdio");
   } finally {
     process.off("disconnect", disconnect);
   }
