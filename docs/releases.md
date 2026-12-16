@@ -110,15 +110,22 @@ or keep it until promotion. The workflow leaves pending submissions alone.
 1. Choose a UTC tag in `YYYY.M.D-seq` format with a positive daily sequence
    and no leading zeroes. Check the version with
    `node scripts/release-version.ts "$tag" --json`.
-2. Merge the matching version through review. Push the tag at the current
+2. Update only the packages you plan to release.
+   Set `cliVersion` for `@lean-plugin/cli` or `pluginVersion` for `lean-plugin`
+   in `scripts/cli-version.ts`. Set the MCP version in `package.json`.
+   Use a separate release tag for `lean-plugin`.
+   Before that release, confirm that npm trusts this repository's
+   `publish.yaml` for the package and set the repository variable
+   `LEAN_PLUGIN_TRUSTED_PUBLISHER` to `true`.
+3. Merge the matching version through review. Push the tag at the current
    main commit when authorized. Keep both refs unchanged until verification
    finishes.
-3. All four platform jobs verify the existing published runtime. The publisher
-   uses job history as evidence and compares the two tarballs from
+4. All four platform jobs verify the existing published runtime. The publisher
+   uses job history as evidence and compares the three tarballs from
    `linux-proof`'s `lean-plugin-clients` artifact with a clean pack of the tag.
-   One job publishes both under the permanent Lean tag. It verifies their
-   contents, dependencies, signatures and submitting workflow before
-   moving `latest`.
+   The `publish` job submits only the matching packages under the permanent
+   Lean tag. It verifies their contents, dependencies, signatures and submitting
+   workflow before moving `latest`.
 
 ## Recover an interrupted release
 

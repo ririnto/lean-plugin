@@ -9,13 +9,16 @@ import { runtimePackage, runtimeVersion } from "../../src/lean-version.ts";
 import { clients, clientVersion, record, repository } from "./release-state.ts";
 
 export const clientFilename = (name: string) =>
-  `lean-plugin-${path.basename(name)}.tgz`;
+  name === "lean-plugin"
+    ? "lean-plugin.tgz"
+    : `lean-plugin-${path.basename(name)}.tgz`;
 
 export const inspectClient = (file: string) => {
   const name = clients.find(
     (pkg) => clientFilename(pkg) === path.basename(file)
   );
   assert.ok(name !== undefined);
+  const plugin = name === "lean-plugin";
   const mcp = name === metadata.name;
   const manifest = record(
     JSON.parse(
@@ -34,7 +37,9 @@ export const inspectClient = (file: string) => {
   });
   assert.deepEqual(
     manifest.bin,
-    mcp ? { "lean-mcp": "dist/server.js" } : { lean: "dist/cli.js" }
+    mcp
+      ? { "lean-mcp": "dist/server.js" }
+      : { lean: plugin ? "dist/plugin.js" : "dist/cli.js" }
   );
   for (const key of [
     "scripts",
@@ -53,11 +58,16 @@ export const inspectClient = (file: string) => {
     assert.equal(manifest[key], undefined, `Unexpected package field ${key}`);
   }
   const dependencies = record(manifest.dependencies);
-  assert.equal(dependencies[runtimePackage.name], runtimeVersion);
-  const external = mcp ? ["@modelcontextprotocol/server", "zod"] : ["zod"];
+  const runtime = plugin ? "lean-plugin-runtime" : runtimePackage.name;
+  assert.equal(
+    dependencies[runtime],
+    plugin ? `npm:${runtimePackage.name}@${runtimeVersion}` : runtimeVersion
+  );
+  const external =
+    mcp || plugin ? ["@modelcontextprotocol/server", "zod"] : ["zod"];
   assert.deepEqual(
     Object.keys(dependencies).toSorted(),
-    [runtimePackage.name, ...external].toSorted()
+    [runtime, ...external].toSorted()
   );
   for (const dependency of external) {
     const spec = dependencies[dependency];
@@ -73,8 +83,17 @@ if (import.meta.main) {
   );
   const cli = clientVersion("@lean-plugin/cli") === version;
   const mcp = clientVersion("@lean-plugin/mcp") === version;
-  assert.ok(cli || mcp, "No client version matches the release tag");
+  const plugin = clientVersion("lean-plugin") === version;
+  if (plugin) {
+    assert.ok(!cli && !mcp, "Use a separate tag for lean-plugin");
+    assert.equal(
+      process.env.LEAN_PLUGIN_TRUSTED_PUBLISHER,
+      "true",
+      "Confirm trusted publishing for lean-plugin first"
+    );
+  }
+  assert.ok(cli || mcp || plugin, "No client version matches the release tag");
   console.log(
-    `version=${version}\nlean_tag=${toolsTag}\ncli=${cli}\nmcp=${mcp}`
+    `version=${version}\nlean_tag=${toolsTag}\ncli=${cli}\nmcp=${mcp}\nplugin=${plugin}`
   );
 }

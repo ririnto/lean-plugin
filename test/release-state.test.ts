@@ -218,6 +218,25 @@ await test("verified provenance binds the exact archive to the submitting run, a
     checkProvenance(audit, tag, "abc", "commit", "123", "1", name),
     Buffer.from("abc")
   );
+  const pluginAudit = structuredClone(audit);
+  const [entry] = pluginAudit.verified;
+  entry.name = "lean-plugin";
+  entry.location = "node_modules/lean-plugin";
+  assert.throws(() =>
+    checkProvenance(pluginAudit, tag, "abc", "commit", "123", "1", entry.name)
+  );
+  entry.attestationBundles[0].bundle.dsseEnvelope.payload = Buffer.from(
+    JSON.stringify({
+      ...statement,
+      subject: [
+        { name: `pkg:npm/lean-plugin@${version}`, digest: { sha512: "abc" } }
+      ]
+    })
+  ).toString("base64");
+  assert.deepEqual(
+    checkProvenance(pluginAudit, tag, "abc", "commit", "123", "1", entry.name),
+    Buffer.from("abc")
+  );
   const initialVersion = packageInfo.version;
   const initialStatement = structuredClone(statement);
   initialStatement.subject[0].name = `pkg:npm/%40lean-plugin/mcp@${initialVersion}`;

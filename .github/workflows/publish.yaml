@@ -155,6 +155,7 @@ jobs:
       lean_tag: ${{ steps.release.outputs.lean_tag }}
       cli: ${{ steps.release.outputs.cli }}
       mcp: ${{ steps.release.outputs.mcp }}
+      plugin: ${{ steps.release.outputs.plugin }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -165,6 +166,8 @@ jobs:
           node-version: "24.24.0"
       - name: Check the release tag against the client versions
         id: release
+        env:
+          LEAN_PLUGIN_TRUSTED_PUBLISHER: ${{ vars.LEAN_PLUGIN_TRUSTED_PUBLISHER }}
         shell: sh
         run: |-
           git tag --list --merged HEAD^ '[1-9][0-9][0-9][0-9].*.*-[0-9]*' > "$RUNNER_TEMP/prior-tags"
@@ -212,7 +215,7 @@ jobs:
           skip-decompress: true
           path: ${{ runner.temp }}/tested
       - &extract
-        name: Require the tested CLI and MCP tarballs
+        name: Require all three tested client tarballs
         if: github.event_name == 'push'
         shell: sh
         env:
@@ -225,9 +228,9 @@ jobs:
           printf '%s  %s\n' "$DIGEST" "$1" | sha256sum -c -
           unzip -Z1 "$1" > "$RUNNER_TEMP/files"
           LC_ALL=C sort "$RUNNER_TEMP/files" > "$RUNNER_TEMP/sorted"
-          printf '%s\n' lean-plugin-cli.tgz lean-plugin-mcp.tgz > "$RUNNER_TEMP/expected"
+          printf '%s\n' lean-plugin-cli.tgz lean-plugin-mcp.tgz lean-plugin.tgz > "$RUNNER_TEMP/expected"
           cmp "$RUNNER_TEMP/sorted" "$RUNNER_TEMP/expected"
-          for file in lean-plugin-cli.tgz lean-plugin-mcp.tgz; do
+          for file in lean-plugin-cli.tgz lean-plugin-mcp.tgz lean-plugin.tgz; do
             unzip -p "$1" "$file" > "$GITHUB_WORKSPACE/$file"
           done
       - uses: actions/setup-node@v6
@@ -238,9 +241,10 @@ jobs:
         shell: sh
         run: |-
           pnpm install --frozen-lockfile --ignore-scripts
-          node scripts/pack-main.ts "$RUNNER_TEMP/reference-mcp.tgz" "$RUNNER_TEMP/reference-cli.tgz"
+          node scripts/pack-main.ts "$RUNNER_TEMP/reference-mcp.tgz" "$RUNNER_TEMP/reference-cli.tgz" "$RUNNER_TEMP/reference-plugin.tgz"
           cmp "$RUNNER_TEMP/reference-mcp.tgz" lean-plugin-mcp.tgz
           cmp "$RUNNER_TEMP/reference-cli.tgz" lean-plugin-cli.tgz
+          cmp "$RUNNER_TEMP/reference-plugin.tgz" lean-plugin.tgz
 
   publish:
     needs: [runtime-build, release, check, preflight]
@@ -265,6 +269,7 @@ jobs:
       CHECKED_RUN: ${{ inputs.checked_run }}
       VERSION: ${{ needs.release.outputs.version }}
       LEAN_TAG: ${{ needs.release.outputs.lean_tag }}
+      CLI_TARBALL: ${{ needs.release.outputs.plugin == 'true' && 'lean-plugin.tgz' || 'lean-plugin-cli.tgz' }}
       CLI_STEP: Publish the verified CLI tarball
       MCP_STEP: Publish the verified MCP tarball
     steps:
@@ -355,10 +360,10 @@ jobs:
           jq -es 'map(select(has("jobs"))) | select(length > 0)' "$RUNNER_TEMP/builds.json" > "$RUNNER_TEMP/jobs.json"
       - name: Check the tested CLI package and registry
         id: plan-cli
-        if: needs.release.outputs.cli == 'true'
+        if: (needs.release.outputs.cli == 'true' || needs.release.outputs.plugin == 'true')
         shell: sh
         env:
-          TARBALL: lean-plugin-cli.tgz
+          TARBALL: ${{ env.CLI_TARBALL }}
           SUBMIT_STEP: ${{ env.CLI_STEP }}
         run: node .github/scripts/npm-release.ts plan < "$RUNNER_TEMP/jobs.json" >> "$GITHUB_OUTPUT"
       - name: Check the tested MCP package and registry
@@ -371,17 +376,17 @@ jobs:
         run: node .github/scripts/npm-release.ts plan < "$RUNNER_TEMP/jobs.json" >> "$GITHUB_OUTPUT"
       - *check-refs
       - name: ${{ env.CLI_STEP }}
-        if: needs.release.outputs.cli == 'true' && steps.plan-cli.outputs.attempt == github.run_attempt
+        if: (needs.release.outputs.cli == 'true' || needs.release.outputs.plugin == 'true') && steps.plan-cli.outputs.attempt == github.run_attempt
         shell: sh
         run: |-
-          npm publish ./lean-plugin-cli.tgz --tag "$LEAN_TAG" --access public \
+          npm publish "./$CLI_TARBALL" --tag "$LEAN_TAG" --access public \
             --provenance --ignore-scripts --fetch-retries=0 --registry=https://registry.npmjs.org
       - name: Verify public CLI bytes, package metadata and provenance
         id: verify-cli
-        if: needs.release.outputs.cli == 'true'
+        if: (needs.release.outputs.cli == 'true' || needs.release.outputs.plugin == 'true')
         shell: sh
         env:
-          TARBALL: lean-plugin-cli.tgz
+          TARBALL: ${{ env.CLI_TARBALL }}
           PREVIOUS_TAGS: ${{ steps.plan-cli.outputs.previous }}
           SUBMIT_ATTEMPT: ${{ steps.plan-cli.outputs.attempt }}
         run: node .github/scripts/npm-release.ts verify
@@ -410,10 +415,10 @@ jobs:
         run: node .github/scripts/npm-release.ts verify
       - *check-refs
       - name: Confirm the Lean tag and promote CLI to latest
-        if: needs.release.outputs.cli == 'true'
+        if: (needs.release.outputs.cli == 'true' || needs.release.outputs.plugin == 'true')
         shell: sh
         env:
-          TARBALL: lean-plugin-cli.tgz
+          TARBALL: ${{ env.CLI_TARBALL }}
           VERIFIED_TAGS: ${{ steps.verify-cli.outputs.tags }}
         run: node .github/scripts/npm-release.ts promote
       - *check-refs
