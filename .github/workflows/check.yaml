@@ -133,7 +133,10 @@ jobs:
         if: env.MODE == 'runtime' && matrix.job == 'linux-proof'
         with:
           name: runtime-common
-          path: ${{ runner.temp }}/runtime/runtime.tgz
+          path: |
+            ${{ runner.temp }}/runtime/runtime.tgz
+            ${{ runner.temp }}/runtime/runtime.part1.tgz
+            ${{ runner.temp }}/runtime/runtime.part2.tgz
           if-no-files-found: error
           compression-level: 0
           retention-days: 3

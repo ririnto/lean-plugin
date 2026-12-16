@@ -21,7 +21,9 @@ import { packMain } from "../scripts/pack-main.ts";
 import { packRuntimePackage } from "../scripts/pack-runtime-package.ts";
 import {
   hostPlatform,
+  moduleHeader,
   runtimePackage,
+  runtimeParts,
   leanVersion,
   runtimeManifest,
   runtimeVersion
@@ -30,6 +32,9 @@ import { installPackage, runCommand } from "./support/install.ts";
 import { checkTool, withInstalledClient } from "./support/mcp.ts";
 import { sandboxSkip } from "./support/sandbox.ts";
 import { writeToolchain } from "./support/staging.ts";
+
+const archiveBytes = (body: string) =>
+  Buffer.concat([moduleHeader, Buffer.from(body)]);
 
 await test(
   "both installed MCP tools use the matching runtime outside the Lake project",
@@ -48,13 +53,26 @@ await test(
       .join("");
     const source = path.join(root, "package");
     await mkdir(source);
-    await writeFile(path.join(source, "modules.ltar"), sources);
+    const boundary = sources.indexOf("Lean.olean\n");
+    const first = sources.slice(0, boundary);
+    const second = sources.slice(boundary);
     await Promise.all(
       ["LICENSE", "LICENSES"].map(async (license) => {
         await writeFile(path.join(root, license), "fixture");
       })
     );
     await packRuntimePackage(root, root, source, runtimePackage, "fixture", {});
+    await Array.fromAsync(runtimeParts, async (target) => {
+      const part = path.join(root, path.basename(target.name));
+      await mkdir(part);
+      await writeFile(
+        path.join(part, "modules.ltar"),
+        archiveBytes(target.part === 1 ? first : second)
+      );
+      await packRuntimePackage(root, root, part, target, "fixture", {
+        description: "Compiled modules."
+      });
+    });
     const command = await installPackage(
       root,
       60_000,
@@ -89,10 +107,14 @@ fi
     const shared = path.join(modules, runtimePackage.name);
     const sharedManifest = path.join(shared, "package.json");
     const sharedMetadata = await readFile(sharedManifest, "utf-8");
-    const archive = path.join(shared, "modules.ltar");
+    const archive = path.join(modules, runtimeParts[0].name, "modules.ltar");
+    const otherPart = path.join(modules, runtimeParts[1].name);
+    const partManifest = path.join(otherPart, "package.json");
+    const partMetadata = await readFile(partManifest);
+    const otherArchive = path.join(otherPart, "modules.ltar");
     const manifest = {
       ...runtimeManifest(hostPlatform),
-      leanModulesSha512: hash("sha512", sources)
+      leanModulesSha512: hash("sha512", archiveBytes(sources))
     };
     const child = path.join(runtime, "package.json");
     await writeFile(child, JSON.stringify(manifest));
@@ -101,9 +123,9 @@ fi
     const extract = `#!/bin/sh
 set -eu
 mkdir -p lib/lean
-while IFS= read -r file; do
+tail -c +${moduleHeader.length + 1} modules.ltar | while IFS= read -r file; do
   printf fixture > "lib/lean/$file"
-done < modules.ltar
+done
 printf 0 > modules.trace
 `;
     await writeFile(leantar, extract, { mode: 0o755 });
@@ -188,12 +210,12 @@ printf 0 > modules.trace
       await exited;
     }
     await writeFile(leantar, extract);
-    const [first, second] = await Promise.all([prefix(), prefix()]);
-    assert.equal(first, second);
-    assert.equal(await prefix(), first);
+    const [initial, concurrent] = await Promise.all([prefix(), prefix()]);
+    assert.equal(initial, concurrent);
+    assert.equal(await prefix(), initial);
     const files = await readdir(key, { recursive: true });
     assert.ok(!files.some((file) => file.endsWith("/extracting")));
-    await rm(path.join(first, "bin/cadical"));
+    await rm(path.join(initial, "bin/cadical"));
     const [fixed, duplicate] = await Promise.all([prefix(), prefix()]);
     assert.equal(fixed, duplicate);
     assert.equal(
@@ -220,22 +242,32 @@ printf 0 > modules.trace
     );
     await check("unavailable");
     await writeFile(sharedManifest, sharedMetadata);
-    await writeFile(archive, `${sources}extra.olean\n`);
+    await writeFile(
+      partManifest,
+      JSON.stringify({ ...runtimeManifest(runtimeParts[1]), version: "0.0.1" })
+    );
     await check("unavailable");
-    const incomplete = sources.replace("Std.olean.private\n", "");
-    await writeFile(archive, incomplete);
+    await writeFile(partManifest, partMetadata);
+    await writeFile(otherArchive, archiveBytes(`${second}extra.olean\n`));
+    await assert.rejects(prefix(), /archive integrity mismatch/u);
+    await check("unavailable");
+    await writeFile(otherArchive, archiveBytes(second));
+    await writeFile(archive, archiveBytes(`${first}extra.olean\n`));
+    await check("unavailable");
+    const incomplete = first.replace("Std.olean.private\n", "");
+    await writeFile(archive, archiveBytes(incomplete));
     await writeFile(
       child,
       JSON.stringify({
         ...manifest,
-        leanModulesSha512: hash("sha512", incomplete)
+        leanModulesSha512: hash("sha512", archiveBytes(incomplete + second))
       })
     );
     await check("unavailable");
     await writeFile(child, JSON.stringify(manifest));
     await rm(archive);
     await check("unavailable");
-    await writeFile(archive, sources);
+    await writeFile(archive, archiveBytes(first));
     await rm(path.join(runtime, "bin", "leanchecker"));
     await check("unavailable");
     await rm(path.join(modules, name));

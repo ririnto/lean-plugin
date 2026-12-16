@@ -8,9 +8,11 @@ import {
   runtimeState
 } from "../.github/scripts/runtime-release.ts";
 import {
+  commonPackages,
   leanBaseVersion,
   leanPlatforms,
   runtimePackage,
+  runtimeParts,
   runtimeManifest,
   platformDependencies,
   runtimeVersion
@@ -80,13 +82,18 @@ await test("native packages identify their target and module archive without dep
   }
 });
 
-await test("the standalone runtime exposes Lean and Lake with only exact native options", () => {
+await test("the runtime requires both module packages and selects the native package by platform", () => {
   const manifest = {
     ...runtimeManifest(runtimePackage),
     license: "SEE LICENSE IN LICENSES",
     repository: { type: "git", url: `git+${repository}.git` }
   };
   checkRuntimeManifest(manifest, runtimePackage);
+  assert.ok("dependencies" in manifest);
+  assert.deepEqual(manifest.dependencies, {
+    "@lean-plugin/runtime.part1": runtimeVersion,
+    "@lean-plugin/runtime.part2": runtimeVersion
+  });
   for (const change of [
     { name: leanPlatforms[0].name },
     { version: "0.0.1" },
@@ -94,6 +101,14 @@ await test("the standalone runtime exposes Lean and Lake with only exact native 
     { cpu: ["arm64"] },
     { libc: ["glibc"] },
     { scripts: { install: "exit 0" } },
+    { dependencies: undefined },
+    { dependencies: { [runtimeParts[0].name]: runtimeVersion } },
+    {
+      dependencies: {
+        ...manifest.dependencies,
+        [runtimeParts[1].name]: `^${runtimeVersion}`
+      }
+    },
     { dependencies: { other: runtimeVersion } },
     { bin: { lean: "dist/other.js" } },
     {
@@ -107,6 +122,32 @@ await test("the standalone runtime exposes Lean and Lake with only exact native 
     assert.throws(() => {
       checkRuntimeManifest({ ...manifest, ...change }, runtimePackage);
     });
+  }
+});
+
+await test("module archives carry data without scripts, commands or dependencies", () => {
+  for (const target of runtimeParts) {
+    const manifest = {
+      name: target.name,
+      version: runtimeVersion,
+      license: "SEE LICENSE IN LICENSES",
+      repository: { type: "git", url: `git+${repository}.git` }
+    };
+    checkRuntimeManifest(manifest, target);
+    for (const change of [
+      { name: runtimePackage.name },
+      { version: "0.0.1" },
+      { scripts: { install: "exit 0" } },
+      { bin: { lean: "bin/lean" } },
+      { dependencies: { [runtimePackage.name]: runtimeVersion } },
+      { optionalDependencies: platformDependencies },
+      { os: ["linux"] },
+      { leanModulesSha512: "a".repeat(128) }
+    ]) {
+      assert.throws(() => {
+        checkRuntimeManifest({ ...manifest, ...change }, target);
+      });
+    }
   }
 });
 
@@ -210,5 +251,21 @@ await test("all first runtime publications can await latest only under the perma
       runtimeState({ ...first, name: platform.name }, platform),
       { tags, exists: true }
     );
+  }
+});
+
+await test("the early runtime does not count as the signed target", () => {
+  const initial = "4.38.0-alpha.20261209.1";
+  const tags = { [`lean-${leanBaseVersion}`]: initial };
+  for (const target of commonPackages) {
+    const state = runtimeState(
+      {
+        name: target.name,
+        versions: { [initial]: {} },
+        "dist-tags": tags
+      },
+      target
+    );
+    assert.deepEqual(state, { tags, exists: false });
   }
 });

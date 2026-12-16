@@ -7,6 +7,7 @@ import {
   mkdir,
   mkdtempDisposable,
   readdir,
+  readFile,
   realpath,
   stat,
   symlink,
@@ -17,6 +18,8 @@ import path from "node:path";
 import {
   hostPlatform,
   runtimePackage,
+  runtimeParts,
+  moduleHeader,
   moduleExtensions,
   moduleFiles,
   nativeFiles,
@@ -64,25 +67,61 @@ const ordered = [...modules]
 assert.equal(ordered.length, modules.size);
 await symlink(path.join(source, "lib"), path.join(stage.path, "lib"), "dir");
 await writeFile(path.join(stage.path, "modules.trace"), "0");
-const archive = path.join(shared, "modules.ltar");
+const archive = path.join(stage.path, "modules.ltar");
 execFileSync(
   path.join(source, "bin/leantar"),
   [archive, "modules.trace", ...ordered],
   { cwd: stage.path, stdio: "inherit" }
 );
 const leanModulesSha512 = await sha512(archive, "hex");
-const integrity = await packRuntimePackage(
-  source,
-  destination,
-  shared,
-  runtimePackage,
-  notices.modules,
-  {
-    description:
-      "Lean and Lake executables and a Node.js API for the official Lean runtime."
-  }
+const integrities: Record<string, string> = {
+  [runtimePackage.name]: await packRuntimePackage(
+    source,
+    destination,
+    shared,
+    runtimePackage,
+    notices.modules,
+    {
+      description:
+        "Lean and Lake executables and a Node.js API for the official Lean runtime."
+    }
+  )
+};
+const modulesArchive = await readFile(archive);
+assert.ok(modulesArchive.subarray(0, moduleHeader.length).equals(moduleHeader));
+const boundary = "lib/lean/Lean/Environment.olean\0";
+const offset = modulesArchive.indexOf(boundary);
+assert.ok(
+  offset > moduleHeader.length &&
+    offset === modulesArchive.lastIndexOf(boundary)
 );
-await writeFile(path.join(destination, "runtime.integrity"), `${integrity}\n`);
+await Array.fromAsync(runtimeParts, async (target) => {
+  const root = path.join(stage.path, path.basename(target.name));
+  await mkdir(root);
+  const first = target.part === 1;
+  await writeFile(
+    path.join(root, "modules.ltar"),
+    first
+      ? modulesArchive.subarray(0, offset)
+      : [moduleHeader, modulesArchive.subarray(offset)]
+  );
+  integrities[target.name] = await packRuntimePackage(
+    source,
+    destination,
+    root,
+    target,
+    notices.modules,
+    {
+      description: first
+        ? "Init, Lake, Lean compiler and elaboration modules for @lean-plugin/runtime."
+        : "Lean environment, metaprogramming, parser, server, export and Std modules for @lean-plugin/runtime."
+    }
+  );
+});
+await writeFile(
+  path.join(destination, "runtime.integrity"),
+  JSON.stringify(integrities)
+);
 
 const native = path.join(stage.path, "native");
 await cp(source, native, {

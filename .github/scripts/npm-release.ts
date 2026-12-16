@@ -7,13 +7,16 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
+import packageInfo from "../../package.json" with { type: "json" };
 import { releaseVersion } from "../../scripts/release-version.ts";
+import { leanBaseVersion } from "../../src/lean-version.ts";
 import { inspectClient } from "./client-package.ts";
 import {
   checkArtifacts,
   checkProvenance,
   checkRegistry,
   get,
+  previewVersion,
   record,
   registry,
   repository,
@@ -31,15 +34,20 @@ const {
   SUBMIT_STEP = "",
   TARBALL
 } = process.env;
-const { version, toolsTag } = releaseVersion(tag);
+const initial = process.argv[2] === "verify-initial";
+const { version, toolsTag } = initial
+  ? { version: packageInfo.version, toolsTag: `lean-${leanBaseVersion}` }
+  : releaseVersion(tag);
 assert.ok(TARBALL !== undefined);
 const { name, manifest } = inspectClient(TARBALL);
 const encoded = name.replace("/", "%2f");
 const url = `${registry}/${name}`;
 const tarball = `${url}/-/${path.basename(name)}-${version}.tgz`;
-assert.equal(process.env.GITHUB_REF, `refs/tags/${tag}`);
-assert.equal(process.env.VERSION, version);
-assert.equal(process.env.LEAN_TAG, toolsTag);
+if (!initial) {
+  assert.equal(process.env.GITHUB_REF, `refs/tags/${tag}`);
+  assert.equal(process.env.VERSION, version);
+  assert.equal(process.env.LEAN_TAG, toolsTag);
+}
 assert.equal(manifest.version, version);
 const bytes = readFileSync(TARBALL);
 const integrity = `sha512-${hash("sha512", bytes, "base64")}`;
@@ -47,7 +55,6 @@ const readTags = async () => {
   const response = await get(`${registry}/-/package/${encoded}/dist-tags`);
   assert.equal(response.status, 200);
   const tags = record(await response.json());
-  assert.equal(typeof tags.latest, "string");
   return tags;
 };
 
@@ -91,9 +98,16 @@ const plan = async () => {
 };
 
 const verify = async () => {
-  assert.ok(SUBMIT_ATTEMPT && GITHUB_RUN_ID && GITHUB_SHA);
+  const source = initial ? (process.env.INITIAL_SOURCE_SHA ?? "") : GITHUB_SHA;
+  const run = initial ? (process.env.INITIAL_RUN_ID ?? "") : GITHUB_RUN_ID;
+  const attempt = initial
+    ? (process.env.INITIAL_ATTEMPT ?? "")
+    : SUBMIT_ATTEMPT;
+  assert.match(source, /^[a-f0-9]{40}$/u);
+  assert.match(run, /^[1-9]\d*$/u);
+  assert.match(attempt, /^[1-9]\d*$/u);
   const previous =
-    GITHUB_RUN_ATTEMPT === SUBMIT_ATTEMPT
+    !initial && GITHUB_RUN_ATTEMPT === SUBMIT_ATTEMPT
       ? record(JSON.parse(process.env.PREVIOUS_TAGS ?? ""))
       : undefined;
   await waitFor(`${name}@${version}`, async () => {
@@ -146,7 +160,18 @@ const verify = async () => {
     }
     return await checkArtifacts(version, attestations, tarball, bytes, name);
   });
-  const aliases = await registryState();
+  const aliases = initial ? await readTags() : await registryState();
+  if (initial) {
+    assert.ok(
+      aliases.latest === undefined ||
+        aliases.latest === previewVersion ||
+        aliases.latest === version
+    );
+    assert.deepEqual(aliases, {
+      [toolsTag]: version,
+      ...(aliases.latest !== undefined && { latest: aliases.latest })
+    });
+  }
   if (previous !== undefined) {
     assert.deepEqual(aliases, { ...previous, [toolsTag]: version });
   }
@@ -182,18 +207,21 @@ const verify = async () => {
     ),
     tag,
     hash("sha512", bytes),
-    GITHUB_SHA,
-    GITHUB_RUN_ID,
-    SUBMIT_ATTEMPT,
-    name
+    source,
+    run,
+    attempt,
+    name,
+    initial ? "main" : "tag"
   );
   assert.equal(
     new X509Certificate(certificate).subjectAltName,
-    `URI:${repository}/.github/workflows/publish.yaml@refs/tags/${tag}`
+    `URI:${repository}/.github/workflows/publish.yaml@${initial ? "refs/heads/main" : `refs/tags/${tag}`}`
   );
-  assert.ok(GITHUB_OUTPUT !== undefined);
-  appendFileSync(GITHUB_OUTPUT, `tags=${JSON.stringify(aliases)}\n`);
-  console.log(`Verified ${name}@${version} ${integrity} from ${GITHUB_SHA}`);
+  if (!initial) {
+    assert.ok(GITHUB_OUTPUT !== undefined);
+    appendFileSync(GITHUB_OUTPUT, `tags=${JSON.stringify(aliases)}\n`);
+  }
+  console.log(`Verified ${name}@${version} ${integrity} from ${source}`);
 };
 
 const confirmAlias = async (alias: string, tags: Record<string, unknown>) => {
@@ -230,6 +258,7 @@ switch (process.argv[2]) {
     await plan();
     break;
   }
+  case "verify-initial":
   case "verify": {
     await verify();
     break;

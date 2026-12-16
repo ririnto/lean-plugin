@@ -7,7 +7,8 @@ import {
   mkdtempDisposable,
   readdir,
   readFile,
-  stat
+  stat,
+  writeFile
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,6 +18,7 @@ import packageInfo from "../../package.json" with { type: "json" };
 import type { RuntimePackage } from "../../src/lean-version.ts";
 import {
   checkRuntimePackage,
+  commonPackages,
   hostPlatform,
   leanBaseVersion,
   leanPlatforms,
@@ -79,13 +81,14 @@ const inspectArchive = (archive: string, target: RuntimePackage) => {
     .split("\n");
   const inventory = new Set(entries);
   assert.equal(inventory.size, entries.length);
-  const required = [
-    "LICENSE",
-    "LICENSES",
-    "NOTICE",
-    "package.json",
-    ...("os" in target ? nativeFiles : runtimeFiles)
-  ];
+  const required = ["LICENSE", "LICENSES", "NOTICE", "package.json"];
+  if ("os" in target) {
+    required.push(...nativeFiles);
+  } else if ("part" in target) {
+    required.push("README.md", "modules.ltar");
+  } else {
+    required.push(...runtimeFiles);
+  }
   for (const file of required) {
     assert.ok(
       inventory.delete(`package/${file}`),
@@ -182,19 +185,51 @@ const signedRuntime = async (target: RuntimePackage, expected?: string) => {
     { stdio: "inherit" }
   );
   inspectArchive(file, target);
+  await using auditDirectory = await mkdtempDisposable(
+    path.join(tmpdir(), "lean-runtime-audit-")
+  );
+  await writeFile(
+    path.join(auditDirectory.path, "package.json"),
+    JSON.stringify(
+      "os" in target ? { optionalDependencies: { [name]: runtimeVersion } } : {}
+    )
+  );
+  execFileSync(
+    "npm",
+    [
+      "install",
+      ...("os" in target ? [] : [`${name}@${runtimeVersion}`]),
+      "--ignore-scripts",
+      ...("os" in target
+        ? [
+            `--os=${target.os}`,
+            `--cpu=${target.cpu}`,
+            ...(target.os === "linux" ? ["--libc=glibc"] : [])
+          ]
+        : []),
+      ...("os" in target ? ["--include=optional"] : ["--omit=optional"]),
+      "--no-audit",
+      "--no-fund",
+      `--registry=${registry}`
+    ],
+    { cwd: auditDirectory.path, stdio: "inherit" }
+  );
+  await readFile(
+    path.join(auditDirectory.path, "node_modules", name, "package.json")
+  );
+  await verifyInstalled(auditDirectory.path, [target], { [name]: checked });
   console.log(`Verified ${name}@${runtimeVersion} ${String(dist.integrity)}`);
   return checked;
 };
 
-export const verifyInstalledRuntime = async (
+const verifyInstalled = async (
   cwd: string,
-  platform: (typeof leanPlatforms)[number],
-  integrities: string
+  targets: readonly RuntimePackage[],
+  checked: Record<string, unknown>
 ) => {
   const { packages } = record(
     JSON.parse(await readFile(path.join(cwd, "package-lock.json"), "utf-8"))
   );
-  const checked = record(JSON.parse(integrities));
   const report: unknown = JSON.parse(
     execFileSync(
       "npm",
@@ -208,7 +243,7 @@ export const verifyInstalledRuntime = async (
       { cwd, encoding: "utf-8", maxBuffer: 16_777_216 }
     )
   );
-  for (const { name } of [runtimePackage, platform]) {
+  for (const { name } of targets) {
     const expected = checked[name];
     assert.ok(typeof expected === "string");
     assert.partialDeepStrictEqual(record(packages)[`node_modules/${name}`], {
@@ -242,6 +277,18 @@ export const verifyInstalledRuntime = async (
       `URI:${repository}/.github/workflows/publish.yaml@refs/heads/main`
     );
   }
+};
+
+export const verifyInstalledRuntime = async (
+  cwd: string,
+  platform: (typeof leanPlatforms)[number],
+  integrities: string
+) => {
+  await verifyInstalled(
+    cwd,
+    [...commonPackages, platform],
+    record(JSON.parse(integrities))
+  );
 };
 
 const checkMain = () => {
@@ -303,10 +350,14 @@ const prepare = async (preflight: boolean) => {
   const shared = path.join(root, "runtime-common");
   const folders = await readdir(root);
   assert.equal(folders.length, leanPlatforms.length + 1);
-  assert.deepEqual(await readdir(shared), [filename(runtimePackage)]);
-  let modules: string | undefined;
+  const sharedFiles = await readdir(shared);
+  assert.deepEqual(
+    sharedFiles.toSorted(),
+    commonPackages.map(filename).toSorted()
+  );
+  const modules: Record<string, string> = {};
   return await Array.fromAsync(
-    [runtimePackage, ...leanPlatforms],
+    [...commonPackages, ...leanPlatforms],
     async (target: RuntimePackage) => {
       let folder = shared;
       if ("os" in target) {
@@ -320,8 +371,8 @@ const prepare = async (preflight: boolean) => {
           path.join(folder, "runtime.integrity"),
           "utf-8"
         );
-        assert.equal(
-          tested.trim(),
+        assert.deepEqual(
+          JSON.parse(tested),
           modules,
           `The shared modules tested on ${target.name} differ from the release artifacts`
         );
@@ -331,7 +382,7 @@ const prepare = async (preflight: boolean) => {
       checkPayloadSize(size, 0);
       const expected = await integrity(file);
       if (!("os" in target)) {
-        modules = expected;
+        modules[target.name] = expected;
       }
       if (preflight) {
         checkPayloadSize(size, inspectArchive(file, target));
@@ -359,7 +410,10 @@ const prepare = async (preflight: boolean) => {
   );
 };
 
-export const runtimeState = (value: unknown, { name }: RuntimePackage) => {
+export const runtimeState = (value: unknown, target: RuntimePackage) => {
+  const { name } = target;
+  const preview =
+    "os" in target ? "4.38.0-nightly-2026-12-09" : "4.38.0-alpha.20261209.1";
   const metadata = record(value);
   assert.equal(metadata.name, name);
   const versions = record(metadata.versions);
@@ -374,6 +428,9 @@ export const runtimeState = (value: unknown, { name }: RuntimePackage) => {
       assert.ok(!Object.values(tags).includes(previous));
       continue;
     }
+    if (previous === preview) {
+      continue;
+    }
     assert.match(
       previous,
       /^\d+\.\d+\.\d+-nightly-\d{4}-\d{2}-\d{2}(?:\.\d+)?$/u
@@ -385,11 +442,12 @@ export const runtimeState = (value: unknown, { name }: RuntimePackage) => {
   }
   if (tags.latest === undefined) {
     assert.deepEqual(Object.keys(tags), [tag]);
-    assert.equal(tags[tag], runtimeVersion);
-    assert.deepEqual(
-      Object.keys(versions).filter((version) => version !== "0.0.0-stage"),
-      [runtimeVersion]
+    assert.ok(
+      typeof tags[tag] === "string" && Object.hasOwn(versions, tags[tag])
     );
+    for (const previous of Object.keys(versions)) {
+      assert.ok(["0.0.0-stage", runtimeVersion, preview].includes(previous));
+    }
   } else {
     assert.ok(
       typeof tags.latest === "string" && Object.hasOwn(versions, tags.latest)
@@ -563,17 +621,20 @@ if (import.meta.main) {
       assert.ok(hostPlatform);
       assert.equal(hostPlatform.platform, process.env.PLATFORM);
       const verified: Record<string, string> = {};
-      await Array.fromAsync([runtimePackage, hostPlatform], async (target) => {
-        const { tags } = await readState(target);
-        assert.equal(tags[tag], runtimeVersion);
-        assert.equal(tags.latest, runtimeVersion);
-        const expected = await signedRuntime(target);
-        assert.ok(
-          expected !== false,
-          `Missing ${target.name}@${runtimeVersion}`
-        );
-        verified[target.name] = expected;
-      });
+      await Array.fromAsync(
+        [...commonPackages, hostPlatform],
+        async (target) => {
+          const { tags } = await readState(target);
+          assert.equal(tags[tag], runtimeVersion);
+          assert.equal(tags.latest, runtimeVersion);
+          const expected = await signedRuntime(target);
+          assert.ok(
+            expected !== false,
+            `Missing ${target.name}@${runtimeVersion}`
+          );
+          verified[target.name] = expected;
+        }
+      );
       assert.ok(process.env.GITHUB_ENV !== undefined);
       await appendFile(
         process.env.GITHUB_ENV,

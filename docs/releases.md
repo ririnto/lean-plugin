@@ -12,14 +12,17 @@ runtime and a Git tag to update the CLI and MCP server independently of Lean.
    and tests the packages with npm and pnpm. Each manager reinstalls
    offline, runs the standalone runtime and checks proofs through the
    CLI and MCP server.
-2. Run Publish on `main`. Enter `4.38.0-nightly-2026-12-09` for
+2. Run Publish on `main`. Enter `4.38.0-nightly-2026-12-09.1` for
    `runtime_version`, set `checked_run` to the successful main run ID and
    leave `publish_runtime` unchecked. Reuse the artifacts within three days.
    A blank run ID rebuilds and tests all four platforms.
-3. Confirm the four builds used the same runtime tarball. Publish checks
-   the archives, signs one npm package URL and SHA-512 digest per tarball,
-   and measures the signed npm request on loopback. Each request must fit
-   the 300 MiB registry limit. This step leaves npm unchanged.
+3. Confirm the four builds used identical runtime and module tarballs.
+   Publish checks all nine archives, signs one npm package URL and SHA-512
+   digest per tarball, and measures each signed npm request on loopback.
+   Keep each archive below 100 MiB and its signed request within the
+   300 MiB budget. The registry can reject smaller requests.
+   The signing run publishes GitHub attestations and
+   Sigstore records. It leaves the npm registry unchanged.
 
 Download the tested tarballs from Check and their matching
 `<filename>.tgz-provenance` bundles from Publish. Match each artifact
@@ -29,6 +32,8 @@ Use the exact signed bytes for the first publication.
 | Check artifact | File | npm package |
 | --- | --- | --- |
 | `runtime-common` | `runtime.tgz` | `@lean-plugin/runtime` |
+| `runtime-common` | `runtime.part1.tgz` | `@lean-plugin/runtime.part1` |
+| `runtime-common` | `runtime.part2.tgz` | `@lean-plugin/runtime.part2` |
 | `runtime-$id` | `runtime.$id.tgz` | `@lean-plugin/runtime.$id` |
 | `lean-plugin-clients` | `lean-plugin-cli.tgz` | `@lean-plugin/cli` |
 | `lean-plugin-clients` | `lean-plugin-mcp.tgz` | `@lean-plugin/mcp` |
@@ -49,13 +54,30 @@ npm publish "$archive" --access public --tag lean-4.38.0 \
   --registry=https://registry.npmjs.org
 ```
 
-Submit the common runtime first. Confirm its registry integrity and
-provenance before registering the four native packages. The runtime needs
-its matching native package to execute. Verify the installed runtime on
-each platform before publishing the CLI and MCP server. For every package,
-check the public tarball and signed provenance, confirm the Lean tag, then
-promote the verified version with `npm dist-tag add "$name@$version" latest`.
-Confirm both tags select those bytes.
+Register the module and native packages before the runtime, then register
+the CLI and MCP server. Check the public integrity and provenance of each
+signed upload before promoting it.
+
+Keep the early runtime, module and client previews and first native builds
+intact. The signed packages use the dates in
+`package.json` and the exact runtime revision from `src/lean-version.ts`.
+An existing preview on an npm tag cannot verify a signed archive.
+
+For each client signed on main, set the source commit, Publish run ID and
+attempt from that signature. Set `TARBALL` to the matching checked file,
+`lean-plugin-cli.tgz` or `lean-plugin-mcp.tgz`.
+
+```sh
+export INITIAL_SOURCE_SHA="$source_sha"
+export INITIAL_RUN_ID="$run_id"
+export INITIAL_ATTEMPT="$attempt"
+TARBALL="$archive" node .github/scripts/npm-release.ts verify-initial
+```
+
+The verifier compares the public bytes, package metadata, Lean tag,
+certificate, signed workflow, commit, run and attempt. It never writes to
+npm. If npm already assigned `latest` to a preview on first registration,
+verify the signed version before moving that tag.
 
 Configure a [trusted publisher](https://docs.npmjs.com/trusted-publishers/)
 for each name in this repository with workflow `publish.yaml`. Leave the
@@ -71,8 +93,8 @@ such as `4.38.0-nightly-2026-12-09.1`.
 
 Use the successful main Check run with the new `runtime_version` and
 select `publish_runtime`. A single job checks the complete set, publishes
-missing native versions and the common runtime in sequence, then verifies
-their public bytes and provenance before promoting `latest`.
+missing native versions, both module packages and the runtime in sequence,
+then verifies their public bytes and provenance before promoting `latest`.
 
 ## Update the CLI and MCP server
 
@@ -99,5 +121,6 @@ different bytes or ambiguous status.
 For later runtime releases, reconcile each submission before dispatching
 again with the same Check run. The workflow skips exact published versions
 and stops on a mismatch or newer version. For the CLI and MCP server,
-rerun failed jobs in the original run. Each client has a separate submission
-record so a retry can verify an earlier upload and finish promotion.
+rerun failed jobs in the original run. The workflow verifies the CLI before
+submitting the MCP server. If the outcome of a submission is uncertain,
+verify the original bytes and provenance before continuing.

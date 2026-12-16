@@ -9,6 +9,7 @@ import {
   submissionAttempt,
   waitFor
 } from "../.github/scripts/release-state.ts";
+import packageInfo from "../package.json" with { type: "json" };
 import { releaseVersion } from "../scripts/release-version.ts";
 import { leanBaseVersion } from "../src/lean-version.ts";
 
@@ -215,6 +216,66 @@ await test("verified provenance binds the exact archive to the submitting run, a
     checkProvenance(audit, tag, "abc", "commit", "123", "1", name),
     Buffer.from("abc")
   );
+  const initialVersion = packageInfo.version;
+  const initialStatement = structuredClone(statement);
+  initialStatement.subject[0].name = `pkg:npm/%40lean-plugin/mcp@${initialVersion}`;
+  initialStatement.predicate.buildDefinition.internalParameters.github.event_name =
+    "workflow_dispatch";
+  initialStatement.predicate.buildDefinition.externalParameters.workflow.ref =
+    "refs/heads/main";
+  initialStatement.predicate.buildDefinition.resolvedDependencies[0].uri = `git+${repository}@refs/heads/main`;
+  const initialAudit = structuredClone(audit);
+  initialAudit.verified[0].version = initialVersion;
+  initialAudit.verified[0].attestationBundles[0].bundle.dsseEnvelope.payload =
+    Buffer.from(JSON.stringify(initialStatement)).toString("base64");
+  assert.deepEqual(
+    checkProvenance(
+      initialAudit,
+      tag,
+      "abc",
+      "commit",
+      "123",
+      "1",
+      name,
+      "main"
+    ),
+    Buffer.from("abc")
+  );
+  assert.throws(() =>
+    checkProvenance(initialAudit, tag, "abc", "wrong", "123", "1", name, "main")
+  );
+  assert.throws(() =>
+    checkProvenance(
+      initialAudit,
+      tag,
+      "abc",
+      "commit",
+      "123",
+      "2",
+      name,
+      "main"
+    )
+  );
+  assert.throws(() =>
+    checkProvenance(initialAudit, tag, "abc", "commit", "123", "1", name)
+  );
+  assert.throws(() =>
+    checkProvenance(
+      initialAudit,
+      tag,
+      "abc",
+      "commit",
+      "456",
+      "1",
+      name,
+      "main"
+    )
+  );
+  const preview = structuredClone(initialAudit);
+  preview.verified[0].version = "4.38.0-0.alpha.20261209.1";
+  assert.throws(() =>
+    checkProvenance(preview, tag, "abc", "commit", "123", "1", name, "main")
+  );
   for (const [digest, commit, run, attempt] of [
     ["wrong", "commit", "123", "1"],
     ["abc", "wrong", "123", "1"],
@@ -353,4 +414,25 @@ await test("rejects another version's attestation URL before downloading", async
     )
   );
   assert.equal(request.mock.callCount(), 0);
+});
+
+await test("initial client without latest permits a newer release but cannot stand in for its verified bytes", () => {
+  const initial = "4.38.0-0.alpha.20261209.1";
+  const tags = { [toolsTag]: initial };
+  const pkg = {
+    name,
+    versions: { [initial]: { name, version: initial } },
+    "dist-tags": tags
+  };
+  assert.deepEqual(checkRegistry(tag, pkg, tags, undefined, name), tags);
+  assert.throws(() => checkRegistry(tag, pkg, tags, integrity, name));
+  assert.throws(() =>
+    checkRegistry(
+      tag,
+      { ...pkg, "dist-tags": { ...tags, extra: initial } },
+      { ...tags, extra: initial },
+      undefined,
+      name
+    )
+  );
 });

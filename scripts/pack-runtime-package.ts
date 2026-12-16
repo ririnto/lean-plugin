@@ -37,7 +37,12 @@ export const packRuntimePackage = async (
   manifest: Record<string, string>
 ) => {
   const { name } = target;
-  if (!("os" in target)) {
+  if ("part" in target) {
+    await writeFile(
+      path.join(root, "README.md"),
+      `# ${name}\n\n${manifest.description}\n\nInstall \`@lean-plugin/runtime@${runtimeVersion}\` to run Lean and Lake. The runtime verifies both module archives together before extraction.\n`
+    );
+  } else if (!("os" in target)) {
     await using compiled = await mkdtempDisposable(
       path.join(destination, "compiled-")
     );

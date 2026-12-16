@@ -19,10 +19,12 @@ import { z } from "zod/v4";
 
 import metadata from "../package.json" with { type: "json" };
 import {
+  commonPackages,
   hostPlatform,
   leanPlatforms,
   leanVersion,
   runtimePackage,
+  runtimeParts,
   runtimeVersion
 } from "../src/lean-version.ts";
 
@@ -39,7 +41,7 @@ const files = Object.fromEntries(
 if (runtimes.length > 0) {
   assert.deepEqual(
     Object.keys(files).toSorted(),
-    [runtimePackage.name, hostPlatform.name].toSorted()
+    [...commonPackages, hostPlatform].map(({ name }) => name).toSorted()
   );
 }
 const clients = {
@@ -69,7 +71,13 @@ export const install = async (
   if (manager === "pnpm" && runtimes.length > 0) {
     await writeFile(
       path.join(root, "pnpm-workspace.yaml"),
-      JSON.stringify({ overrides: files })
+      [
+        "overrides:",
+        ...Object.entries(files).map(
+          ([name, spec]) => `  ${JSON.stringify(name)}: ${JSON.stringify(spec)}`
+        ),
+        ""
+      ].join("\n")
     );
   }
   const options = {
@@ -115,6 +123,19 @@ export const install = async (
     new Set(roots).size,
     1,
     "Consumers installed different runtimes"
+  );
+  await Promise.all(
+    runtimeParts.map(async ({ name }) => {
+      const manifest = findPackageJSON(name, roots[0]);
+      assert.ok(manifest !== undefined);
+      assert.partialDeepStrictEqual(
+        JSON.parse(await readFile(manifest, "utf-8")),
+        {
+          name,
+          version: runtimeVersion
+        }
+      );
+    })
   );
   for (const platform of leanPlatforms) {
     if (platform === hostPlatform) {

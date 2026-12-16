@@ -2,8 +2,10 @@
 
 Install `@lean-plugin/runtime` with Node.js 24 or later. npm and pnpm select
 the native package for macOS or glibc Linux on x64 or arm64. Keep optional
-dependencies enabled. The package includes the compiled Init, Std, Lean
-and Lake modules. It needs no install scripts or extra downloads.
+dependencies enabled. The runtime installs two required data packages,
+`@lean-plugin/runtime.part1` and `@lean-plugin/runtime.part2`, at its
+exact version. They contain the compiled Init, Std, Lean and Lake modules.
+Installation needs no scripts or extra downloads.
 
 ```sh
 pnpm add -D @lean-plugin/runtime
@@ -45,11 +47,14 @@ async disposal. Closing a private handle removes its temporary directory.
 The two commands and `openRuntime({ cache: true })` reuse a private,
 versioned directory under `$XDG_CACHE_HOME/lean-plugin`. Without that
 variable the parent is `~/Library/Caches` on macOS and `~/.cache` on Linux.
-The first use needs about 3 GiB of free space. The prefix stays available
+The first use needs about 3 GiB of free space. The runtime joins both
+archives and verifies the original SHA-512 digest from the native package
+before extracting any files. The prefix stays available
 after a command exits. Concurrent commands wait for one extraction.
 If extraction stops early, the next command cleans up the interrupted
 copy and starts again. A missing or changed cached file triggers a fresh
-extraction. Remove the cached version only when no command uses it.
+extraction. Later commands check both data packages without rewriting
+the archive. Remove the cached version only when no command uses it.
 
 Extraction uses the bundled `leantar` with `/usr/bin/sandbox-exec` on macOS
 or `/usr/bin/bwrap` on Linux. Use a host that permits the sandbox. The

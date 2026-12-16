@@ -18,16 +18,13 @@ await test("npm payloads need space for Base64, package metadata, and provenance
   });
 });
 
-await test("the registry limits the encoded request to 300 MiB", () => {
-  const maximum = ((300 - 1) * 1024 * 1024 * 3) / 4;
-  checkPayloadSize(maximum, 0);
+await test("archives stay below 100 MiB even when their encoded request fits the request budget", () => {
+  const limit = 100 * 1024 * 1024;
+  checkPayloadSize(limit - 1, 0);
   assert.throws(() => {
-    checkPayloadSize(maximum + 1, 0);
+    checkPayloadSize(limit, 0);
   });
   assert.throws(() => {
-    checkPayloadSize(maximum, 1);
-  });
-  assert.throws(() => {
-    checkPayloadSize(225 * 1024 * 1024, 0);
+    checkPayloadSize(limit - 1, 200 * 1024 * 1024);
   });
 });

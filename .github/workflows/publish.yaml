@@ -84,6 +84,13 @@ jobs:
           run-id: ${{ inputs.checked_run || github.run_id }}
           path: ${{ runner.temp }}/clients
           digest-mismatch: error
+      - name: Compare tested clients with a clean pack from main
+        if: ${{ !inputs.publish_runtime }}
+        run: |-
+          pnpm install --frozen-lockfile --ignore-scripts
+          node scripts/pack-main.ts "$RUNNER_TEMP/reference-mcp.tgz" "$RUNNER_TEMP/reference-cli.tgz"
+          cmp "$RUNNER_TEMP/reference-mcp.tgz" "$RUNNER_TEMP/clients/lean-plugin-mcp.tgz"
+          cmp "$RUNNER_TEMP/reference-cli.tgz" "$RUNNER_TEMP/clients/lean-plugin-cli.tgz"
       - name: Verify runtime archives and preflight the pnpm publisher
         id: archives
         env:
@@ -324,12 +331,6 @@ jobs:
         run: |-
           npm publish ./lean-plugin-cli.tgz --tag "$LEAN_TAG" --access public \
             --provenance --ignore-scripts --fetch-retries=0 --registry=https://registry.npmjs.org
-      - name: ${{ env.MCP_STEP }}
-        if: steps.plan-mcp.outputs.attempt == github.run_attempt
-        shell: sh
-        run: |-
-          npm publish ./lean-plugin-mcp.tgz --tag "$LEAN_TAG" --access public \
-            --provenance --ignore-scripts --fetch-retries=0 --registry=https://registry.npmjs.org
       - name: Verify public CLI bytes, package metadata and provenance
         id: verify-cli
         shell: sh
@@ -338,6 +339,12 @@ jobs:
           PREVIOUS_TAGS: ${{ steps.plan-cli.outputs.previous }}
           SUBMIT_ATTEMPT: ${{ steps.plan-cli.outputs.attempt }}
         run: node .github/scripts/npm-release.ts verify
+      - name: ${{ env.MCP_STEP }}
+        if: steps.plan-mcp.outputs.attempt == github.run_attempt
+        shell: sh
+        run: |-
+          npm publish ./lean-plugin-mcp.tgz --tag "$LEAN_TAG" --access public \
+            --provenance --ignore-scripts --fetch-retries=0 --registry=https://registry.npmjs.org
       - name: Verify public MCP bytes, package metadata and provenance
         id: verify-mcp
         shell: sh

@@ -29,9 +29,18 @@ export const platformDependencies = Object.fromEntries(
 );
 
 export const runtimePackage = { name: "@lean-plugin/runtime" };
+export const runtimeParts = [1, 2].map((part) => ({
+  name: `@lean-plugin/runtime.part${part}`,
+  part
+}));
+export const commonPackages = [runtimePackage, ...runtimeParts];
+export const moduleHeader = Buffer.concat([
+  Buffer.from("LTAR"),
+  Buffer.alloc(8),
+  Buffer.from("modules.trace\0")
+]);
 export const runtimeDependencies = { [runtimePackage.name]: runtimeVersion };
 export const runtimeFiles = [
-  "modules.ltar",
   "README.md",
   "RUNTIME-LICENSE",
   "dist/runtime.js",
@@ -47,28 +56,37 @@ export const runtimeFiles = [
 
 export type RuntimePackage =
   | (typeof leanPlatforms)[number]
+  | (typeof runtimeParts)[number]
   | typeof runtimePackage;
 
-export const runtimeManifest = (target: RuntimePackage) => ({
-  name: target.name,
-  version: runtimeVersion,
-  ...("os" in target
-    ? {
-        os: [target.os],
-        cpu: [target.cpu],
-        ...(target.os === "linux" && { libc: ["glibc"] })
-      }
-    : {
-        type: "module",
-        exports: {
-          ".": { types: "./dist/runtime.d.ts", default: "./dist/runtime.js" }
-        },
-        types: "./dist/runtime.d.ts",
-        bin: { lean: "dist/lean.js", lake: "dist/lake.js" },
-        engines: { node: ">=24" },
-        optionalDependencies: platformDependencies
-      })
-});
+export const runtimeManifest = (target: RuntimePackage) => {
+  const identity = { name: target.name, version: runtimeVersion };
+  if ("os" in target) {
+    return {
+      ...identity,
+      os: [target.os],
+      cpu: [target.cpu],
+      ...(target.os === "linux" && { libc: ["glibc"] })
+    };
+  }
+  if ("part" in target) {
+    return identity;
+  }
+  return {
+    ...identity,
+    type: "module",
+    exports: {
+      ".": { types: "./dist/runtime.d.ts", default: "./dist/runtime.js" }
+    },
+    types: "./dist/runtime.d.ts",
+    bin: { lean: "dist/lean.js", lake: "dist/lake.js" },
+    engines: { node: ">=24" },
+    dependencies: Object.fromEntries(
+      runtimeParts.map(({ name }) => [name, runtimeVersion])
+    ),
+    optionalDependencies: platformDependencies
+  };
+};
 
 export const checkRuntimePackage = (
   manifest: Record<string, unknown>,

@@ -74,13 +74,15 @@ If the host cannot set the working directory, pin an approved path with
 
 Leave `LEAN_SYSROOT` unset for a standard npm or pnpm installation.
 The server depends on an exact version of `@lean-plugin/runtime`.
-It contains the common modules and selects the matching native tools
-through optional dependencies. The server checks the
+The runtime installs two required module packages, `runtime.part1` and
+`runtime.part2`, and selects the matching native tools through optional
+dependencies. The server checks the
 [official nightly][release] version in the sandbox.
 It never searches `PATH` for Lean, runs elan, or downloads a toolchain.
 
-On the first check, the server verifies the module archive against the
-platform package's SHA-512 digest. It runs the bundled `leantar` in the
+On the first check, the server joins the two module archives and verifies
+the result against the platform package's SHA-512 digest.
+It runs the bundled `leantar` in the
 sandbox and assembles the toolchain in a private directory under `/tmp`.
 Allow about 3 GiB of temporary space per active server, plus space for the
 project copy. Concurrent checks share the same toolchain. The server
@@ -97,7 +99,7 @@ pnpm add --save-dev @lean-plugin/mcp
 
 Launch `node_modules/.bin/lean-mcp` with `assets/Proof` as its working
 directory. Keep optional dependencies enabled. If the package manager
-omits either package or the module archive fails verification, both tools
+omits a required package or the archive fails verification, both tools
 report `unavailable`. Reinstall with optional dependencies on the target
 platform.
 
