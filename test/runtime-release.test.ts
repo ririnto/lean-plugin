@@ -1055,6 +1055,13 @@ await test("runtime publication requires current successful evidence for all fou
     status: "completed",
     conclusion: "success"
   }));
+  const [linux, macos, ...secondary] = jobs;
+  const retry = [
+    linux,
+    { ...macos, conclusion: "failure" },
+    ...secondary,
+    { ...macos, run_attempt: 2 }
+  ];
   const check = (rows: readonly (typeof jobs)[number][]) => {
     checkRuntimeJobs(
       [{ jobs: rows, total_count: rows.length }],
@@ -1064,10 +1071,10 @@ await test("runtime publication requires current successful evidence for all fou
     );
   };
   check(jobs);
-  check([...jobs, { ...jobs[1], run_attempt: 2 }]);
+  check(retry);
   for (const conclusion of ["failure", "cancelled", "skipped"]) {
     assert.throws(() => {
-      check([...jobs, { ...jobs[1], run_attempt: 2, conclusion }]);
+      check([...jobs, { ...macos, run_attempt: 2, conclusion }]);
     });
   }
   assert.throws(() => {
@@ -1082,11 +1089,11 @@ await test("runtime publication requires current successful evidence for all fou
   checkRuntimeJobs(
     [
       {
-        jobs: jobs.map((row) => ({
+        jobs: retry.map((row) => ({
           ...row,
           name: `runtime-build / ${row.name}`
         })),
-        total_count: jobs.length
+        total_count: retry.length
       }
     ],
     sha,

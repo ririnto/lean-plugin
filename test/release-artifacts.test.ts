@@ -103,7 +103,7 @@ await test("publishes the Linux upload from the latest successful check jobs acr
   assert.equal(result.stdout, `id=${replacement.id}\ndigest=${digest}\n`);
 });
 
-await test("a macOS-only retry keeps the successful Linux upload", () => {
+await test("rerunning only macos-proof keeps the earlier linux-proof upload", () => {
   const result = gate(
     [
       jobsPage(
