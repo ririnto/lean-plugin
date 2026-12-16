@@ -87,7 +87,15 @@ export const waitFor = async <T>(
     )
     .catch((error: unknown) => {
       expired = true;
-      throw error instanceof Error && error.cause === pending ? pending : error;
+      if (
+        error instanceof Error &&
+        (error.cause === pending ||
+          (error.cause === undefined &&
+            error.message === "waitFor() timed out"))
+      ) {
+        throw pending;
+      }
+      throw error;
     });
   if ("error" in result) {
     throw result.error;

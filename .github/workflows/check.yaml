@@ -20,7 +20,6 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
-      matrix: ${{ steps.scope.outputs.matrix }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -36,22 +35,17 @@ jobs:
           RUNTIME_VERSION: ${{ inputs.runtime_version }}
         run: node .github/scripts/check-scope.ts >> "$GITHUB_OUTPUT"
 
-  proof:
+  linux-proof:
     needs: scope
-    name: ${{ matrix.job }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-22.04
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.scope.outputs.matrix) }}
     env:
       MODE: ${{ needs.scope.outputs.mode }}
-      PLATFORM: ${{ matrix.platform }}
-    defaults:
+      PLATFORM: linux-x64-gnu
+    defaults: &proof-defaults
       run:
         shell: sh
-    steps:
+    steps: &proof-steps
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
@@ -94,7 +88,7 @@ jobs:
       - name: Reinstall offline and verify standalone, CLI and MCP consumers
         if: env.MODE != 'docs'
         env:
-          CHECK_SOURCE: ${{ matrix.job == 'linux-proof' || matrix.job == 'macos-proof' }}
+          CHECK_SOURCE: ${{ github.job == 'linux-proof' || github.job == 'macos-proof' }}
         run: |-
           set --
           if [ "$MODE" = runtime ]; then
@@ -103,7 +97,7 @@ jobs:
           node scripts/check-bundled.ts npm "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz" "$RUNNER_TEMP/lean-plugin.tgz" "$@"
           node scripts/check-bundled.ts pnpm "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz" "$RUNNER_TEMP/lean-plugin.tgz" "$@"
       - name: Check the exact distribution and skill resources
-        if: env.MODE != 'docs' && matrix.job == 'linux-proof'
+        if: env.MODE != 'docs' && github.job == 'linux-proof'
         env:
           LEAN_PLUGIN_TEST_ARCHIVE: ${{ runner.temp }}/lean-plugin-mcp.tgz
         run: |-
@@ -112,7 +106,7 @@ jobs:
           fi
           node --test test/installed-command.test.ts
       - uses: actions/upload-artifact@v7
-        if: env.MODE != 'docs' && matrix.job == 'linux-proof'
+        if: env.MODE != 'docs' && github.job == 'linux-proof'
         with:
           name: lean-plugin-clients
           path: |
@@ -123,15 +117,15 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: env.MODE == 'runtime'
         with:
-          name: runtime-${{ matrix.platform }}
+          name: runtime-${{ env.PLATFORM }}
           path: |
-            ${{ runner.temp }}/runtime/runtime.${{ matrix.platform }}.tgz
+            ${{ runner.temp }}/runtime/runtime.${{ env.PLATFORM }}.tgz
             ${{ runner.temp }}/runtime/runtime.integrity
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
       - uses: actions/upload-artifact@v7
-        if: env.MODE == 'runtime' && matrix.job == 'linux-proof'
+        if: env.MODE == 'runtime' && github.job == 'linux-proof'
         with:
           name: runtime-common
           path: |
@@ -141,3 +135,36 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
+
+  macos-proof:
+    needs: scope
+    if: needs.scope.outputs.mode != 'docs'
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      MODE: ${{ needs.scope.outputs.mode }}
+      PLATFORM: darwin-arm64
+    defaults: *proof-defaults
+    steps: *proof-steps
+
+  linux-arm64-proof:
+    needs: scope
+    if: needs.scope.outputs.mode == 'runtime' || needs.scope.outputs.mode == 'release'
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 60
+    env:
+      MODE: ${{ needs.scope.outputs.mode }}
+      PLATFORM: linux-arm64-gnu
+    defaults: *proof-defaults
+    steps: *proof-steps
+
+  macos-x64-proof:
+    needs: scope
+    if: needs.scope.outputs.mode == 'runtime' || needs.scope.outputs.mode == 'release'
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env:
+      MODE: ${{ needs.scope.outputs.mode }}
+      PLATFORM: darwin-x64
+    defaults: *proof-defaults
+    steps: *proof-steps

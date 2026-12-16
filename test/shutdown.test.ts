@@ -15,6 +15,23 @@ import {
 import { sandboxSkip } from "./support/sandbox.ts";
 import { prepareInstalledProject, writeToolchain } from "./support/staging.ts";
 
+await test("readiness timeout names the check while its first probe is pending", async (context) => {
+  const probe = Promise.withResolvers<null>();
+  try {
+    await assert.rejects(
+      waitFor(
+        context,
+        async () => await probe.promise,
+        "readiness",
+        performance.now() + 50
+      ),
+      new Error("Timed out waiting for readiness.")
+    );
+  } finally {
+    probe.resolve(null);
+  }
+});
+
 const scenarios = [
   ["EOF", 0, 2],
   ["SIGTERM", 143, 2],

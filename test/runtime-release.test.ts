@@ -18,6 +18,7 @@ import {
 } from "../.github/scripts/release-state.ts";
 import {
   checkRun,
+  checkRuntimeJobs,
   checkRuntimeManifest,
   planRuntime,
   installRuntime,
@@ -1037,4 +1038,66 @@ await test("the early runtime does not count as the signed target", () => {
     );
     assert.deepEqual(state, { tags, exists: false });
   }
+});
+
+await test("runtime publication requires current successful evidence for all four platform builds", () => {
+  const sha = "a".repeat(40);
+  const jobs = [
+    "linux-proof",
+    "macos-proof",
+    "linux-arm64-proof",
+    "macos-x64-proof"
+  ].map((name) => ({
+    name,
+    run_attempt: 1,
+    run_id: 17,
+    head_sha: sha,
+    status: "completed",
+    conclusion: "success"
+  }));
+  const [linux, macos, ...secondary] = jobs;
+  const retry = [
+    linux,
+    { ...macos, conclusion: "failure" },
+    ...secondary,
+    { ...macos, run_attempt: 2 }
+  ];
+  const check = (rows: readonly (typeof jobs)[number][]) => {
+    checkRuntimeJobs(
+      [{ jobs: rows, total_count: rows.length }],
+      sha,
+      "17",
+      false
+    );
+  };
+  check(jobs);
+  check(retry);
+  for (const conclusion of ["failure", "cancelled", "skipped"]) {
+    assert.throws(() => {
+      check([...jobs, { ...macos, run_attempt: 2, conclusion }]);
+    });
+  }
+  assert.throws(() => {
+    check(jobs.slice(1));
+  });
+  assert.throws(() => {
+    check([...jobs, jobs[0]]);
+  });
+  assert.throws(() => {
+    check([...jobs.slice(1), { ...jobs[0], head_sha: "b".repeat(40) }]);
+  });
+  checkRuntimeJobs(
+    [
+      {
+        jobs: retry.map((row) => ({
+          ...row,
+          name: `runtime-build / ${row.name}`
+        })),
+        total_count: retry.length
+      }
+    ],
+    sha,
+    "17",
+    true
+  );
 });
