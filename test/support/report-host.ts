@@ -201,15 +201,18 @@ export const openReport = async (
     await status.filter({ hasText }).waitFor();
   };
   const trace = page.locator("#trace");
+  const waitForToolCall = async (count = 1) => {
+    await trace
+      .and(page.locator(`[data-calls="${count}"][data-params]`))
+      .waitFor({ state: "attached" });
+  };
   await trace
     .and(page.locator('[data-ready="true"]'))
     .waitFor({ state: "attached" });
   if (serverTools && autoClick) {
     await waitForStatus("Ready. Select Verify to run the package check.");
     await verify.and(frame.locator(":enabled")).dispatchEvent("click");
-    await trace
-      .and(page.locator('[data-calls="1"]'))
-      .waitFor({ state: "attached" });
+    await waitForToolCall();
   }
   let notificationId = 0;
   const send = async (event: HostEvent) => {
@@ -228,5 +231,13 @@ export const openReport = async (
         .waitFor({ state: "attached" });
     }
   };
-  return { page, frame, status, trace, verify, waitForStatus, host: { send } };
+  return {
+    page,
+    frame,
+    status,
+    trace,
+    verify,
+    waitForStatus,
+    host: { send, waitForToolCall }
+  };
 };
