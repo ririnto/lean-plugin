@@ -19,7 +19,7 @@ export const stagePaths = async (parent: string) => {
 export const writeToolchain = async (
   root: string,
   lake: string,
-  lean = `${lake.split("\n", 1)[0]}\nprintf 'Lean (version 4.38.0-nightly-2026-12-09, stub)\\n'\n`
+  lean = `${lake.split("\n", 1)[0]}\nprintf 'Lean (version 4.38.0-rc2, stub)\\n'\n`
 ) => {
   const bin = path.join(root, "bin");
   await mkdir(bin, { recursive: true });

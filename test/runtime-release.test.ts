@@ -39,7 +39,7 @@ import {
 } from "../src/lean-version.ts";
 
 await test(
-  "the nightly installer drains padded GNU tar input and rejects truncated Zstd",
+  "the official release installer drains padded GNU tar input and rejects truncated Zstd",
   { skip: process.platform !== "linux" },
   async () => {
     assert.ok(hostPlatform);
@@ -64,7 +64,8 @@ await test(
     const padded = zstdCompressSync(
       Buffer.concat([tar, Buffer.alloc(1024 * 1024)])
     );
-    const install = async (data: Buffer) => {
+    const assetURL = `https://github.com/leanprover/lean4/releases/download/${tag}/${name}`;
+    const install = async (data: Buffer, url = assetURL) => {
       await using directory = await mkdtempDisposable(
         path.join(root, "runner-")
       );
@@ -75,7 +76,7 @@ await test(
         state: "uploaded",
         size: data.length,
         digest: `sha256:${hash("sha256", data)}`,
-        browser_download_url: `https://github.com/leanprover/lean4-nightly/releases/download/${tag}/${name}`
+        browser_download_url: url
       };
       const result = spawnSync(
         process.execPath,
@@ -107,6 +108,10 @@ await test(
     };
     assert.equal(await install(padded), 0);
     assert.equal(await install(padded.subarray(0, -1)), 1);
+    assert.equal(
+      await install(padded, assetURL.replace("/lean4/", "/lean4-nightly/")),
+      1
+    );
   }
 );
 
@@ -302,8 +307,17 @@ await test("runtime release distinguishes the initial target check, a partial pr
       { tags, exists: true }
     );
   }
+  const historical = "4.38.0-rc1.1";
+  assert.deepEqual(
+    runtimeState(
+      { ...start, versions: { ...start.versions, [historical]: {} } },
+      target
+    ),
+    { tags: start["dist-tags"], exists: false }
+  );
   for (const previous of [
     "999.0.0-nightly-2026-12-09",
+    "4.38.0-rc3.1",
     `${runtimeVersion}.1`,
     "invalid"
   ]) {

@@ -91,7 +91,7 @@ await test(
         [manifest]:
           '{"version":"1.2.0","packagesDir":".lake/packages","packages":[],"name":"Fixture","lakeDir":".lake"}\n',
         [path.join(project, "lean-toolchain")]:
-          "leanprover/lean4:nightly-2026-12-09\n",
+          "leanprover/lean4:v4.38.0-rc2\n",
         [path.join(project, "lakefile.toml")]:
           'name = "Fixture"\ndefaultTargets = ["Fixture"]\n\n[[lean_lib]]\nname = "Fixture"\n'
       }).map(async ([file, contents]) => {

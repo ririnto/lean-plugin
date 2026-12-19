@@ -366,9 +366,9 @@ export const checkCli = async () => {
     run(["verify", "--project", "relative"], 2).status,
     "invalid_input"
   );
-  const native = (...argv: string[]) =>
+  const native = (cwd: string, ...argv: string[]) =>
     execFileSync(command, argv, {
-      cwd: root,
+      cwd,
       env: {
         HOME: home,
         PATH: `${path.dirname(process.execPath)}:${root}/node_modules/.bin:/usr/bin:/bin`,
@@ -381,20 +381,28 @@ export const checkCli = async () => {
       encoding: "utf-8",
       timeout: 300_000
     }).trim();
-  assert.ok(native("--version").includes(leanVersion));
-  assert.ok(native("lake", "--version").includes(leanVersion));
-  assert.match(native(path.join(project, "Example.lean")), /3/u);
+  assert.ok(native(root, "--version").includes(leanVersion));
+  assert.ok(native(root, "lake", "--version").includes(leanVersion));
+  assert.match(native(root, path.join(project, "Example.lean")), /3/u);
   assert.equal(
-    native("lake", "--dir", project, "env", "printenv", "LEAN_PLUGIN_PROJECT"),
+    native(
+      root,
+      "lake",
+      "--dir",
+      project,
+      "env",
+      "printenv",
+      "LEAN_PLUGIN_PROJECT"
+    ),
     project
   );
-  const prefix = native("--print-prefix");
+  const prefix = native(root, "--print-prefix");
   assert.equal(
-    native("lake", "--dir", project, "env", "lean", "--print-prefix"),
+    native(root, "lake", "--dir", project, "env", "lean", "--print-prefix"),
     prefix
   );
   await writeFile(proof, "theorem one_add_one : 1 + 1 = 2 := rfl\n");
-  native("lake", "--dir", project, "check");
+  native(project, "lake", "check");
 };
 
 export const checkRuntime = async (root: string) => {

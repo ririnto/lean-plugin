@@ -22,7 +22,7 @@ Install the runtime alone to run trusted Lean or Lake commands directly.
 
 ## Versions
 
-Use Lean `4.38.0-nightly-2026-12-09` on both Linux and macOS.
+Use Lean `4.38.0-rc2` on both Linux and macOS.
 [Lean 4.37.0][stable-check] requires Linux for sandboxed `lake check`.
 The pinned nightly includes [Seatbelt support][seatbelt] so `lean_verify`
 can check packages on macOS with Lake's sandbox enabled.
@@ -313,7 +313,7 @@ set `LEAN_SYSROOT` to the absolute path of the
 
 [editor]: https://marketplace.visualstudio.com/items?itemName=leanprover.lean4
 [plugin-cwd]: https://github.com/openai/codex/blob/753549cc325cec9b21b912e761f3fb96505b57e9/codex-rs/codex-mcp/src/agent_plugin_config.rs#L217-L230
-[release]: https://github.com/leanprover/lean4-nightly/releases/tag/nightly-2026-12-09
+[release]: https://github.com/leanprover/lean4/releases/tag/v4.38.0-rc2
 [seatbelt]: https://github.com/leanprover/lean4/pull/16739
 [skills]: https://github.com/leanprover/skills/tree/7d3da0282e7b724b07620e45cf212f2e05e19334
 [stable-check]: https://github.com/leanprover/lean4/blob/v4.37.0/src/lake/Lake/CLI/Check.lean#L898-L915
