@@ -202,9 +202,7 @@ await test(
         await waitForStatus("Ready. Select Verify to run the package check.");
         assert.ok(await stop.isHidden());
         await verify.click();
-        await page
-          .locator('#trace[data-calls="1"]')
-          .waitFor({ state: "attached" });
+        await host.waitForToolCall();
         await host.send(passed);
         await waitForStatus("Verification passed.");
       }
@@ -227,7 +225,7 @@ await test(
           `Project: ${project}`
         );
         await verify.click();
-        await host.send({ id: "ping", method: "ping" });
+        await host.waitForToolCall();
         assert.deepEqual(
           JSON.parse((await trace.getAttribute("data-params")) ?? "null"),
           { name: "lean_verify", arguments: { project } }
@@ -286,7 +284,7 @@ await test(
         assert.equal(await verify.and(frame.locator(":focus")).count(), 1);
         assert.equal(await trace.getAttribute("data-calls"), "0");
         await page.keyboard.press("Enter");
-        await host.send({ id: "ping", method: "ping" });
+        await host.waitForToolCall();
         assert.deepEqual(
           JSON.parse((await trace.getAttribute("data-params")) ?? "null"),
           { name: "lean_verify", arguments: { project } }
@@ -329,7 +327,7 @@ await test(
         const target = await verify.boundingBox();
         assert.ok(target && target.height >= 44 && target.width >= 44);
         await verify.tap();
-        await host.send({ id: "ping", method: "ping" });
+        await host.waitForToolCall();
         assert.deepEqual(
           JSON.parse((await trace.getAttribute("data-params")) ?? "null"),
           { name: "lean_verify", arguments: { project } }
@@ -372,7 +370,7 @@ await test(
           }
         };
         await verify.click();
-        await host.send({ id: "ping", method: "ping" });
+        await host.waitForToolCall();
         await host.send({ result });
         await waitForStatus("The verification request could not be completed.");
         assert.equal(
@@ -380,7 +378,7 @@ await test(
           "The result does not match the selected project."
         );
         await verify.click();
-        await host.send({ id: "ping", method: "ping" });
+        await host.waitForToolCall(2);
         await host.send({
           result: {
             ...result,
@@ -425,7 +423,7 @@ await test(
           params: { structuredContent: { project: "/srv/A" } }
         });
         await verify.click();
-        await host.send({ id: "ping", method: "ping" });
+        await host.waitForToolCall();
         assert.deepEqual(
           JSON.parse((await trace.getAttribute("data-params")) ?? "null"),
           { name: "lean_verify", arguments: { project: "/srv/A" } }
