@@ -1,3 +1,7 @@
+import { mkdtempDisposable, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
 import type { Diagnostics } from "./diagnostics.ts";
 import type { installedRuntime } from "./installed-runtime.ts";
 import type { runPhase } from "./lean-process.ts";
@@ -173,7 +177,24 @@ const checkApproved = async (
             })
     );
   }
+  await using identity =
+    source === null
+      ? await mkdtempDisposable(path.join(tmpdir(), "lean-sandbox-identity-"))
+      : null;
   const namespace = await namespaceArgs(toolchain);
+  if (identity !== null) {
+    const uid = process.getuid?.();
+    const gid = process.getgid?.();
+    if (uid === undefined || gid === undefined) {
+      throw new Error("Linux requires numeric user and group IDs.");
+    }
+    // Lake checks the current account before spawning its own sandbox.
+    const passwd = path.join(identity.path, "passwd");
+    await writeFile(passwd, `lean:x:${uid}:${gid}:Lean:/home/lean:/bin/sh\n`, {
+      mode: 0o600
+    });
+    namespace.push("--ro-bind", passwd, "/etc/passwd");
+  }
   const probe = await runSandboxPhase(
     "lean version",
     [...namespace, "--", "/toolchain/bin/lean", "--version"],

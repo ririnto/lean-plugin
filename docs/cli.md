@@ -21,8 +21,15 @@ and share its local cache. The CLI passes arguments after `lake` to Lake.
 ```sh
 project=/absolute/path/to/project
 pnpm exec lean "$project/Example.lean"
-pnpm exec lean lake --dir "$project" check
 pnpm exec lean lake --dir "$project" env lean --print-prefix
+```
+
+Run `lake check` from the project directory.
+Lake does not accept `--dir` or `--file` for sandboxed commands.
+
+```sh
+tools=$PWD
+(cd "$project" && "$tools/node_modules/.bin/lean" lake check)
 ```
 
 ## Check a project in isolation
