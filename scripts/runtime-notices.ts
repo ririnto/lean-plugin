@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { z } from "zod/v4";
 
-import { leanVersion } from "../src/lean-version.ts";
+import { leanRelease, leanVersion } from "../src/lean-version.ts";
 
 const source = async (file: string) => {
   const response = await fetch(`https://raw.githubusercontent.com/${file}`, {
@@ -113,7 +113,7 @@ export const runtimeNotices = async (
       `https://raw.githubusercontent.com/${file}\n\n${await source(file)}`
   );
   const origin = [
-    `https://github.com/leanprover/lean4-nightly/releases/tag/${leanVersion.slice(leanVersion.indexOf("nightly-"))}`,
+    `https://github.com/${leanRelease.repository}/releases/tag/${leanRelease.tag}`,
     `https://github.com/leanprover/lean4/tree/${info.revision}`,
     "See LICENSE and LICENSES for Lean and the upstream distribution notices.",
     `https://raw.githubusercontent.com/${unicode}\n\n${await source(unicode)}`

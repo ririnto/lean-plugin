@@ -10,17 +10,14 @@ import { createZstdDecompress } from "node:zlib";
 
 import { z } from "zod/v4";
 
-import { hostPlatform, leanVersion } from "../../src/lean-version.ts";
+import { hostPlatform, leanRelease } from "../../src/lean-version.ts";
 
 assert.ok(hostPlatform && process.env.RUNNER_TEMP !== undefined);
+const { repository, tag } = leanRelease;
 const pin = await readFile("lean-toolchain", "utf-8");
-const tag = /^leanprover\/lean4:(?<tag>nightly-\d{4}-\d{2}-\d{2})$/u.exec(
-  pin.trim()
-)?.groups?.tag;
-assert.ok(tag !== undefined);
-assert.ok(leanVersion.endsWith(`-${tag}`));
+assert.equal(pin.trim(), `leanprover/lean4:${tag}`);
 const asset = `${hostPlatform.release}.tar.zst`;
-const url = `https://github.com/leanprover/lean4-nightly/releases/download/${tag}/${asset}`;
+const url = `https://github.com/${repository}/releases/download/${tag}/${asset}`;
 const release = z
   .object({
     tag_name: z.literal(tag),
@@ -29,11 +26,9 @@ const release = z
   })
   .parse(
     JSON.parse(
-      execFileSync(
-        "gh",
-        ["api", `repos/leanprover/lean4-nightly/releases/tags/${tag}`],
-        { encoding: "utf-8" }
-      )
+      execFileSync("gh", ["api", `repos/${repository}/releases/tags/${tag}`], {
+        encoding: "utf-8"
+      })
     )
   );
 const matches = release.assets.filter(({ name }) => name === asset);
@@ -89,5 +84,5 @@ await Promise.all([
   once(tar, "close"),
   pipeline(createReadStream(archive), createZstdDecompress(), tar.stdin)
 ]);
-assert.equal(tar.exitCode, 0, "Could not extract the verified nightly");
+assert.equal(tar.exitCode, 0, "Could not extract the verified Lean release");
 await rm(archive);

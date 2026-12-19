@@ -200,7 +200,7 @@ esac
       async () => {
         await writeFile(
           path.join(project, "lean-toolchain"),
-          "leanprover/lean4:nightly-2026-12-09\n"
+          "leanprover/lean4:v4.38.0-rc2\n"
         );
         await writeFile(
           path.join(project, "lake-manifest.json"),

@@ -16,7 +16,7 @@ Use this signing path only for names that still need registration.
    and tests the packages with npm and pnpm. Each manager reinstalls
    offline, runs the standalone runtime and checks proofs through the
    CLI and MCP server.
-2. Run Publish on `main`. Enter `4.38.0-nightly-2026-12-09.1` for
+2. Run Publish on `main`. Enter `4.38.0-rc2.1` for
    `runtime_version`, set `checked_run` to the successful main run ID and
    leave `publish_runtime` unchecked. Reuse the artifacts within three days.
    A blank run ID rebuilds and tests all four platforms.
@@ -92,10 +92,11 @@ Subsequent releases use GitHub Actions OIDC.
 
 ## Update the runtime
 
-Keep the full upstream nightly date in the runtime manifests under `packages/`.
+Keep the full upstream version, including the nightly date or release
+candidate number, in the runtime manifests under `packages/`.
 To correct a published package without changing Lean, give the set a new
 revision
-such as `4.38.0-nightly-2026-12-09.1`.
+such as `4.38.0-rc2.1`.
 
 Set `checked_run` to the successful Check run on the current main commit,
 enter the exact `runtime_version` and select `publish_runtime`. A single

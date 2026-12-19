@@ -633,7 +633,7 @@ export const runtimeState = (
     }
     assert.match(
       previous,
-      /^\d+\.\d+\.\d+-nightly-\d{4}-\d{2}-\d{2}(?:\.\d+)?$/u
+      /^\d+\.\d+\.\d+-(?:nightly-\d{4}-\d{2}-\d{2}|rc\d+)(?:\.\d+)?$/u
     );
     assert.ok(
       previous.localeCompare(runtimeVersion, "en", { numeric: true }) <= 0,

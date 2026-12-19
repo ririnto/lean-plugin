@@ -9,6 +9,14 @@ export const leanVersion = runtimeVersion.slice(
 );
 export const leanBaseVersion = leanVersion.slice(0, leanVersion.indexOf("-"));
 
+const nightly = /-(?<tag>nightly-\d{4}-\d{2}-\d{2})$/u.exec(leanVersion)?.groups
+  ?.tag;
+export const leanRelease = {
+  repository:
+    nightly === undefined ? "leanprover/lean4" : "leanprover/lean4-nightly",
+  tag: nightly ?? `v${leanVersion}`
+};
+
 export const leanPlatforms = [
   { os: "darwin", cpu: "arm64" },
   { os: "darwin", cpu: "x64" },
