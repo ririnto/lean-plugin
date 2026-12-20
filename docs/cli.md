@@ -23,6 +23,8 @@ and share its local cache. The `lake` command passes its arguments to Lake.
 project=/absolute/path/to/project
 pnpm exec lean "$project/Example.lean"
 pnpm exec lake --dir "$project" env lean --print-prefix
+pnpm exec lake --dir "$project" env lean "$project/Example.lean"
+pnpm exec lake --dir "$project" build
 ```
 
 Run `lake check` from the project directory.
@@ -36,6 +38,14 @@ tools=$PWD
 `lake check` uses Lake's own proof sandbox and runs against the project
 directory. It does not make the disposable project copy used by `lean-verify`.
 Use it only for trusted projects because Lake starts with your permissions.
+For a file with workspace dependencies, `lake lean FILE -- --json` builds
+imports and emits Lean's JSON messages. Native output and exit codes are not
+the isolated commands' JSON result and status contract.
+
+`leanchecker --from-export FILE` replays a Lean export. It does not accept
+an `.olean` file directly or establish that the export represents the current
+project. For the bundled upstream guides and their prerequisites, see
+[Lean skill interfaces][skill-interfaces].
 
 ## Check a project in isolation
 
@@ -62,3 +72,5 @@ on macOS. Each check writes one JSON result to standard output.
 | 1 | Lean rejected the file or proof. |
 | 2 | The invocation or project input is invalid. |
 | 3 | The runtime or isolated check is unavailable. |
+
+[skill-interfaces]: https://github.com/ririnto/lean-plugin/blob/main/docs/lean-skills-contract.md

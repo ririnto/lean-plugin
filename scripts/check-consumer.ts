@@ -384,6 +384,27 @@ export const checkCli = async () => {
       timeout: 300_000
     }).trim();
   assert.match(native(root, "lean", path.join(project, "Example.lean")), /3/u);
+  assert.match(native(project, "lake", "env", "lean", "Example.lean"), /3/u);
+  assert.match(
+    native(
+      root,
+      "lake",
+      "--dir",
+      project,
+      "env",
+      "lean",
+      path.join(project, "Example.lean")
+    ),
+    /3/u
+  );
+  const invalidNative = spawnSync(
+    path.join(bin, "lake"),
+    ["env", "lean", "Proof.lean"],
+    { cwd: project, env, encoding: "utf-8", timeout: 300_000 }
+  );
+  assert.ifError(invalidNative.error);
+  assert.equal(invalidNative.status, 1, invalidNative.stderr);
+  assert.match(`${invalidNative.stdout}\n${invalidNative.stderr}`, /error:/u);
   assert.equal(
     native(
       root,
@@ -405,6 +426,26 @@ export const checkCli = async () => {
   await writeFile(proof, "theorem one_add_one : 1 + 1 = 2 := rfl\n");
   native(project, "lake", "check");
   native(project, "lake", "build");
+  await writeFile(
+    path.join(project, "Workspace.lean"),
+    "import Proof\n#check one_add_one\n"
+  );
+  assert.match(
+    native(project, "lake", "env", "lean", "Workspace.lean"),
+    /one_add_one/u
+  );
+  assert.match(
+    native(
+      root,
+      "lake",
+      "--dir",
+      project,
+      "env",
+      "lean",
+      path.join(project, "Workspace.lean")
+    ),
+    /one_add_one/u
+  );
   const exported = path.join(root, "proof.jsonl");
   {
     await using output = await open(exported, "w");

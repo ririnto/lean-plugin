@@ -9,18 +9,28 @@ They also expose the isolated commands `lean-verify` and `lean-diagnostics`.
 The integrated package also exposes `lean-mcp`.
 Keep any older CLI that exposes a local `lean-plugin` bin in a separate
 tools directory so it cannot intercept `npx lean-plugin`.
+Run native Lean and Lake commands only on trusted projects. They run with
+your permissions and can modify project files.
 
 ```sh
 npm install lean-plugin
 npx lean-plugin --version
+npx lean --version
 npx lake --version
 project=/absolute/path/to/project
+npx lake --dir "$project" env lean "$project/Main.lean"
+npx lake --dir "$project" build
+```
+
+Use the isolated commands for checks that need the plugin's security and
+JSON result contract.
+
+```sh
 npx lean-diagnostics Main.lean --project "$project"
 npx lean-verify --project "$project"
 ```
 
 Set `project` to the absolute path of an approved Lake project.
-Lean and Lake run with your permissions.
 Only diagnostics and proof checks use an isolated copy of the project.
 Run `lake check` from the project directory to use Lake's own proof sandbox
 against that directory. Use `lean-verify` for the additional isolated copy.
