@@ -28,24 +28,22 @@
     },
     "apps/cli": {
       "name": "@lean-plugin/cli",
-      "version": "4.38.0-2026.12.16.3",
+      "version": "4.38.0-2026.12.20.1",
       "bin": {
-        "lean": "dist/cli.js",
+        "lake": "dist/commands/lake.js",
+        "lean": "dist/commands/lean.js",
+        "lean-diagnostics": "dist/commands/lean-diagnostics.js",
+        "lean-verify": "dist/commands/lean-verify.js",
+        "leanchecker": "dist/commands/leanchecker.js",
       },
       "dependencies": {
         "lean-plugin-runtime": "workspace:@lean-plugin/runtime@*",
         "zod": "catalog:",
       },
-      "peerDependencies": {
-        "@lean-plugin/mcp": "^4.38.0-2026.12.16.3",
-      },
-      "optionalPeers": [
-        "@lean-plugin/mcp",
-      ],
     },
     "apps/mcp": {
       "name": "@lean-plugin/mcp",
-      "version": "4.38.0-2026.12.16.3",
+      "version": "4.38.0-2026.12.20.1",
       "bin": {
         "lean-mcp": "dist/server.js",
       },

@@ -2,26 +2,27 @@
 
 Use Node.js 24 or later. Install the CLI in a tools directory outside
 the Lake project. The CLI installs its pinned runtime.
-You can install it alongside a compatible `@lean-plugin/mcp` to enable
-`lean mcp`.
+Install `@lean-plugin/mcp` separately to use `lean-mcp`.
 
 ```sh
 pnpm add -D @lean-plugin/cli
-pnpm exec lean --help
 pnpm exec lean --version
-pnpm exec lean lake --version
+pnpm exec lake --version
 ```
+
+The CLI also exposes `leanchecker` to replay an exported proof. Lake can
+run its bundled auxiliary tools through `lake env`.
 
 ## Run native commands
 
 Run these commands only on trusted code. Lean and Lake run with your
 permissions and can modify the project. They use the bundled toolchain
-and share its local cache. The CLI passes arguments after `lake` to Lake.
+and share its local cache. The `lake` command passes its arguments to Lake.
 
 ```sh
 project=/absolute/path/to/project
 pnpm exec lean "$project/Example.lean"
-pnpm exec lean lake --dir "$project" env lean --print-prefix
+pnpm exec lake --dir "$project" env lean --print-prefix
 ```
 
 Run `lake check` from the project directory.
@@ -29,18 +30,22 @@ Lake does not accept `--dir` or `--file` for sandboxed commands.
 
 ```sh
 tools=$PWD
-(cd "$project" && "$tools/node_modules/.bin/lean" lake check)
+(cd "$project" && "$tools/node_modules/.bin/lake" check)
 ```
+
+`lake check` uses Lake's own proof sandbox and runs against the project
+directory. It does not make the disposable project copy used by `lean-verify`.
+Use it only for trusted projects because Lake starts with your permissions.
 
 ## Check a project in isolation
 
 Use the absolute path of an approved Lake project.
 Prepare a regular `lake-manifest.json` and any project dependencies first.
-Pass a project-relative file to `diagnostics`.
+Pass a project-relative file to `lean-diagnostics`.
 
 ```sh
-pnpm exec lean verify --project "$project"
-pnpm exec lean diagnostics Main.lean --project "$project"
+pnpm exec lean-verify --project "$project"
+pnpm exec lean-diagnostics Main.lean --project "$project"
 ```
 
 Without `--project`, the CLI uses the working directory or the absolute

@@ -1,6 +1,6 @@
 {
   "name": "@lean-plugin/cli",
-  "version": "4.38.0-2026.12.16.3",
+  "version": "4.38.0-2026.12.20.1",
   "description": "Run Lean and Lake or check a project in isolation.",
   "license": "MIT",
   "repository": {
@@ -8,10 +8,19 @@
     "url": "git+https://github.com/ririnto/lean-plugin.git"
   },
   "bin": {
-    "lean": "dist/cli.js"
+    "lake": "dist/commands/lake.js",
+    "lean": "dist/commands/lean.js",
+    "lean-diagnostics": "dist/commands/lean-diagnostics.js",
+    "lean-verify": "dist/commands/lean-verify.js",
+    "leanchecker": "dist/commands/leanchecker.js"
   },
   "files": [
     "dist/cli.js",
+    "dist/commands/lake.js",
+    "dist/commands/lean.js",
+    "dist/commands/lean-diagnostics.js",
+    "dist/commands/lean-verify.js",
+    "dist/commands/leanchecker.js",
     "dist/diagnostics.js",
     "dist/installed-runtime.js",
     "dist/lean-process.js",
@@ -33,14 +42,6 @@
   "dependencies": {
     "lean-plugin-runtime": "workspace:@lean-plugin/runtime@*",
     "zod": "catalog:"
-  },
-  "peerDependencies": {
-    "@lean-plugin/mcp": "^4.38.0-2026.12.16.3"
-  },
-  "peerDependenciesMeta": {
-    "@lean-plugin/mcp": {
-      "optional": true
-    }
   },
   "engines": {
     "node": ">=24"
