@@ -1,6 +1,6 @@
 {
   "name": "@lean-plugin/mcp",
-  "version": "4.38.0-2026.12.16.3",
+  "version": "4.38.0-2026.12.20.1",
   "description": "Run Lean diagnostics and package proof checks over MCP stdio.",
   "license": "MIT",
   "repository": {

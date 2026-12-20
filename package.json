@@ -1,6 +1,6 @@
 {
   "name": "lean-plugin",
-  "version": "4.38.0-2026.12.16.3",
+  "version": "4.38.0-2026.12.20.1",
   "description": "Run Lean, Lake, isolated project checks and the Lean MCP server.",
   "license": "MIT",
   "repository": {
@@ -8,7 +8,13 @@
     "url": "git+https://github.com/ririnto/lean-plugin.git"
   },
   "bin": {
-    "lean": "dist/plugin.js"
+    "lake": "dist/commands/lake.js",
+    "lean": "dist/commands/lean.js",
+    "lean-diagnostics": "dist/commands/lean-diagnostics.js",
+    "lean-mcp": "dist/commands/lean-mcp.js",
+    "lean-plugin": "dist/commands/lean.js",
+    "lean-verify": "dist/commands/lean-verify.js",
+    "leanchecker": "dist/commands/leanchecker.js"
   },
   "workspaces": {
     "packages": [
@@ -34,7 +40,7 @@
     }
   },
   "files": [
-    "dist/plugin.js"
+    "dist/commands/"
   ],
   "type": "module",
   "scripts": {

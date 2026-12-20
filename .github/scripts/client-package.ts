@@ -81,7 +81,7 @@ export const inspectClient = (file: string) => {
       "@lean-plugin/cli": clientVersion("@lean-plugin/cli"),
       "@lean-plugin/mcp": clientVersion("@lean-plugin/mcp")
     });
-    assert.deepEqual(manifest.files, ["dist/plugin.js"]);
+    assert.deepEqual(manifest.files, ["dist/commands/"]);
     assert.deepEqual(
       execFileSync("tar", ["-tzf", file], { encoding: "utf-8" })
         .trim()
@@ -90,9 +90,9 @@ export const inspectClient = (file: string) => {
       [
         "package/LICENSE",
         "package/README.md",
-        "package/dist/plugin.js",
-        "package/package.json"
-      ]
+        "package/package.json",
+        ...new Set(Object.values(metadata.bin).map((bin) => `package/${bin}`))
+      ].toSorted()
     );
   } else {
     assert.partialDeepStrictEqual(dependencies, runtimeDependencies);

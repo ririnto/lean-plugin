@@ -12,9 +12,9 @@ Choose the package for your workflow.
 
 | Package | Entry point | Use |
 | --- | --- | --- |
-| [`lean-plugin`](https://github.com/ririnto/lean-plugin/blob/main/docs/lean-plugin.md) | `lean`, `lean mcp` | CLI and MCP server in one installation |
+| [`lean-plugin`](https://github.com/ririnto/lean-plugin/blob/main/docs/lean-plugin.md) | Lean tools, `lean-verify`, `lean-diagnostics`, `lean-mcp` | CLI and MCP server in one installation |
 | `@lean-plugin/mcp` | `lean-mcp` | MCP tools and skill resources |
-| [`@lean-plugin/cli`](https://github.com/ririnto/lean-plugin/blob/main/docs/cli.md) | `lean` | Lean, Lake, isolated diagnostics and proof checks |
+| [`@lean-plugin/cli`](https://github.com/ririnto/lean-plugin/blob/main/docs/cli.md) | Lean tools, `lean-verify`, `lean-diagnostics` | Lean, Lake, isolated diagnostics and proof checks |
 | [`@lean-plugin/runtime`](https://github.com/ririnto/lean-plugin/blob/main/docs/runtime.md) | `lean`, `lake`, `openRuntime()` | Native commands and a Node.js API |
 
 The CLI and MCP server depend on the same runtime version.
@@ -24,13 +24,13 @@ Install the runtime alone to run trusted Lean or Lake commands directly.
 
 Use Lean `4.38.0-rc2` on both Linux and macOS.
 [Lean 4.37.0][stable-check] requires Linux for sandboxed `lake check`.
-The pinned nightly includes [Seatbelt support][seatbelt] so `lean_verify`
+The pinned release candidate includes [Seatbelt support][seatbelt] so `lean_verify`
 can check packages on macOS with Lake's sandbox enabled.
 
 Use `lean-4.38.0` for the corresponding Lean series. After verification,
 the release workflow also marks the published packages as `latest`.
-The `4.38.0` prefix identifies the nightly's numeric base.
-The server checks the full Lean version, including the nightly date.
+The `4.38.0` prefix identifies the release candidate's numeric base.
+The server checks the full Lean version, including the release candidate number.
 
 Git tags use the UTC release date and a positive sequence number,
 `YYYY.M.D-seq`. Omit leading zeros from the month, day and sequence.

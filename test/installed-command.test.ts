@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, fork } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempDisposable, readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -21,6 +22,48 @@ await test(
     );
     const consumer = directory.path;
     const command = await installPackage(consumer);
+    const child = fork(command, [], {
+      cwd: consumer,
+      stdio: ["pipe", "pipe", "pipe", "ipc"]
+    });
+    try {
+      assert.ok(child.stdin && child.stdout && child.stderr);
+      child.stderr.resume();
+      const response = once(child.stdout, "data", {
+        signal: AbortSignal.timeout(10_000)
+      });
+      child.stdin.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-03-26",
+            capabilities: {},
+            clientInfo: { name: "disconnect-test", version: "1" }
+          }
+        })}\n`
+      );
+      await response;
+      const exit = once(child, "exit", { signal: AbortSignal.timeout(10_000) });
+      child.disconnect();
+      assert.deepEqual(await exit, [0, null]);
+    } finally {
+      child.kill();
+    }
+    const disconnected = fork(command, [], {
+      cwd: consumer,
+      stdio: ["pipe", "pipe", "pipe", "ipc"]
+    });
+    try {
+      const exit = once(disconnected, "exit", {
+        signal: AbortSignal.timeout(10_000)
+      });
+      disconnected.disconnect();
+      assert.deepEqual(await exit, [0, null]);
+    } finally {
+      disconnected.kill();
+    }
     const installed = path.join(
       consumer,
       "node_modules",

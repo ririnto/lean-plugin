@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
-  access,
   cp,
   mkdir,
   mkdtempDisposable,
+  open,
   readFile,
   realpath,
   rm,
@@ -80,10 +80,6 @@ const clients = {
     spec: files[runtimePackage.name] ?? runtimeVersion
   }
 };
-
-const [cliBin] = Object.keys(cli.bin);
-const [pluginBin] = Object.keys(plugin.bin);
-assert.ok(cliBin !== undefined && pluginBin !== undefined);
 
 export const install = async (
   root: string,
@@ -259,11 +255,11 @@ export const writeProof = async (project: string) => {
   return proof;
 };
 
-const checkMixedBin = async (root: string, command: string) => {
+const checkMcpBin = async (root: string, command: string) => {
   await withInstalledClient(
     {
       name: "lean-mixed-consumer",
-      transport: { command, args: ["mcp"], cwd: root }
+      transport: { command, cwd: root }
     },
     async (client) => {
       assert.deepEqual(client.getServerVersion(), {
@@ -282,20 +278,14 @@ export const checkClients = async () => {
   );
   const root = directory.path;
   await install(root, ["plugin", "mcp", "cli"]);
-  await Promise.all(
-    ["lean-mcp", pluginBin].map(async (bin) => {
-      await access(path.join(root, "node_modules", ".bin", bin));
-    })
-  );
+  const bin = path.join(root, "node_modules/.bin");
   assert.match(
-    execFileSync(
-      path.join(root, "node_modules/.bin", cliBin),
-      ["verify", "--help"],
-      { encoding: "utf-8" }
-    ),
-    /verify/u
+    execFileSync(path.join(bin, "lean-verify"), ["--help"], {
+      encoding: "utf-8"
+    }),
+    /^lean-verify /u
   );
-  await checkMixedBin(root, path.join(root, "node_modules/.bin", pluginBin));
+  await checkMcpBin(root, path.join(bin, "lean-mcp"));
   if (manager === "npm") {
     await using nested = await mkdtempDisposable(
       path.join(tmpdir(), "lean-nested-clients-")
@@ -310,11 +300,15 @@ export const checkClients = async () => {
     assert.throws(() => findPackageJSON(mcp.name, cliEntry), {
       code: "ERR_MODULE_NOT_FOUND"
     });
-    await checkMixedBin(
+    await checkMcpBin(
       nested.path,
-      path.join(nested.path, "node_modules/.bin", pluginBin)
+      path.join(
+        nested.path,
+        "node_modules",
+        plugin.name,
+        plugin.bin["lean-mcp"]
+      )
     );
-    await checkMixedBin(nested.path, cliEntry);
   }
 };
 
@@ -328,21 +322,21 @@ export const checkCli = async () => {
   await mkdir(home);
   const project = path.join(root, "proof α");
   const proof = await writeProof(project);
-  const command = path.join(root, "node_modules/.bin", cliBin);
+  const bin = path.join(root, "node_modules/.bin");
   assert.throws(
     () =>
       findPackageJSON(
         "@modelcontextprotocol/server",
-        path.join(root, "node_modules/@lean-plugin/cli/dist/cli.js")
+        path.join(root, "node_modules", cli.name, cli.bin.lean)
       ),
     { code: "ERR_MODULE_NOT_FOUND" }
   );
-  const unavailable = spawnSync(command, ["mcp"], { encoding: "utf-8" });
-  assert.equal(unavailable.status, 2);
-  assert.equal(unavailable.stdout, "");
-  assert.match(unavailable.stderr, /Install @lean-plugin\/mcp/u);
-  const run = (args: string[], expected: number) => {
-    const result = spawnSync(command, args, {
+  const run = (
+    name: "lean-verify" | "lean-diagnostics",
+    args: string[],
+    expected: number
+  ) => {
+    const result = spawnSync(path.join(bin, name), args, {
       cwd: root,
       env: {
         HOME: home,
@@ -356,34 +350,40 @@ export const checkCli = async () => {
       .object({ status: z.string(), output: z.string() })
       .parse(JSON.parse(result.stdout));
   };
-  const args = ["verify", "--project", project];
-  const accepted = run(args, 0);
+  const accepted = run("lean-verify", ["--project", project], 0);
   assert.match(accepted.output, /Lean default kernel accepts/u);
   await writeFile(proof, "theorem broken : 1 + 1 = 3 := rfl\n");
-  const rejected = run(["diagnostics", "Proof.lean", "--project", project], 1);
+  const rejected = run(
+    "lean-diagnostics",
+    ["Proof.lean", "--project", project],
+    1
+  );
   assert.equal(rejected.status, "failed");
   assert.equal(
-    run(["verify", "--project", "relative"], 2).status,
+    run("lean-verify", ["--project", "relative"], 2).status,
     "invalid_input"
   );
-  const native = (cwd: string, ...argv: string[]) =>
-    execFileSync(command, argv, {
+  const env = {
+    HOME: home,
+    PATH: `${path.dirname(process.execPath)}:${bin}:/usr/bin:/bin`,
+    LEAN: path.join(bin, "lean"),
+    LEAN_SYSROOT: root,
+    LAKE: path.join(bin, "lake"),
+    LEAN_PLUGIN_PROJECT: project,
+    LEAN_PATH: root
+  };
+  const native = (
+    cwd: string,
+    executable: "lean" | "lake",
+    ...args: string[]
+  ) =>
+    execFileSync(path.join(bin, executable), args, {
       cwd,
-      env: {
-        HOME: home,
-        PATH: `${path.dirname(process.execPath)}:${root}/node_modules/.bin:/usr/bin:/bin`,
-        LEAN: command,
-        LEAN_SYSROOT: root,
-        LAKE: command,
-        LEAN_PLUGIN_PROJECT: project,
-        LEAN_PATH: root
-      },
+      env,
       encoding: "utf-8",
       timeout: 300_000
     }).trim();
-  assert.ok(native(root, "--version").includes(leanVersion));
-  assert.ok(native(root, "lake", "--version").includes(leanVersion));
-  assert.match(native(root, path.join(project, "Example.lean")), /3/u);
+  assert.match(native(root, "lean", path.join(project, "Example.lean")), /3/u);
   assert.equal(
     native(
       root,
@@ -396,13 +396,70 @@ export const checkCli = async () => {
     ),
     project
   );
-  const prefix = native(root, "--print-prefix");
+  const prefix = native(root, "lean", "--print-prefix");
+  checkNativeTools(bin, prefix, { cwd: root, env });
   assert.equal(
     native(root, "lake", "--dir", project, "env", "lean", "--print-prefix"),
     prefix
   );
   await writeFile(proof, "theorem one_add_one : 1 + 1 = 2 := rfl\n");
   native(project, "lake", "check");
+  native(project, "lake", "build");
+  const exported = path.join(root, "proof.jsonl");
+  {
+    await using output = await open(exported, "w");
+    execFileSync(
+      path.join(bin, "lake"),
+      ["env", "leanexport", "Proof", "--", "one_add_one"],
+      {
+        cwd: project,
+        env,
+        stdio: ["ignore", output.fd, "pipe"],
+        timeout: 300_000
+      }
+    );
+  }
+  assert.match(
+    execFileSync(path.join(bin, "leanchecker"), ["--from-export", exported], {
+      cwd: project,
+      env,
+      encoding: "utf-8",
+      timeout: 300_000
+    }),
+    /Lean default kernel accepts/u
+  );
+};
+
+export const checkNativeTools = (
+  bin: string,
+  prefix: string,
+  { cwd, env }: { cwd: string; env: NodeJS.ProcessEnv }
+) => {
+  const options = { cwd, env, encoding: "utf-8", timeout: 300_000 } as const;
+  const bundled = path.join(prefix, "bin");
+  const nativeEnv = {
+    HOME: env.HOME,
+    PATH: `${bundled}:/usr/bin:/bin`,
+    LEAN_SYSROOT: prefix,
+    LAKE_NO_CACHE: "1"
+  };
+  for (const [tool, args, status] of [
+    ["lean", ["--version"], 0],
+    ["lake", ["--version"], 0],
+    ["leanchecker", [], 1]
+  ] as const) {
+    const direct = spawnSync(path.join(bundled, tool), args, {
+      ...options,
+      env: nativeEnv
+    });
+    const wrapped = spawnSync(path.join(bin, tool), args, options);
+    assert.ifError(direct.error);
+    assert.ifError(wrapped.error);
+    assert.equal(direct.status, status, direct.stderr);
+    assert.equal(wrapped.status, direct.status, wrapped.stderr);
+    assert.equal(wrapped.stdout, direct.stdout);
+    assert.equal(wrapped.stderr, direct.stderr);
+  }
 };
 
 export const checkRuntime = async (root: string) => {

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmod, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import plugin from "../package.json" with { type: "json" };
 import { runtimeMetadata } from "../src/runtime-metadata.ts";
 
 export const build = async (outDir: string, runtime = false) => {
@@ -22,11 +23,17 @@ export const build = async (outDir: string, runtime = false) => {
     `export const runtimeMetadata = ${JSON.stringify(runtimeMetadata)};\n`
   );
   await Promise.all(
-    (runtime ? ["lean", "lake"] : ["cli", "plugin", "server"]).map(
-      async (bin) => {
-        await chmod(path.join(outDir, `${bin}.js`), 0o755);
-      }
-    )
+    (runtime
+      ? ["lean.js", "lake.js"]
+      : [
+          "server.js",
+          ...new Set(
+            Object.values(plugin.bin).map((bin) => bin.slice("dist/".length))
+          )
+        ]
+    ).map(async (bin) => {
+      await chmod(path.join(outDir, bin), 0o755);
+    })
   );
   if (!runtime) {
     await rm(path.join(outDir, "lean-skills"), {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import {
   cp,
   lstat,
@@ -17,7 +17,6 @@ import { z } from "zod/v4";
 
 import { verifyInstalledRuntime } from "../.github/scripts/runtime-release.ts";
 import metadata from "../apps/mcp/package.json" with { type: "json" };
-import plugin from "../package.json" with { type: "json" };
 import {
   hostPlatform,
   leanVersion,
@@ -30,6 +29,7 @@ import { checkModernStdio } from "../test/support/modern-stdio.ts";
 import {
   checkCli,
   checkClients,
+  checkNativeTools,
   checkRuntime,
   install,
   manager,
@@ -121,9 +121,9 @@ await checkCli();
     path.join(tmpdir(), "lean-plugin-install-")
   );
   await install(combined.path, ["plugin"]);
-  const [bin] = Object.keys(plugin.bin);
-  assert.ok(bin !== undefined);
-  const command = path.join(combined.path, "node_modules/.bin", bin);
+  const bin = path.join(combined.path, "node_modules/.bin");
+  const command = path.join(bin, "lean");
+  const mcpCommand = path.join(bin, "lean-mcp");
   const cwd = path.join(combined.path, "Approved project α");
   await writeProof(cwd);
   const env = {
@@ -131,38 +131,19 @@ await checkCli();
     PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`
   };
   await mkdir(env.HOME);
-  assert.match(
-    execFileSync(command, ["--help"], { cwd, env, encoding: "utf-8" }),
-    /lean mcp/u
-  );
-  const invalid = spawnSync(command, ["mcp", "verify"], {
+  const prefix = execFileSync(command, ["--print-prefix"], {
     cwd,
     env,
     encoding: "utf-8",
-    timeout: 10_000
-  });
-  assert.equal(invalid.status, 2);
-  assert.equal(invalid.stdout, "");
-  assert.match(invalid.stderr, /Usage: lean mcp/u);
-  assert.ok(
-    execFileSync(command, ["lake", "--version"], {
-      cwd,
-      env,
-      encoding: "utf-8",
-      timeout: 300_000
-    }).includes(leanVersion)
-  );
-  assert.ok(
-    execFileSync(command, ["--version"], {
-      cwd,
-      env,
-      encoding: "utf-8",
-      timeout: 300_000
-    }).includes(leanVersion)
-  );
+    timeout: 300_000
+  }).trim();
+  checkNativeTools(bin, prefix, { cwd, env });
   const project = await realpath(cwd);
-  for (const args of [["diagnostics", "Example.lean"], ["verify"]]) {
-    const output = execFileSync(command, args, {
+  for (const [name, ...args] of [
+    ["lean-diagnostics", "Example.lean"],
+    ["lean-verify"]
+  ]) {
+    const output = execFileSync(path.join(bin, name), args, {
       cwd,
       env,
       encoding: "utf-8",
@@ -176,7 +157,7 @@ await checkCli();
   await withInstalledClient(
     {
       name: "lean-plugin-consumer",
-      transport: { command, args: ["mcp"], cwd, env }
+      transport: { command: mcpCommand, cwd, env }
     },
     async (client) => {
       assert.deepEqual(client.getServerVersion(), {
@@ -195,22 +176,22 @@ await checkCli();
     }
   );
   await checkModernStdio({
-    command,
-    args: ["mcp"],
+    command: mcpCommand,
+    args: [],
     cwd,
     env,
     server: metadata,
     project
   });
   if (manager === "npm") {
-    await checkModernStdio({
-      command: "npx",
-      args: ["--offline", "lean-plugin", "mcp"],
-      cwd: combined.path,
-      env: { ...env, LEAN_PLUGIN_PROJECT: project },
-      server: metadata,
-      project
-    });
+    assert.ok(
+      execFileSync("npx", ["--offline", "lean-plugin", "--version"], {
+        cwd: combined.path,
+        env,
+        encoding: "utf-8",
+        timeout: 300_000
+      }).includes(leanVersion)
+    );
   }
 }
 await using directory = await mkdtempDisposable(

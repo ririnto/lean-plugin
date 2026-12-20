@@ -15,6 +15,10 @@ import { registerLeanTools } from "./mcp-tools.ts";
 import { runLean } from "./verifier.js";
 import type { Check } from "./verifier.ts";
 
+const onDisconnect = () => {
+  process.stdin.push(null);
+};
+
 const drainStdio = async (stdio: ReturnType<typeof serveStdio>) => {
   const timer = new AbortController();
   try {
@@ -66,6 +70,10 @@ const serve = async () => {
   };
   process.stdin.once("end", onInputEnd);
   process.stdin.once("close", onInputEnd);
+  process.once("disconnect", onDisconnect);
+  if (Object.hasOwn(process, "connected") && !process.connected) {
+    onDisconnect();
+  }
   process.on("SIGHUP", stopping.resolve);
   process.on("SIGINT", stopping.resolve);
   process.on("SIGTERM", stopping.resolve);
@@ -97,6 +105,7 @@ const serve = async () => {
   } finally {
     process.stdin.off("end", onInputEnd);
     process.stdin.off("close", onInputEnd);
+    process.off("disconnect", onDisconnect);
     process.off("SIGHUP", stopping.resolve);
     process.off("SIGINT", stopping.resolve);
     process.off("SIGTERM", stopping.resolve);

@@ -42,7 +42,9 @@ export const packMain = async (
       }
       await Promise.all([
         cwd === product
-          ? cp(path.join(dist, "plugin.js"), path.join(cwd, "dist/plugin.js"))
+          ? cp(path.join(dist, "commands"), path.join(cwd, "dist/commands"), {
+              recursive: true
+            })
           : cp(dist, path.join(cwd, "dist"), { recursive: true }),
         cp("LICENSE", path.join(cwd, "LICENSE")),
         cp(readme, path.join(cwd, "README.md")),
