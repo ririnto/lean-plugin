@@ -4,6 +4,7 @@ import {
   cp,
   mkdir,
   mkdtempDisposable,
+  open,
   readFile,
   realpath,
   rm,
@@ -405,15 +406,19 @@ export const checkCli = async () => {
   native(project, "lake", "check");
   native(project, "lake", "build");
   const exported = path.join(root, "proof.jsonl");
-  await writeFile(
-    exported,
-    execFileSync(path.join(bin, "lake"), ["env", "leanexport", "Proof"], {
-      cwd: project,
-      env,
-      maxBuffer: 64 * 1024 * 1024,
-      timeout: 300_000
-    })
-  );
+  {
+    await using output = await open(exported, "w");
+    execFileSync(
+      path.join(bin, "lake"),
+      ["env", "leanexport", "Proof", "--", "one_add_one"],
+      {
+        cwd: project,
+        env,
+        stdio: ["ignore", output.fd, "pipe"],
+        timeout: 300_000
+      }
+    );
+  }
   assert.match(
     execFileSync(path.join(bin, "leanchecker"), ["--from-export", exported], {
       cwd: project,
