@@ -18,7 +18,7 @@ npx lean-plugin --version
 npx lean --version
 npx lake --version
 project=/absolute/path/to/project
-npx lake --dir "$project" env lean Main.lean
+npx lake --dir "$project" env lean "$project/Main.lean"
 npx lake --dir "$project" build
 ```
 

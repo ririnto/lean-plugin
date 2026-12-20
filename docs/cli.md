@@ -23,7 +23,7 @@ and share its local cache. The `lake` command passes its arguments to Lake.
 project=/absolute/path/to/project
 pnpm exec lean "$project/Example.lean"
 pnpm exec lake --dir "$project" env lean --print-prefix
-pnpm exec lake --dir "$project" env lean Example.lean
+pnpm exec lake --dir "$project" env lean "$project/Example.lean"
 pnpm exec lake --dir "$project" build
 ```
 

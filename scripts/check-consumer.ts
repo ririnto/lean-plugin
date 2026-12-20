@@ -385,6 +385,18 @@ export const checkCli = async () => {
     }).trim();
   assert.match(native(root, "lean", path.join(project, "Example.lean")), /3/u);
   assert.match(native(project, "lake", "env", "lean", "Example.lean"), /3/u);
+  assert.match(
+    native(
+      root,
+      "lake",
+      "--dir",
+      project,
+      "env",
+      "lean",
+      path.join(project, "Example.lean")
+    ),
+    /3/u
+  );
   const invalidNative = spawnSync(
     path.join(bin, "lake"),
     ["env", "lean", "Proof.lean"],
@@ -420,6 +432,18 @@ export const checkCli = async () => {
   );
   assert.match(
     native(project, "lake", "env", "lean", "Workspace.lean"),
+    /one_add_one/u
+  );
+  assert.match(
+    native(
+      root,
+      "lake",
+      "--dir",
+      project,
+      "env",
+      "lean",
+      path.join(project, "Workspace.lean")
+    ),
     /one_add_one/u
   );
   const exported = path.join(root, "proof.jsonl");
