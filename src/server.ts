@@ -71,6 +71,9 @@ const serve = async () => {
   process.stdin.once("end", onInputEnd);
   process.stdin.once("close", onInputEnd);
   process.once("disconnect", onDisconnect);
+  if (Object.hasOwn(process, "connected") && !process.connected) {
+    onDisconnect();
+  }
   process.on("SIGHUP", stopping.resolve);
   process.on("SIGINT", stopping.resolve);
   process.on("SIGTERM", stopping.resolve);

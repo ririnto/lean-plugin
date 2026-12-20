@@ -51,6 +51,19 @@ await test(
     } finally {
       child.kill();
     }
+    const disconnected = fork(command, [], {
+      cwd: consumer,
+      stdio: ["pipe", "pipe", "pipe", "ipc"]
+    });
+    try {
+      const exit = once(disconnected, "exit", {
+        signal: AbortSignal.timeout(10_000)
+      });
+      disconnected.disconnect();
+      assert.deepEqual(await exit, [0, null]);
+    } finally {
+      disconnected.kill();
+    }
     const installed = path.join(
       consumer,
       "node_modules",
