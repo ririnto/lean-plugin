@@ -403,6 +403,26 @@ export const checkCli = async () => {
   );
   await writeFile(proof, "theorem one_add_one : 1 + 1 = 2 := rfl\n");
   native(project, "lake", "check");
+  native(project, "lake", "build");
+  const exported = path.join(root, "proof.jsonl");
+  await writeFile(
+    exported,
+    execFileSync(path.join(bin, "lake"), ["env", "leanexport", "Proof"], {
+      cwd: project,
+      env,
+      maxBuffer: 64 * 1024 * 1024,
+      timeout: 300_000
+    })
+  );
+  assert.match(
+    execFileSync(path.join(bin, "leanchecker"), ["--from-export", exported], {
+      cwd: project,
+      env,
+      encoding: "utf-8",
+      timeout: 300_000
+    }),
+    /Lean default kernel accepts/u
+  );
 };
 
 export const checkNativeTools = (
