@@ -30,12 +30,12 @@
       "husky": "^9.1.7",
       "markdownlint": "^0.42.2",
       "markdownlint-cli2": "^0.24.2",
-      "oxfmt": "^0.82.0",
-      "oxlint": "^1.97.0",
-      "oxlint-tsgolint": "^7.0.2009",
+      "oxfmt": "^0.83.0",
+      "oxlint": "^1.98.0",
       "playwright-core": "^1.66.0",
+      "tsrs": "^7.1.0",
       "typescript": "^7.1.2",
-      "ultracite": "^8.3.2",
+      "ultracite": "^8.4.0",
       "zod": "^4.6.7"
     }
   },
@@ -71,8 +71,8 @@
     "markdownlint-cli2": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
-    "oxlint-tsgolint": "catalog:",
     "playwright-core": "catalog:",
+    "tsrs": "catalog:",
     "typescript": "catalog:",
     "ultracite": "catalog:",
     "zod": "catalog:"
