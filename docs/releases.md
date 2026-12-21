@@ -147,6 +147,25 @@ bun scripts/pack-main.ts /tmp/lean-plugin-mcp.tgz /tmp/lean-plugin-cli.tgz /tmp/
    must match the tested archive and carry provenance from its earlier release.
    npm makes each version and tag update visible separately.
 
+## Refresh the Glama listing
+
+The npm workflow does not publish a
+[Glama release](https://glama.ai/blog/2026-03-15-how-to-make-a-release).
+Sign in as the repository owner on the
+[listing admin page](https://glama.ai/mcp/servers/ririnto/lean-plugin/admin).
+
+1. Sync the repository and select the merged commit for the build.
+2. Use the root [Dockerfile](../Dockerfile) and its `lean-mcp` command.
+3. Remove the obsolete `LEAN_PLUGIN_TOOLCHAIN` setting and leave
+   `LEAN_PLUGIN_PROJECT` optional.
+4. Deploy a test build with no required environment variables.
+5. Confirm that discovery reports the version in `apps/mcp/package.json`,
+   the optional `project` input and the Lean skill resources.
+6. Choose **Make Release** on the successful build and publish that version.
+
+Discovery does not run Lean.
+Checks require a [mounted project and nested user namespaces](../README.md#run-the-stdio-server-in-docker).
+
 ## Recover an interrupted release
 
 Keep the checked archives and bundles. Check for delayed processing before

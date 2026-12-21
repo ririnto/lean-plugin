@@ -71,14 +71,34 @@ The server rejects that directory and its children as projects.
 If the host cannot set the working directory, pin an approved path with
 `LEAN_PLUGIN_PROJECT` or enable caller selection as shown below.
 
+### Run the stdio server in Docker
+
+Build from the repository root with `docker build -t lean-mcp .`.
+Point your MCP client at `docker run --rm -i --network none lean-mcp`
+to inspect the tools and read the guides without mounting a project.
+The image starts `lean-mcp`, not the native `lean-plugin` command.
+
+For checks, mount only an approved Lake workspace at `/project`:
+
+```sh
+docker run --rm -i --network none \
+  --mount "type=bind,src=/absolute/path/to/project,dst=/project,readonly" lean-mcp
+```
+
+Paths in tool calls refer to the container, not the client machine.
+Bubblewrap needs permission to create nested user namespaces as a
+non-root user.
+If the host blocks them, discovery works but checks return `unavailable`.
+Use a supported Linux or macOS host rather than disabling isolation.
+
 ### Choose the runtime
 
 Leave `LEAN_SYSROOT` unset for a standard npm or pnpm installation.
 The server depends on an exact version of `@lean-plugin/runtime`.
 The runtime installs two required module packages, `runtime.part1` and
 `runtime.part2`, and selects the matching native tools through optional
-dependencies. The server checks the
-[official nightly][release] version in the sandbox.
+dependencies.
+The server checks the [pinned Lean release][release] in the sandbox.
 It never searches `PATH` for Lean, runs elan, or downloads a toolchain.
 
 On the first check, the server joins the two module archives and verifies
@@ -104,7 +124,7 @@ omits a required package or the archive fails verification, both tools
 report `unavailable`. Reinstall with optional dependencies on the target
 platform.
 
-To use an existing unpacked nightly, set `LEAN_SYSROOT` to the absolute
+To use an existing unpacked release, set `LEAN_SYSROOT` to the absolute
 directory containing `bin/lean` and `bin/lake`. An explicit override always
 wins. An invalid override fails without trying another installation.
 
@@ -300,7 +320,7 @@ The source test suite uses an explicit toolchain for reproducible checks.
 Proof tests skip if `LEAN_SYSROOT` is unset or Linux cannot start Bubblewrap.
 The suite can still pass. For the host checks in `.github/workflows/check.yaml`,
 set `LEAN_SYSROOT` to the absolute path of the
-[unpacked Lean nightly](#choose-the-runtime) for your OS.
+[unpacked Lean release](#choose-the-runtime) for your OS.
 
 - Linux (`linux-proof`): With working Bubblewrap, run
   `bun run --parallel check:markdownlint-cli2 check:typecheck check:ultracite`

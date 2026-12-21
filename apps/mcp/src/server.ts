@@ -13,7 +13,7 @@ import { installedRuntime } from "../../../packages/verification/src/installed-r
 import { packageInfo } from "../../../packages/verification/src/lean-runtime.ts";
 import { runLean } from "../../../packages/verification/src/verifier.ts";
 import type { Check } from "../../../packages/verification/src/verifier.ts";
-import { registerLeanTools } from "./mcp-tools.ts";
+import { registerLeanTools, serverInstructions } from "./mcp-tools.ts";
 
 const onDisconnect = () => {
   process.stdin.push(null);
@@ -80,7 +80,10 @@ const serve = async () => {
 
   const stdio = serveStdio(
     () => {
-      const server = new McpServer({ name, version });
+      const server = new McpServer(
+        { name, version },
+        { instructions: serverInstructions }
+      );
       registerLeanTools(server, runCheck);
       return server;
     },

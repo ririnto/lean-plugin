@@ -34,6 +34,30 @@ await test("discovering server capabilities does not start a Lean check", async 
     const { tools } = await client.listTools();
     const diagnostics = tools.find(({ name }) => name === "lean_diagnostics");
     const verification = tools.find(({ name }) => name === "lean_verify");
+    const opener = tools.find(({ name }) => name === "lean_open_verification");
+    for (const tool of [diagnostics, verification]) {
+      assert.partialDeepStrictEqual(tool?.annotations, {
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false
+      });
+      assert.partialDeepStrictEqual(tool?.outputSchema, {
+        required: ["status", "output"],
+        properties: {
+          status: {
+            enum: ["failed", "invalid_input", "passed", "unavailable"]
+          },
+          output: { type: "string" }
+        }
+      });
+    }
+    assert.match(diagnostics?.description ?? "", /lean_verify/u);
+    assert.match(verification?.description ?? "", /lean_diagnostics/u);
+    assert.partialDeepStrictEqual(opener, {
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      outputSchema: { properties: { project: { type: "string" } } },
+      _meta: { ui: { visibility: ["app"] } }
+    });
     assert.partialDeepStrictEqual(diagnostics?.outputSchema, {
       properties: {
         diagnostics: { type: "array" },

@@ -1,0 +1,13 @@
+*
+!apps/
+!assets/
+!bun.lock
+!docs/macos.md
+!LICENSE
+!package.json
+!packages/
+!README.md
+!scripts/
+!tsconfig*.json
+**/node_modules
+**/dist
