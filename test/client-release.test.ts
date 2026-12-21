@@ -17,8 +17,8 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
 import plugin from "../package.json" with { type: "json" };
+import { leanBaseVersion } from "../packages/runtime/src/lean-version.ts";
 import { packMain } from "../scripts/pack-main.ts";
-import { leanBaseVersion } from "../src/lean-version.ts";
 
 const packages = ["cli", "mcp", "root"] as const;
 const archives = [

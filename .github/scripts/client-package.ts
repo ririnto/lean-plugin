@@ -3,8 +3,11 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
+import {
+  runtimeAlias,
+  runtimeDependencies
+} from "../../packages/runtime/src/lean-version.ts";
 import { releaseVersion } from "../../scripts/release-version.ts";
-import { runtimeAlias, runtimeDependencies } from "../../src/lean-version.ts";
 import {
   clientManifest,
   clients,

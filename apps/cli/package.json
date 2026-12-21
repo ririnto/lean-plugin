@@ -1,6 +1,6 @@
 {
   "name": "@lean-plugin/cli",
-  "version": "4.38.0-2026.12.20.1",
+  "version": "4.38.0-2026.12.21.1",
   "description": "Run Lean and Lake or check a project in isolation.",
   "license": "MIT",
   "repository": {
@@ -21,19 +21,12 @@
     "dist/commands/lean-diagnostics.js",
     "dist/commands/lean-verify.js",
     "dist/commands/leanchecker.js",
-    "dist/diagnostics.js",
-    "dist/installed-runtime.js",
-    "dist/lean-process.js",
-    "dist/lean-runtime.js",
-    "dist/lean-version.js",
-    "dist/linux-sandbox.js",
-    "dist/macos-sandbox.js",
-    "dist/runtime-paths.js",
-    "dist/runtime-sandbox.js",
-    "dist/verification-output.js",
-    "dist/verifier.js",
-    "dist/workspace.js",
-    "dist/runtime-metadata.js"
+    "dist/apps/cli/src/cli.js",
+    "dist/packages/verification/src/*.js",
+    "dist/packages/runtime/src/lean-version.js",
+    "dist/packages/runtime/src/runtime-metadata.js",
+    "dist/packages/runtime/src/runtime-paths.js",
+    "dist/packages/runtime/src/runtime-sandbox.js"
   ],
   "type": "module",
   "exports": {

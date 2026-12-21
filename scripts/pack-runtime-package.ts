@@ -7,8 +7,8 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 
 import { checkPayloadSize } from "../.github/scripts/npm-payload.ts";
-import type { RuntimePackage } from "../src/lean-version.ts";
-import { runtimeVersion } from "../src/lean-version.ts";
+import type { RuntimePackage } from "../packages/runtime/src/lean-version.ts";
+import { runtimeVersion } from "../packages/runtime/src/lean-version.ts";
 import { build } from "./build.ts";
 
 export const sha512 = async (file: string, encoding: "base64" | "hex") => {

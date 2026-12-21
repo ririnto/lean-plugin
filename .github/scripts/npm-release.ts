@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
+import { leanBaseVersion } from "../../packages/runtime/src/lean-version.ts";
 import { assertNewer, releaseVersion } from "../../scripts/release-version.ts";
-import { leanBaseVersion } from "../../src/lean-version.ts";
 import { clientFilename, inspectClient } from "./client-package.ts";
 import { installForAudit } from "./npm-install.ts";
 import {

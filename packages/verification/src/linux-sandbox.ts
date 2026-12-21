@@ -1,6 +1,6 @@
+import { bubblewrap } from "../../runtime/src/runtime-sandbox.ts";
 import type { Phase } from "./lean-process.ts";
 import { runPhase } from "./lean-process.ts";
-import { bubblewrap } from "./runtime-sandbox.ts";
 
 export const runSandboxPhase = async (
   phase: Phase,

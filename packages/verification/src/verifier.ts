@@ -2,14 +2,17 @@ import { mkdtempDisposable, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { leanVersion } from "../../runtime/src/lean-version.ts";
+import {
+  bubblewrap,
+  namespaceArgs
+} from "../../runtime/src/runtime-sandbox.ts";
 import type { Diagnostics } from "./diagnostics.ts";
 import type { installedRuntime } from "./installed-runtime.ts";
 import type { runPhase } from "./lean-process.ts";
 import { selectToolchain } from "./lean-runtime.ts";
-import { leanVersion } from "./lean-version.ts";
 import { runSandboxPhase } from "./linux-sandbox.ts";
 import { runMacPhase, verifyMacPackage } from "./macos-sandbox.ts";
-import { bubblewrap, namespaceArgs } from "./runtime-sandbox.ts";
 import {
   canonicalSource,
   eligibleRequest,

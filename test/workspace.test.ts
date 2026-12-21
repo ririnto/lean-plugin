@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { withStagedWorkspace } from "../src/workspace.ts";
+import { withStagedWorkspace } from "../packages/verification/src/workspace.ts";
 
 await test("a staged workspace preserves project files and cleans up when its callback rejects", async () => {
   await using directory = await mkdtempDisposable(

@@ -3,10 +3,10 @@ import { readFile } from "node:fs/promises";
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 
-import { diagnosticFields } from "./diagnostics.ts";
-import { invalidProject } from "./verifier.ts";
-import type { Check } from "./verifier.ts";
-import { selectProject } from "./workspace.ts";
+import { diagnosticFields } from "../../../packages/verification/src/diagnostics.ts";
+import { invalidProject } from "../../../packages/verification/src/verifier.ts";
+import type { Check } from "../../../packages/verification/src/verifier.ts";
+import { selectProject } from "../../../packages/verification/src/workspace.ts";
 
 const verificationResourceUri = "ui://lean-plugin/verification";
 const projectInput = z
@@ -61,7 +61,7 @@ export const registerLeanTools = (server: McpServer, check: Check) => {
       server,
       name,
       `lean-skill:///${name}/SKILL.md`,
-      new URL(`../dist/lean-skills/skills/${name}/SKILL.md`, import.meta.url),
+      new URL(`../../../lean-skills/skills/${name}/SKILL.md`, import.meta.url),
       { description, mimeType: "text/markdown" }
     );
   }
@@ -95,7 +95,7 @@ export const registerLeanTools = (server: McpServer, check: Check) => {
     server,
     "lean-verification",
     verificationResourceUri,
-    new URL("../assets/verification.html", import.meta.url),
+    new URL("../../../../assets/verification.html", import.meta.url),
     { title: "Lean verification", mimeType: "text/html;profile=mcp-app" }
   );
   server.registerTool(

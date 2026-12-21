@@ -1,4 +1,4 @@
-import manifest from "../packages/runtime/package.json" with { type: "json" };
+import manifest from "../package.json" with { type: "json" };
 
 export const runtimeMetadata = {
   name: manifest.name,

@@ -25,7 +25,7 @@ import {
   moduleFiles,
   nativeFiles,
   nativeLibrary
-} from "../src/lean-version.ts";
+} from "../packages/runtime/src/lean-version.ts";
 import { packRuntimePackage, sha512 } from "./pack-runtime-package.ts";
 import { runtimeNotices } from "./runtime-notices.ts";
 import { stageWorkspace } from "./stage-workspace.ts";

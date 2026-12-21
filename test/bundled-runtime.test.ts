@@ -18,9 +18,6 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import metadata from "../apps/mcp/package.json" with { type: "json" };
-import { packMain } from "../scripts/pack-main.ts";
-import { packRuntimePackage } from "../scripts/pack-runtime-package.ts";
-import { stageWorkspace } from "../scripts/stage-workspace.ts";
 import {
   hostPlatform,
   moduleFiles,
@@ -32,7 +29,10 @@ import {
   leanVersion,
   runtimeManifest,
   runtimeVersion
-} from "../src/lean-version.ts";
+} from "../packages/runtime/src/lean-version.ts";
+import { packMain } from "../scripts/pack-main.ts";
+import { packRuntimePackage } from "../scripts/pack-runtime-package.ts";
+import { stageWorkspace } from "../scripts/stage-workspace.ts";
 import { installPackage, runCommand } from "./support/install.ts";
 import { checkTool, withInstalledClient } from "./support/mcp.ts";
 import { sandboxSkip } from "./support/sandbox.ts";

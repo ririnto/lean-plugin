@@ -1,8 +1,8 @@
 import { lstat, mkdir } from "node:fs/promises";
 import path from "node:path";
 
+import { profile } from "../../runtime/src/runtime-sandbox.ts";
 import { runPhase } from "./lean-process.ts";
-import { profile } from "./runtime-sandbox.ts";
 
 export const runMacPhase = async (
   toolchain: string,

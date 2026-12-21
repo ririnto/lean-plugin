@@ -3,7 +3,7 @@ import { cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import root from "../package.json" with { type: "json" };
-import { runtimeMetadata } from "../src/runtime-metadata.ts";
+import { runtimeMetadata } from "../packages/runtime/src/runtime-metadata.ts";
 
 export const stageWorkspace = async (directory: string) => {
   const product = path.join(directory, "apps/lean-plugin");
@@ -25,7 +25,13 @@ export const stageWorkspace = async (directory: string) => {
       const entries = await readdir(group, { withFileTypes: true });
       await Promise.all(
         entries
-          .filter((entry) => entry.isDirectory())
+          .filter(
+            (entry) =>
+              entry.isDirectory() &&
+              (group === "apps" ||
+                entry.name === "runtime" ||
+                entry.name.startsWith("runtime."))
+          )
           .map(async ({ name }) => {
             const project = path.join(group, name);
             const file = path.join(project, "package.json");

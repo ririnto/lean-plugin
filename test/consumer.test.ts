@@ -18,7 +18,7 @@ import { test } from "node:test";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import { z } from "zod/v4";
 
-import { leanVersion } from "../src/lean-version.ts";
+import { leanVersion } from "../packages/runtime/src/lean-version.ts";
 import { finishAll, installPackage, runCommand } from "./support/install.ts";
 import { checkTool, connectSpawnedClient } from "./support/mcp.ts";
 import { sandboxSkip } from "./support/sandbox.ts";

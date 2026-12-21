@@ -34,7 +34,8 @@ const withShutdown = async (run: (signal: AbortSignal) => Promise<void>) => {
 
 export const runNative = async (command: "lean" | "lake" | "leanchecker") => {
   await withShutdown(async (signal) => {
-    const { loadRuntime } = await import("./lean-runtime.ts");
+    const { loadRuntime } =
+      await import("../../../packages/verification/src/lean-runtime.ts");
     const { openRuntime } = await loadRuntime();
     await using runtime = await openRuntime({ cache: true, signal });
     signal.throwIfAborted();
@@ -86,9 +87,11 @@ export const runCheck = async (kind: keyof typeof usage) => {
       process.exitCode = 2;
       return;
     }
-    const { installedRuntime } = await import("./installed-runtime.ts");
+    const { installedRuntime } =
+      await import("../../../packages/verification/src/installed-runtime.ts");
     await using runtime = installedRuntime(signal);
-    const { runLean } = await import("./verifier.ts");
+    const { runLean } =
+      await import("../../../packages/verification/src/verifier.ts");
     const result = await runLean(
       kind === "verify"
         ? { kind, project: values.project }

@@ -25,7 +25,7 @@ import {
   runtimeArchive,
   runtimeState
 } from "../.github/scripts/runtime-release.ts";
-import type { RuntimePackage } from "../src/lean-version.ts";
+import type { RuntimePackage } from "../packages/runtime/src/lean-version.ts";
 import {
   commonPackages,
   hostPlatform,
@@ -36,7 +36,7 @@ import {
   runtimeManifest,
   platformDependencies,
   runtimeVersion
-} from "../src/lean-version.ts";
+} from "../packages/runtime/src/lean-version.ts";
 
 await test(
   "the official release installer drains padded GNU tar input and rejects truncated Zstd",
@@ -60,7 +60,11 @@ await test(
       '#!/bin/sh\ncp "$INPUT" "$RUNNER_TEMP/$ASSET"\n',
       { mode: 0o755 }
     );
-    const tar = execFileSync("tar", ["-cf", "-", "src/lean-version.ts"]);
+    const tar = execFileSync("tar", [
+      "-cf",
+      "-",
+      "packages/runtime/src/lean-version.ts"
+    ]);
     const padded = zstdCompressSync(
       Buffer.concat([tar, Buffer.alloc(1024 * 1024)])
     );
@@ -101,7 +105,7 @@ await test(
       if (result.status === 0) {
         assert.deepEqual(
           await readFile(path.join(directory.path, "lean/lean-version.ts")),
-          await readFile("src/lean-version.ts")
+          await readFile("packages/runtime/src/lean-version.ts")
         );
       }
       return result.status;

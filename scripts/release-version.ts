@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
-import { leanBaseVersion } from "../src/lean-version.ts";
+import { leanBaseVersion } from "../packages/runtime/src/lean-version.ts";
 
 const parseRelease = (tag: string) => {
   const match =

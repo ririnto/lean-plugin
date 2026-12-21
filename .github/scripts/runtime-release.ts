@@ -14,7 +14,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 
 import runtime from "../../packages/runtime/package.json" with { type: "json" };
-import type { RuntimePackage } from "../../src/lean-version.ts";
+import type { RuntimePackage } from "../../packages/runtime/src/lean-version.ts";
 import {
   checkRuntimePackage,
   commonPackages,
@@ -26,7 +26,7 @@ import {
   nativeFiles,
   nativeLibrary,
   runtimeVersion
-} from "../../src/lean-version.ts";
+} from "../../packages/runtime/src/lean-version.ts";
 import { clientFilename, inspectClient } from "./client-package.ts";
 import { installForAudit } from "./npm-install.ts";
 import { checkPayloadSize } from "./npm-payload.ts";

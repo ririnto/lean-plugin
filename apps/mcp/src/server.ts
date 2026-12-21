@@ -9,11 +9,11 @@ import {
   StdioServerTransport
 } from "@modelcontextprotocol/server/stdio";
 
-import { installedRuntime } from "./installed-runtime.ts";
-import { packageInfo } from "./lean-runtime.ts";
+import { installedRuntime } from "../../../packages/verification/src/installed-runtime.ts";
+import { packageInfo } from "../../../packages/verification/src/lean-runtime.ts";
+import { runLean } from "../../../packages/verification/src/verifier.ts";
+import type { Check } from "../../../packages/verification/src/verifier.ts";
 import { registerLeanTools } from "./mcp-tools.ts";
-import { runLean } from "./verifier.js";
-import type { Check } from "./verifier.ts";
 
 const onDisconnect = () => {
   process.stdin.push(null);
@@ -45,7 +45,7 @@ const drainStdio = async (stdio: ReturnType<typeof serveStdio>) => {
 };
 
 const serve = async () => {
-  const { name, version } = packageInfo;
+  const { name, version } = await packageInfo();
   const shutdown = new AbortController();
   await using runtime = installedRuntime(shutdown.signal);
   const activeChecks = new Set<ReturnType<Check>>();

@@ -4,7 +4,6 @@ import path from "node:path";
 
 import { z } from "zod/v4";
 
-import type { installedRuntime } from "./installed-runtime.ts";
 import {
   hostPlatform,
   runtimeAlias,
@@ -12,20 +11,24 @@ import {
   runtimePackage,
   leanVersion,
   runtimeVersion
-} from "./lean-version.ts";
+} from "../../runtime/src/lean-version.ts";
+import type { installedRuntime } from "./installed-runtime.ts";
 import { approvedToolchain, pluginData } from "./workspace.ts";
 
-export const packageInfo = z
-  .object({
-    name: z.string(),
-    version: z.string(),
-    dependencies: z.record(z.string(), z.string()).optional()
-  })
-  .parse(
-    JSON.parse(
-      await readFile(new URL("../package.json", import.meta.url), "utf-8")
-    )
-  );
+const packageSchema = z.object({
+  name: z.string(),
+  version: z.string(),
+  dependencies: z.record(z.string(), z.string()).optional()
+});
+
+let info: Promise<z.infer<typeof packageSchema>> | undefined;
+export const packageInfo = async () => {
+  info ??= readFile(
+    new URL("../../../../package.json", import.meta.url),
+    "utf-8"
+  ).then((data) => packageSchema.parse(JSON.parse(data)));
+  return await info;
+};
 
 export const loadRuntime = async () => await import("lean-plugin-runtime");
 
@@ -49,17 +52,16 @@ export const selectToolchain = async (
   runtime: ReturnType<typeof installedRuntime>
 ): Promise<string | { status: "unavailable"; output: string }> => {
   const { LEAN_SYSROOT } = process.env;
+  const { dependencies } = await packageInfo();
   const bundled =
-    LEAN_SYSROOT === undefined &&
-    packageInfo.dependencies?.[runtimeAlias] !== undefined;
+    LEAN_SYSROOT === undefined && dependencies?.[runtimeAlias] !== undefined;
   let directory: string | null;
   if (LEAN_SYSROOT !== undefined) {
     directory = LEAN_SYSROOT;
   } else if (bundled) {
     directory =
       hostPlatform &&
-      packageInfo.dependencies?.[runtimeAlias] ===
-        runtimeDependencies[runtimeAlias]
+      dependencies?.[runtimeAlias] === runtimeDependencies[runtimeAlias]
         ? await runtime.open(project).catch(() => null)
         : null;
   } else {

@@ -5,7 +5,7 @@ import {
   commonPackages,
   leanPlatforms,
   runtimeVersion
-} from "../../src/lean-version.ts";
+} from "../../packages/runtime/src/lean-version.ts";
 import { get, registry } from "./release-state.ts";
 
 type CheckMode = "docs" | "server" | "runtime" | "release";
@@ -16,18 +16,8 @@ export const checkScope = (files: readonly string[]) => {
   }
   const inputs = new Set([
     "lean-toolchain",
-    "src/lean-version.ts",
-    "src/runtime-metadata.ts",
     "scripts/build.ts",
     "scripts/stage-workspace.ts",
-    "src/lean.ts",
-    "src/lake.ts",
-    "src/run-native.ts",
-    "src/runtime-cache.ts",
-    "src/runtime-paths.ts",
-    "src/runtime-sandbox.ts",
-    "src/runtime.ts",
-    "src/tsconfig.runtime.json",
     "scripts/pack-runtime-package.ts",
     "scripts/pack-runtime.ts",
     "scripts/runtime-notices.ts",

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
 
-import { registerLeanTools } from "../src/mcp-tools.ts";
+import { registerLeanTools } from "../apps/mcp/src/mcp-tools.ts";
 
 await test("discovering server capabilities does not start a Lean check", async (context) => {
   const client = new Client({

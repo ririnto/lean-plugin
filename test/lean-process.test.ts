@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { runPhase } from "../src/lean-process.ts";
+import { runPhase } from "../packages/verification/src/lean-process.ts";
 import { waitForProcessExit } from "./support/process.ts";
 
 await test("a phase distinguishes an exit status from sandbox startup failure", async () => {

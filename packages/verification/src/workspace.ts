@@ -13,7 +13,10 @@ import {
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { nestedPath, separateFromProject } from "./runtime-paths.ts";
+import {
+  nestedPath,
+  separateFromProject
+} from "../../runtime/src/runtime-paths.ts";
 
 export const pluginData =
   process.env.PLUGIN_ROOT === undefined ? undefined : process.env.PLUGIN_DATA;
