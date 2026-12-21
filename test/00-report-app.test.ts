@@ -184,7 +184,7 @@ await test(
           includeHidden: true
         });
         const abandoned =
-          "Stopped waiting. The check might still be running. Reopen this report to verify again.";
+          "Stopped waiting. The check might still be running. Reopen this report to run another check.";
         await stop.press("Enter");
         await waitForStatus(abandoned);
         assert.ok(await stop.isHidden());
@@ -199,7 +199,7 @@ await test(
         assert.equal(await trace.getAttribute("data-cancelled"), null);
         assert.equal(await trace.getAttribute("data-calls"), "1");
         await page.reload();
-        await waitForStatus("Ready. Select Verify to run the package check.");
+        await waitForStatus("Ready. Select Check to start.");
         assert.ok(await stop.isHidden());
         await verify.click();
         await host.waitForToolCall();

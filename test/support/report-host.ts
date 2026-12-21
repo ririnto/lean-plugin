@@ -195,7 +195,7 @@ export const openReport = async (
   });
   await page.goto("http://host.test/");
   const frame = page.frameLocator("iframe");
-  const verify = frame.getByRole("button", { name: "Verify" });
+  const verify = frame.getByRole("button", { name: "Check" });
   const status = frame.getByRole("status");
   const waitForStatus = async (hasText: string) => {
     await status.filter({ hasText }).waitFor();
@@ -210,7 +210,7 @@ export const openReport = async (
     .and(page.locator('[data-ready="true"]'))
     .waitFor({ state: "attached" });
   if (serverTools && autoClick) {
-    await waitForStatus("Ready. Select Verify to run the package check.");
+    await waitForStatus("Ready. Select Check to start.");
     await verify.and(frame.locator(":enabled")).dispatchEvent("click");
     await waitForToolCall();
   }
