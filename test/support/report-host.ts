@@ -210,7 +210,7 @@ export const openReport = async (
     .and(page.locator('[data-ready="true"]'))
     .waitFor({ state: "attached" });
   if (serverTools && autoClick) {
-    await waitForStatus("Ready. Select Verify to run the package check.");
+    await waitForStatus("Ready. Select Verify to run lean_verify.");
     await verify.and(frame.locator(":enabled")).dispatchEvent("click");
     await waitForToolCall();
   }

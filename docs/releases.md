@@ -113,7 +113,8 @@ or keep it until promotion. The workflow leaves pending submissions alone.
 Install Node.js 24 and Bun 1.4.5. Run these commands from the workspace root.
 The CLI and MCP server own their source in `apps/cli/src` and `apps/mcp/src`.
 Both clients build with the private verification sources in
-`packages/verification/src`; that workspace package is not published.
+`packages/verification/src`.
+The release workflow does not publish that workspace package.
 The runtime builds separately from `packages/runtime/src`.
 The root manifest packages only the command forwarders to the scoped clients.
 
@@ -146,6 +147,25 @@ bun scripts/pack-main.ts /tmp/lean-plugin-mcp.tgz /tmp/lean-plugin-cli.tgz /tmp/
    before publishing or promoting the integrated package. An unchanged dependency
    must match the tested archive and carry provenance from its earlier release.
    npm makes each version and tag update visible separately.
+
+## Refresh the Glama listing
+
+The npm workflow does not publish a
+[Glama release](https://glama.ai/blog/2026-03-15-how-to-make-a-release).
+Sign in as the repository owner on the
+[listing admin page](https://glama.ai/mcp/servers/ririnto/lean-plugin/admin).
+
+1. Sync the repository and select the merged commit for the build.
+2. Use the root [Dockerfile](../Dockerfile) and its `lean-mcp` command.
+3. Remove the obsolete `LEAN_PLUGIN_TOOLCHAIN` setting and leave
+   `LEAN_PLUGIN_PROJECT` optional.
+4. Deploy a test build with no required environment variables.
+5. Confirm that discovery reports the version in `apps/mcp/package.json`,
+   the optional `project` input and the Lean skill resources.
+6. Choose **Make Release** on the successful build and publish that version.
+
+Discovery does not run Lean.
+Checks require a [mounted project and nested user namespaces](../README.md#run-the-stdio-server-in-docker).
 
 ## Recover an interrupted release
 
