@@ -61,9 +61,11 @@ await test(
       { mode: 0o755 }
     );
     const tar = execFileSync("tar", [
+      "-C",
+      "packages/runtime",
       "-cf",
       "-",
-      "packages/runtime/src/lean-version.ts"
+      "src/lean-version.ts"
     ]);
     const padded = zstdCompressSync(
       Buffer.concat([tar, Buffer.alloc(1024 * 1024)])
