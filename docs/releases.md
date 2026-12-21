@@ -113,7 +113,8 @@ or keep it until promotion. The workflow leaves pending submissions alone.
 Install Node.js 24 and Bun 1.4.5. Run these commands from the workspace root.
 The CLI and MCP server own their source in `apps/cli/src` and `apps/mcp/src`.
 Both clients build with the private verification sources in
-`packages/verification/src`; that workspace package is not published.
+`packages/verification/src`.
+The release workflow does not publish that workspace package.
 The runtime builds separately from `packages/runtime/src`.
 The root manifest packages only the command forwarders to the scoped clients.
 
