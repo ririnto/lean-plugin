@@ -4,8 +4,8 @@ import timers from "node:timers/promises";
 import cli from "../../apps/cli/package.json" with { type: "json" };
 import mcp from "../../apps/mcp/package.json" with { type: "json" };
 import plugin from "../../package.json" with { type: "json" };
+import { leanBaseVersion } from "../../packages/runtime/src/lean-version.ts";
 import { assertNewer, releaseVersion } from "../../scripts/release-version.ts";
-import { leanBaseVersion } from "../../src/lean-version.ts";
 
 const workspaceClients = [cli, mcp, plugin];
 assert.deepEqual(

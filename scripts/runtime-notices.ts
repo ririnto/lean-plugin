@@ -4,7 +4,10 @@ import path from "node:path";
 
 import { z } from "zod/v4";
 
-import { leanRelease, leanVersion } from "../src/lean-version.ts";
+import {
+  leanRelease,
+  leanVersion
+} from "../packages/runtime/src/lean-version.ts";
 
 const source = async (file: string) => {
   const response = await fetch(`https://raw.githubusercontent.com/${file}`, {

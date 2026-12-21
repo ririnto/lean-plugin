@@ -1,0 +1,5 @@
+{
+  "name": "@lean-plugin/verification",
+  "private": true,
+  "type": "module"
+}

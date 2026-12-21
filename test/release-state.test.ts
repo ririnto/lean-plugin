@@ -12,8 +12,8 @@ import {
   waitFor
 } from "../.github/scripts/release-state.ts";
 import packageInfo from "../apps/mcp/package.json" with { type: "json" };
+import { leanBaseVersion } from "../packages/runtime/src/lean-version.ts";
 import { releaseVersion } from "../scripts/release-version.ts";
-import { leanBaseVersion } from "../src/lean-version.ts";
 
 const name = "@lean-plugin/mcp";
 const tag = "2026.12.14-10";

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import cli from "../apps/cli/package.json" with { type: "json" };
 import mcp from "../apps/mcp/package.json" with { type: "json" };
 import plugin from "../package.json" with { type: "json" };
-import { leanBaseVersion } from "../src/lean-version.ts";
+import { leanBaseVersion } from "../packages/runtime/src/lean-version.ts";
 
 const preview = (tag: string, previous = "") =>
   execFileSync(

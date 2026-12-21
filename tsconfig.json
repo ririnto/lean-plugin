@@ -4,10 +4,10 @@
     "lib": ["ES2024", "ESNext.Array"],
     "noEmit": true,
     "paths": {
-      "@lean-plugin/runtime": ["./src/runtime.ts"],
-      "lean-plugin-runtime": ["./src/runtime.ts"],
-      "@lean-plugin/cli/command": ["./src/cli.ts"],
-      "@lean-plugin/mcp/stdio": ["./src/server.ts"]
+      "@lean-plugin/runtime": ["./packages/runtime/src/runtime.ts"],
+      "lean-plugin-runtime": ["./packages/runtime/src/runtime.ts"],
+      "@lean-plugin/cli/command": ["./apps/cli/src/cli.ts"],
+      "@lean-plugin/mcp/stdio": ["./apps/mcp/src/server.ts"]
     },
     "rewriteRelativeImportExtensions": true,
     "module": "NodeNext",

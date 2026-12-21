@@ -10,7 +10,7 @@ import { json } from "node:stream/consumers";
 import type { CustomPromisify } from "node:util";
 import { promisify } from "node:util";
 
-import { leanBaseVersion } from "../../src/lean-version.ts";
+import { leanBaseVersion } from "../../packages/runtime/src/lean-version.ts";
 import { checkPayloadSize, requestLimit } from "./npm-payload.ts";
 import { record } from "./release-state.ts";
 

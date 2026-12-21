@@ -111,8 +111,11 @@ or keep it until promotion. The workflow leaves pending submissions alone.
 ## Pack the clients locally
 
 Install Node.js 24 and Bun 1.4.5. Run these commands from the workspace root.
-The pack command builds the shared sources. Bun packs each workspace project.
-The manifests in the root, `apps/cli`, and `apps/mcp` define the three packages.
+The CLI and MCP server own their source in `apps/cli/src` and `apps/mcp/src`.
+Both clients build with the private verification sources in
+`packages/verification/src`; that workspace package is not published.
+The runtime builds separately from `packages/runtime/src`.
+The root manifest packages only the command forwarders to the scoped clients.
 
 ```sh
 bun install --frozen-lockfile

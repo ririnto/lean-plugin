@@ -6,12 +6,12 @@ import path from "node:path";
 import type { CustomPromisify } from "node:util";
 import { promisify } from "node:util";
 
-import { packMain } from "../../scripts/pack-main.ts";
 import {
   commonPackages,
   runtimeAlias,
   runtimePackage
-} from "../../src/lean-version.ts";
+} from "../../packages/runtime/src/lean-version.ts";
+import { packMain } from "../../scripts/pack-main.ts";
 
 const command: CustomPromisify<typeof execFile.__promisify__> = execFile;
 export const runCommand = promisify(command);

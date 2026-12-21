@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { runPhase } from "../src/lean-process.ts";
-import { createOutputCapture } from "../src/verification-output.ts";
+import { runPhase } from "../packages/verification/src/lean-process.ts";
+import { createOutputCapture } from "../packages/verification/src/verification-output.ts";
 
 const longLog = "x".repeat(1_048_699);
 const truncationNotice = "[output truncated]";

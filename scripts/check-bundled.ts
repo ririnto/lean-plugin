@@ -23,7 +23,7 @@ import {
   nativeFiles,
   runtimeDependencies,
   runtimeVersion
-} from "../src/lean-version.ts";
+} from "../packages/runtime/src/lean-version.ts";
 import { checkTool, withInstalledClient } from "../test/support/mcp.ts";
 import { checkModernStdio } from "../test/support/modern-stdio.ts";
 import {

@@ -29,7 +29,7 @@ import {
   runtimePackage,
   runtimeParts,
   runtimeVersion
-} from "../src/lean-version.ts";
+} from "../packages/runtime/src/lean-version.ts";
 import { withInstalledClient } from "../test/support/mcp.ts";
 
 export const [manager, mcpArchive, cliArchive, pluginArchive, ...runtimes] =

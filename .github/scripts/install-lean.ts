@@ -10,7 +10,10 @@ import { createZstdDecompress } from "node:zlib";
 
 import { z } from "zod/v4";
 
-import { hostPlatform, leanRelease } from "../../src/lean-version.ts";
+import {
+  hostPlatform,
+  leanRelease
+} from "../../packages/runtime/src/lean-version.ts";
 
 assert.ok(hostPlatform && process.env.RUNNER_TEMP !== undefined);
 const { repository, tag } = leanRelease;
