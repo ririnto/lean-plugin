@@ -199,7 +199,7 @@ await test(
         assert.equal(await trace.getAttribute("data-cancelled"), null);
         assert.equal(await trace.getAttribute("data-calls"), "1");
         await page.reload();
-        await waitForStatus("Ready. Select Check to start.");
+        await waitForStatus("Ready. Select Verify to run lean_verify.");
         assert.ok(await stop.isHidden());
         await verify.click();
         await host.waitForToolCall();

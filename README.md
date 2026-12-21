@@ -295,7 +295,7 @@ The MCP Apps host must support thread entrypoints.
 Its initialization response must include the `serverTools` capability.
 Enter an approved absolute server path in **Project path (optional)**.
 The host can prefill it via `ui/notifications/tool-input` or
-`ui/notifications/tool-result`. Review the full path, then select **Check**
+`ui/notifications/tool-result`. Review the full path, then select **Verify**
 to run `lean_verify`. Typing a path does not grant permission or start a check.
 The [project selection rules](#select-a-project-for-one-call) still apply.
 
@@ -314,7 +314,7 @@ Reopen the report to run verification again.
 From the repository root, install dependencies with `bun install --frozen-lockfile`.
 Run `bun run check` for Markdownlint, TypeScript,
 Ultracite, and tests. The tests run in temporary Lake workspaces.
-To check your own package, use [`lean_verify`](#tools).
+To verify your own package, use [`lean_verify`](#tools).
 
 The source test suite uses an explicit toolchain for reproducible checks.
 Proof tests skip if `LEAN_SYSROOT` is unset or Linux cannot start Bubblewrap.

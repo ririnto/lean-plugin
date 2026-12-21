@@ -94,7 +94,7 @@
       <p id="status" role="status" tabindex="-1">
         Waiting for the MCP Apps host…
       </p>
-      <button id="verify" type="button" disabled>Check</button>
+      <button id="verify" type="button" disabled>Verify</button>
       <button id="stop" type="button" hidden>Stop waiting</button>
       <pre id="output" hidden></pre>
     </main>
@@ -463,7 +463,7 @@
             }
             field.disabled = false;
             button.disabled = false;
-            show("Ready. Select Check to start.");
+            show("Ready. Select Verify to run lean_verify.");
           } catch (error) {
             if (connection !== "closed") {
               show(

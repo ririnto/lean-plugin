@@ -136,7 +136,7 @@ export const registerLeanTools = (server: McpServer, check: Check) => {
     {
       title: "Lean verification",
       description:
-        "Open the verification report in a thread-capable MCP Apps host. This only prefills the project. Select Check to start, or call lean_verify directly for results.",
+        "Open the verification report in a thread-capable MCP Apps host. This only prefills the project. Select Verify in the report or call lean_verify directly for results.",
       annotations: { readOnlyHint: true, openWorldHint: false },
       inputSchema: z.strictObject({ project: projectInput }),
       outputSchema: z.object({
@@ -166,7 +166,7 @@ export const registerLeanTools = (server: McpServer, check: Check) => {
         content: [
           {
             type: "text",
-            text: "Lean verification report opened. Select Check to start the sandboxed run."
+            text: "Lean verification report opened. Select Verify to run lean_verify in the sandbox."
           }
         ],
         structuredContent: project === undefined ? {} : { project }
@@ -176,10 +176,10 @@ export const registerLeanTools = (server: McpServer, check: Check) => {
   server.registerTool(
     "lean_verify",
     {
-      title: "Check Lean package proofs",
+      title: "Verify the Lean package",
       annotations: checkAnnotations,
       description:
-        "Check proofs in the Lake package's default targets by kernel replay and standard-axiom checks. For one file while editing, use lean_diagnostics. Lake builds and runs project code offline in a disposable sandboxed copy. Returns status and output, not build artifacts. Set the client timeout above the lake check limit (240 seconds by default, 240–600 via LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS at startup) plus 25 seconds for probes. Allow extra time for first-use module extraction and workspace copying.",
+        "Verify proofs in the Lake package's default targets by kernel replay and standard-axiom checks. For one file while editing, use lean_diagnostics. Lake builds and runs project code offline in a disposable sandboxed copy. Returns status and output, not build artifacts. Set the client timeout above the lake check limit (240 seconds by default, 240–600 via LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS at startup) plus 25 seconds for probes. Allow extra time for first-use module extraction and workspace copying.",
       inputSchema: z.strictObject({ project: projectInput }),
       outputSchema: resultSchema
     },
