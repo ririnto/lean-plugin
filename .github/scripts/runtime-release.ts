@@ -626,19 +626,16 @@ export const runtimeState = (
           ...(exists && { [tag]: runtimeVersion })
         });
       }
-      continue;
+    } else if (previous !== preview) {
+      assert.match(
+        previous,
+        /^\d+\.\d+\.\d+-(?:nightly-\d{4}-\d{2}-\d{2}|rc\d+)(?:\.\d+)?$/u
+      );
+      assert.ok(
+        previous.localeCompare(runtimeVersion, "en", { numeric: true }) <= 0,
+        `Refusing to roll back ${name}`
+      );
     }
-    if (previous === preview) {
-      continue;
-    }
-    assert.match(
-      previous,
-      /^\d+\.\d+\.\d+-(?:nightly-\d{4}-\d{2}-\d{2}|rc\d+)(?:\.\d+)?$/u
-    );
-    assert.ok(
-      previous.localeCompare(runtimeVersion, "en", { numeric: true }) <= 0,
-      `Refusing to roll back ${name}`
-    );
   }
   if (tags.latest === undefined) {
     assert.deepEqual(Object.keys(tags), [tag]);
