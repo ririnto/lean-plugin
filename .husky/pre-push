@@ -1,1 +1,1 @@
-bun run check
+exec run-p --npm-path bun check:markdownlint-cli2 check:typecheck check:ultracite
