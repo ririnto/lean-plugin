@@ -73,22 +73,23 @@ jobs:
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
       - run: bun install --frozen-lockfile
       - uses: pnpm/action-setup@v6
-        if: env.MODE != 'docs' && env.MODE != 'validation'
+        if: env.MODE != 'docs' && env.MODE != 'validation' && env.MODE != 'docs-validation'
         with:
           version: "12.26.0"
           cache: false
+      - name: Check Markdown
+        if: env.MODE == 'docs' || env.MODE == 'validation' || env.MODE == 'docs-validation'
+        run: bun run check:markdownlint-cli2
       - name: Check documentation and installed resources
-        if: env.MODE == 'docs'
-        run: |-
-          bun run check:markdownlint-cli2
-          node --test test/installed-command.test.ts
+        if: env.MODE == 'docs' || env.MODE == 'docs-validation'
+        run: node --test test/installed-command.test.ts
       - name: Check contributor files
-        if: env.MODE == 'validation'
+        if: env.MODE == 'validation' || env.MODE == 'docs-validation'
         run: |-
-          bun run --parallel check:markdownlint-cli2 check:typecheck check:ultracite
+          bun run --parallel check:typecheck check:ultracite
           node --test test/check-scope.test.ts
       - name: Install Bubblewrap
-        if: env.MODE != 'docs' && env.MODE != 'validation' && runner.os == 'Linux'
+        if: env.MODE != 'docs' && env.MODE != 'validation' && env.MODE != 'docs-validation' && runner.os == 'Linux'
         run: |-
           sudo apt-get update
           sudo apt-get install --yes bubblewrap
@@ -103,16 +104,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/runtime-release.ts verify
       - name: Pack the npm distribution
-        if: env.MODE != 'docs' && env.MODE != 'validation'
+        if: env.MODE != 'docs' && env.MODE != 'validation' && env.MODE != 'docs-validation'
         run: bun scripts/pack-main.ts "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz" "$RUNNER_TEMP/lean-plugin.tgz"
       - name: Pack the platform runtime and shared Lean modules
         if: env.MODE == 'runtime'
         run: bun scripts/pack-runtime.ts "$RUNNER_TEMP/lean" "$RUNNER_TEMP/runtime"
       - name: Check client tarballs and request sizes
-        if: env.MODE != 'docs' && env.MODE != 'validation'
+        if: env.MODE != 'docs' && env.MODE != 'validation' && env.MODE != 'docs-validation'
         run: node .github/scripts/npm-payload.ts "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz" "$RUNNER_TEMP/lean-plugin.tgz"
       - name: Reinstall offline and verify standalone, CLI and MCP consumers
-        if: env.MODE != 'docs' && env.MODE != 'validation'
+        if: env.MODE != 'docs' && env.MODE != 'validation' && env.MODE != 'docs-validation'
         env:
           CHECK_SOURCE: ${{ github.job == 'linux-proof' || github.job == 'macos-proof' }}
         run: |-
@@ -123,7 +124,7 @@ jobs:
           node scripts/check-bundled.ts npm "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz" "$RUNNER_TEMP/lean-plugin.tgz" "$@"
           node scripts/check-bundled.ts pnpm "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz" "$RUNNER_TEMP/lean-plugin.tgz" "$@"
       - name: Check the exact distribution and skill resources
-        if: env.MODE != 'docs' && env.MODE != 'validation' && github.job == 'linux-proof'
+        if: env.MODE != 'docs' && env.MODE != 'validation' && env.MODE != 'docs-validation' && github.job == 'linux-proof'
         env:
           LEAN_PLUGIN_TEST_ARCHIVE: ${{ runner.temp }}/lean-plugin-mcp.tgz
         run: |-
@@ -132,7 +133,7 @@ jobs:
           fi
           node --test test/installed-command.test.ts
       - uses: actions/upload-artifact@v7
-        if: env.MODE != 'docs' && env.MODE != 'validation' && github.job == 'linux-proof'
+        if: env.MODE != 'docs' && env.MODE != 'validation' && env.MODE != 'docs-validation' && github.job == 'linux-proof'
         with:
           name: lean-plugin-clients
           path: |
@@ -164,7 +165,8 @@ jobs:
 
   macos-proof:
     needs: scope
-    if: needs.scope.outputs.mode != 'docs' && needs.scope.outputs.mode != 'validation'
+    if: >-
+      needs.scope.outputs.mode != 'docs' && needs.scope.outputs.mode != 'validation' && needs.scope.outputs.mode != 'docs-validation'
     runs-on: macos-15
     timeout-minutes: 60
     env:

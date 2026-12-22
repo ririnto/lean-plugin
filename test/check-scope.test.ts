@@ -17,10 +17,6 @@ await test("only runtime inputs require all native platform builds", () => {
   assert.equal(checkScope(["apps/mcp/src/server.ts", "README.md"]), "server");
   assert.equal(checkScope(["assets/verification.html"]), "server");
   assert.equal(
-    checkScope(["package.json", "apps/mcp/src/mcp-tools.ts"]),
-    "server"
-  );
-  assert.equal(
     checkScope(["lean-toolchain", "apps/mcp/src/server.ts"]),
     "runtime"
   );
@@ -41,6 +37,19 @@ await test("only runtime inputs require all native platform builds", () => {
 });
 
 await test("limits contributor validation to known files", () => {
+  assert.equal(checkScope(["README.md", ".husky/pre-push"]), "docs-validation");
+  for (const file of [
+    "bun.lock",
+    "lean-toolchain",
+    "package.json",
+    "tsconfig.json"
+  ]) {
+    assert.equal(
+      checkScope(["README.md", ".husky/pre-push", file]),
+      "runtime",
+      file
+    );
+  }
   assert.equal(
     checkScope([
       ".husky/pre-commit",
@@ -53,16 +62,12 @@ await test("limits contributor validation to known files", () => {
     "validation"
   );
   for (const file of [
-    "README.md",
     ".github/scripts/check-scope.ts",
     ".github/workflows/check.yaml",
-    "bun.lock",
-    "package.json",
     "scripts/pack-main.ts"
   ]) {
     assert.equal(checkScope([".husky/pre-push", file]), "server", file);
   }
-  assert.equal(checkScope([".husky/pre-push", "lean-toolchain"]), "runtime");
 });
 
 await test("selects from Git changes and uses runtime proofs when the base cannot be compared", async () => {
@@ -124,9 +129,11 @@ await test("selects from Git changes and uses runtime proofs when the base canno
   );
   const validation = commit("Add contributor configuration");
   assert.equal(mode(docs, "push"), "mode=validation");
+  assert.equal(mode(initial), "mode=docs-validation");
   git("mv", "lean-toolchain", "toolchain.md");
   const renamed = commit("Rename a runtime input to a document");
   assert.equal(mode(validation), "mode=runtime");
+  assert.equal(mode(initial), "mode=runtime");
   git("rm", "--quiet", "scripts/build.ts");
   commit("Delete a runtime build input");
   assert.equal(mode(renamed, "push"), "mode=runtime");
@@ -162,15 +169,15 @@ await test("uses upstream runtime proofs only before any pinned packages are pub
     /503/u
   );
   await Promise.all(
-    (["docs", "validation", "runtime", "release"] as const).map(
-      async (mode) => {
-        assert.equal(
-          await resolveCheckMode(mode, () => {
-            assert.fail("An explicit mode should not query the registry");
-          }),
-          mode
-        );
-      }
-    )
+    (
+      ["docs", "validation", "docs-validation", "runtime", "release"] as const
+    ).map(async (mode) => {
+      assert.equal(
+        await resolveCheckMode(mode, () => {
+          assert.fail("An explicit mode should not query the registry");
+        }),
+        mode
+      );
+    })
   );
 });

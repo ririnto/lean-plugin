@@ -8,7 +8,13 @@ import {
 } from "../../packages/runtime/src/lean-version.ts";
 import { get, registry } from "./release-state.ts";
 
-type CheckMode = "docs" | "validation" | "server" | "runtime" | "release";
+type CheckMode =
+  | "docs"
+  | "validation"
+  | "docs-validation"
+  | "server"
+  | "runtime"
+  | "release";
 
 const contributorFiles = new Set([
   ".husky/pre-commit",
@@ -18,19 +24,25 @@ const contributorFiles = new Set([
   "oxlint.config.ts",
   "test/check-scope.test.ts"
 ]);
+const isDocumentation = (file: string) => file.endsWith(".md");
 
 export const checkScope = (files: readonly string[]) => {
   if (files.length === 0) {
     return "server";
   }
-  if (files.every((file) => file.endsWith(".md"))) {
+  if (files.every(isDocumentation)) {
     return "docs";
   }
-  if (files.every((file) => contributorFiles.has(file))) {
-    return "validation";
+  if (
+    files.every((file) => isDocumentation(file) || contributorFiles.has(file))
+  ) {
+    return files.some(isDocumentation) ? "docs-validation" : "validation";
   }
   const inputs = new Set([
+    "bun.lock",
     "lean-toolchain",
+    "package.json",
+    "tsconfig.json",
     "scripts/build.ts",
     "scripts/stage-workspace.ts",
     "scripts/pack-runtime-package.ts",
