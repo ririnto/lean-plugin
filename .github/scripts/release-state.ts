@@ -212,32 +212,26 @@ export const checkRegistry = (
     if (prior === "0.0.0-stage") {
       assert.partialDeepStrictEqual(info, { stub: true });
       assert.ok(!Object.values(tags).includes(prior));
-      continue;
-    }
-    if (prior === previewVersion) {
-      continue;
-    }
-    if (prior === version) {
-      continue;
-    }
-    const match =
-      /^(?<base>(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))-(?<date>\d+\.\d+\.\d+)\.(?<sequence>\d+)$/u.exec(
-        prior
-      );
-    assert.ok(match?.groups, `Unknown npm version ${prior}`);
-    const { base, date, sequence } = match.groups;
-    if (prior === lean) {
-      assert.equal(base, leanBaseVersion);
-    } else {
-      const parts = leanBaseVersion.split(".").map(BigInt);
-      for (const [index, part] of base.split(".").map(BigInt).entries()) {
-        assert.ok(part <= parts[index], "Refusing a Lean version rollback");
-        if (part < parts[index]) {
-          break;
+    } else if (prior !== previewVersion && prior !== version) {
+      const match =
+        /^(?<base>(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))-(?<date>\d+\.\d+\.\d+)\.(?<sequence>\d+)$/u.exec(
+          prior
+        );
+      assert.ok(match?.groups, `Unknown npm version ${prior}`);
+      const { base, date, sequence } = match.groups;
+      if (prior === lean) {
+        assert.equal(base, leanBaseVersion);
+      } else {
+        const parts = leanBaseVersion.split(".").map(BigInt);
+        for (const [index, part] of base.split(".").map(BigInt).entries()) {
+          assert.ok(part <= parts[index], "Refusing a Lean version rollback");
+          if (part < parts[index]) {
+            break;
+          }
         }
       }
+      assertNewer(tag, `${date}-${sequence}`);
     }
-    assertNewer(tag, `${date}-${sequence}`);
   }
   return tags;
 };
@@ -256,28 +250,27 @@ export const submissionAttempt = (
   for (let attempt = 1; attempt < current; attempt += 1) {
     const prior = jobs.filter((job) => job.run_attempt === attempt);
     assert.equal(prior.length, 1, "Missing or duplicate publish job");
-    if (prior[0].conclusion === "skipped") {
-      continue;
-    }
-    assert.ok(
-      ["success", "failure", "cancelled", "timed_out"].some(
-        (value) => value === prior[0].conclusion
-      ),
-      "Unknown publish job result"
-    );
-    const step = records(prior[0].steps).filter(
-      (entry) => entry.name === stepName
-    );
-    assert.equal(step.length, 1, "Unknown submission state");
-    if (step[0].conclusion !== "skipped") {
+    if (prior[0].conclusion !== "skipped") {
       assert.ok(
-        ["success", "failure", "cancelled"].some(
-          (value) => value === step[0].conclusion
+        ["success", "failure", "cancelled", "timed_out"].some(
+          (value) => value === prior[0].conclusion
         ),
-        "Unknown submission result"
+        "Unknown publish job result"
       );
-      assert.equal(submitted, undefined, "Multiple submission attempts");
-      submitted = attempt;
+      const step = records(prior[0].steps).filter(
+        (entry) => entry.name === stepName
+      );
+      assert.equal(step.length, 1, "Unknown submission state");
+      if (step[0].conclusion !== "skipped") {
+        assert.ok(
+          ["success", "failure", "cancelled"].some(
+            (value) => value === step[0].conclusion
+          ),
+          "Unknown submission result"
+        );
+        assert.equal(submitted, undefined, "Multiple submission attempts");
+        submitted = attempt;
+      }
     }
   }
   return submitted ?? current;
