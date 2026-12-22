@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 
 import {
   commonPackages,
@@ -8,11 +8,26 @@ import {
 } from "../../packages/runtime/src/lean-version.ts";
 import { get, registry } from "./release-state.ts";
 
-type CheckMode = "docs" | "server" | "runtime" | "release";
+type CheckMode = "docs" | "validation" | "server" | "runtime" | "release";
+
+const contributorFiles = new Set([
+  ".husky/pre-commit",
+  ".husky/pre-push",
+  ".markdownlint-cli2.jsonc",
+  "oxfmt.config.ts",
+  "oxlint.config.ts",
+  "test/check-scope.test.ts"
+]);
 
 export const checkScope = (files: readonly string[]) => {
-  if (files.length > 0 && files.every((file) => file.endsWith(".md"))) {
+  if (files.length === 0) {
+    return "server";
+  }
+  if (files.every((file) => file.endsWith(".md"))) {
     return "docs";
+  }
+  if (files.every((file) => contributorFiles.has(file))) {
+    return "validation";
   }
   const inputs = new Set([
     "lean-toolchain",
@@ -73,18 +88,25 @@ const scope = (): CheckMode => {
   if (GITHUB_REF?.startsWith("refs/tags/") === true) {
     return "release";
   }
-  assert.ok(BASE !== undefined && /^[a-f0-9]{40}$/u.test(BASE));
-  return checkScope(
-    execFileSync(
-      "git",
-      ["diff", "--no-renames", "--name-only", "-z", BASE, "HEAD"],
-      {
-        encoding: "utf-8"
-      }
-    )
-      .split("\0")
-      .filter(Boolean)
+  if (
+    BASE === undefined ||
+    !/^[a-f0-9]{40}$/u.test(BASE) ||
+    BASE === "0".repeat(40)
+  ) {
+    return "runtime";
+  }
+  const diff = spawnSync(
+    "git",
+    ["diff", "--no-renames", "--name-only", "-z", BASE, "HEAD", "--"],
+    { encoding: "utf-8" }
   );
+  if (diff.status !== 0) {
+    console.warn(
+      "Could not compare the base with HEAD. Running full runtime verification."
+    );
+    return "runtime";
+  }
+  return checkScope(diff.stdout.split("\0").filter(Boolean));
 };
 
 if (import.meta.main) {
