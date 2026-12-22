@@ -1,1 +1,1 @@
-bun run check
+exec bun run --parallel check:markdownlint-cli2 check:typecheck check:ultracite
