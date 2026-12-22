@@ -99,7 +99,7 @@ await test(
           name: "@lean-plugin/mcp",
           version: metadata.version
         });
-        assert.ok(client.getInstructions()?.trim());
+        assert.ok((client.getInstructions() ?? "").trim().length > 0);
         if (process.platform === "linux" || process.platform === "darwin") {
           const { tools } = await client.listTools();
           const names = new Set(tools.map(({ name }) => name));
