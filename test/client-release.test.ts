@@ -288,13 +288,13 @@ await test("runs client writes in a single Linux publisher after successful chec
     assert.ok(gate !== -1 && write > gate);
     assert.match(steps[gate].run ?? "", /require-root-dependencies/u);
     for (const client of ["cli", "mcp"]) {
-      const verify = `verify-${client}`;
+      const checkId = `check-${client}`;
       const dependency = `dependency-${client}`;
       assert.equal(
         steps[gate].env?.[`${client.toUpperCase()}_VERIFIED`],
-        `\${{ steps.${verify}.outcome == 'success' || steps.${dependency}.outcome == 'success' }}`
+        `\${{ steps.${checkId}.outcome == 'success' || steps.${dependency}.outcome == 'success' }}`
       );
-      for (const id of [verify, dependency]) {
+      for (const id of [checkId, dependency]) {
         const check = steps.findIndex((step) => step.id === id);
         assert.ok(check !== -1 && check < gate);
       }

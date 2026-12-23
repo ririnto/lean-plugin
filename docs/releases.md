@@ -76,7 +76,7 @@ attempt from that signature. Set `TARBALL` to the matching checked file,
 export INITIAL_SOURCE_SHA="$source_sha"
 export INITIAL_RUN_ID="$run_id"
 export INITIAL_ATTEMPT="$attempt"
-TARBALL="$archive" node .github/scripts/npm-release.ts verify-initial
+TARBALL="$archive" node .github/scripts/npm-release.ts check-initial
 ```
 
 The verifier compares the public bytes, package metadata, Lean tag,

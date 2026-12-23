@@ -39,7 +39,7 @@ const {
   TARBALL
 } = process.env;
 const [operation] = process.argv.slice(2);
-const initial = operation === "verify-initial";
+const initial = operation === "check-initial";
 assert.ok(TARBALL !== undefined);
 const { name, manifest } = inspectClient(TARBALL);
 const release = initial
@@ -47,7 +47,7 @@ const release = initial
   : releaseVersion(tag);
 const { toolsTag } = release;
 const version =
-  operation === "verify-dependency" ? clientVersion(name) : release.version;
+  operation === "check-dependency" ? clientVersion(name) : release.version;
 const encoded = name.replace("/", "%2f");
 const url = `${registry}/${name}`;
 const tarball = `${url}/-/${path.basename(name)}-${version}.tgz`;
@@ -123,7 +123,7 @@ const plan = async () => {
   console.log(`attempt=${attempt}`);
 };
 
-const verify = async () => {
+const check = async () => {
   const source = initial ? (process.env.INITIAL_SOURCE_SHA ?? "") : GITHUB_SHA;
   const run = initial ? (process.env.INITIAL_RUN_ID ?? "") : GITHUB_RUN_ID;
   const attempt = initial
@@ -252,7 +252,7 @@ const verify = async () => {
   console.log(`Verified ${name}@${version} ${integrity} from ${source}`);
 };
 
-const verifyDependency = async () => {
+const checkDependency = async () => {
   assert.ok(scopedClients.some((client) => client === name));
   const priorTag = version
     .slice(leanBaseVersion.length + 1)
@@ -390,8 +390,8 @@ const confirmAlias = async (alias: string, tags: Record<string, unknown>) => {
 };
 
 switch (operation) {
-  case "verify-dependency": {
-    await verifyDependency();
+  case "check-dependency": {
+    await checkDependency();
     break;
   }
   case "require-root-dependencies": {
@@ -409,9 +409,9 @@ switch (operation) {
     );
     break;
   }
-  case "verify-initial":
-  case "verify": {
-    await verify();
+  case "check-initial":
+  case "check": {
+    await check();
     break;
   }
   case "promote": {

@@ -322,7 +322,7 @@ const signedRuntime = async (target: RuntimePackage, expected?: string) => {
     checked,
     expected === undefined ? undefined : start
   );
-  await verifyInstalled(auditDirectory.path, [target], { [name]: checked });
+  await checkInstalled(auditDirectory.path, [target], { [name]: checked });
   console.log(`Verified ${name}@${runtimeVersion} ${checked}`);
   return checked;
 };
@@ -349,7 +349,7 @@ const checkRuntimeSource = (statement: Record<string, unknown>) => {
   });
 };
 
-const verifyInstalled = async (
+const checkInstalled = async (
   cwd: string,
   targets: readonly RuntimePackage[],
   checked: Record<string, unknown>,
@@ -394,12 +394,12 @@ const verifyInstalled = async (
   }
 };
 
-export const verifyInstalledRuntime = async (
+export const checkInstalledRuntime = async (
   cwd: string,
   platform: (typeof leanPlatforms)[number],
   integrities: string
 ) => {
-  await verifyInstalled(
+  await checkInstalled(
     cwd,
     [...commonPackages, platform],
     record(JSON.parse(integrities)),
@@ -892,7 +892,7 @@ if (import.meta.main) {
       await publish();
       break;
     }
-    case "verify": {
+    case "check": {
       assert.ok(hostPlatform);
       assert.equal(hostPlatform.platform, process.env.PLATFORM);
       const verified: Record<string, string> = {};
@@ -913,7 +913,7 @@ if (import.meta.main) {
       break;
     }
     default: {
-      throw new Error("Expected source, prepare, publish, or verify");
+      throw new Error("Expected source, prepare, publish, or check");
     }
   }
 }

@@ -362,18 +362,18 @@ jobs:
             [.[].workflow_runs[] | select(.display_title == $title) | .id | tostring] == [$id]
           ' "$RUNNER_TEMP/runs.json"
           jq -es 'map(select(has("jobs"))) | select(length > 0)' "$RUNNER_TEMP/builds.json" > "$RUNNER_TEMP/jobs.json"
-      - name: Verify the unchanged public CLI dependency
+      - name: Check the unchanged public CLI dependency
         id: dependency-cli
         if: needs.release.outputs.plugin == 'true' && needs.release.outputs.cli != 'true'
         env:
           TARBALL: lean-plugin-cli.tgz
-        run: node .github/scripts/npm-release.ts verify-dependency
-      - name: Verify the unchanged public MCP dependency
+        run: node .github/scripts/npm-release.ts check-dependency
+      - name: Check the unchanged public MCP dependency
         id: dependency-mcp
         if: needs.release.outputs.plugin == 'true' && needs.release.outputs.mcp != 'true'
         env:
           TARBALL: lean-plugin-mcp.tgz
-        run: node .github/scripts/npm-release.ts verify-dependency
+        run: node .github/scripts/npm-release.ts check-dependency
       - name: Check the tested CLI archive and registry
         id: plan-cli
         if: needs.release.outputs.cli == 'true'
@@ -407,14 +407,14 @@ jobs:
         run: |-
           npm publish ./lean-plugin-cli.tgz --tag "$LEAN_TAG" --access public \
             --provenance --ignore-scripts --fetch-retries=0 --registry=https://registry.npmjs.org
-      - name: Verify public CLI bytes, package metadata and provenance
-        id: verify-cli
+      - name: Check public CLI bytes, package metadata and provenance
+        id: check-cli
         if: needs.release.outputs.cli == 'true'
         env:
           TARBALL: lean-plugin-cli.tgz
           PREVIOUS_TAGS: ${{ steps.plan-cli.outputs.previous }}
           SUBMIT_ATTEMPT: ${{ steps.plan-cli.outputs.attempt }}
-        run: node .github/scripts/npm-release.ts verify
+        run: node .github/scripts/npm-release.ts check
       - name: Recheck the MCP version before publishing
         if: needs.release.outputs.mcp == 'true' && steps.plan-mcp.outputs.attempt == github.run_attempt
         env:
@@ -427,27 +427,27 @@ jobs:
         run: |-
           npm publish ./lean-plugin-mcp.tgz --tag "$LEAN_TAG" --access public \
             --provenance --ignore-scripts --fetch-retries=0 --registry=https://registry.npmjs.org
-      - name: Verify public MCP bytes, package metadata and provenance
-        id: verify-mcp
+      - name: Check public MCP bytes, package metadata and provenance
+        id: check-mcp
         if: needs.release.outputs.mcp == 'true'
         env:
           TARBALL: lean-plugin-mcp.tgz
           PREVIOUS_TAGS: ${{ steps.plan-mcp.outputs.previous }}
           SUBMIT_ATTEMPT: ${{ steps.plan-mcp.outputs.attempt }}
-        run: node .github/scripts/npm-release.ts verify
+        run: node .github/scripts/npm-release.ts check
       - *check-refs
       - name: Confirm the Lean tag and promote CLI to latest
-        if: needs.release.outputs.cli == 'true' && steps.verify-cli.outcome == 'success'
+        if: needs.release.outputs.cli == 'true' && steps.check-cli.outcome == 'success'
         env:
           TARBALL: lean-plugin-cli.tgz
-          VERIFIED_TAGS: ${{ steps.verify-cli.outputs.tags }}
+          VERIFIED_TAGS: ${{ steps.check-cli.outputs.tags }}
         run: node .github/scripts/npm-release.ts promote
       - *check-refs
       - name: Confirm the Lean tag and promote MCP to latest
-        if: needs.release.outputs.mcp == 'true' && steps.verify-mcp.outcome == 'success'
+        if: needs.release.outputs.mcp == 'true' && steps.check-mcp.outcome == 'success'
         env:
           TARBALL: lean-plugin-mcp.tgz
-          VERIFIED_TAGS: ${{ steps.verify-mcp.outputs.tags }}
+          VERIFIED_TAGS: ${{ steps.check-mcp.outputs.tags }}
         run: node .github/scripts/npm-release.ts promote
       - name: Recheck the integrated version before publishing
         if: needs.release.outputs.plugin == 'true' && steps.plan-root.outputs.attempt == github.run_attempt
@@ -461,31 +461,31 @@ jobs:
         if: needs.release.outputs.plugin == 'true'
         env: &root-dependencies
           TARBALL: lean-plugin.tgz
-          CLI_VERIFIED: ${{ steps.verify-cli.outcome == 'success' || steps.dependency-cli.outcome == 'success' }}
-          MCP_VERIFIED: ${{ steps.verify-mcp.outcome == 'success' || steps.dependency-mcp.outcome == 'success' }}
+          CLI_VERIFIED: ${{ steps.check-cli.outcome == 'success' || steps.dependency-cli.outcome == 'success' }}
+          MCP_VERIFIED: ${{ steps.check-mcp.outcome == 'success' || steps.dependency-mcp.outcome == 'success' }}
         run: node .github/scripts/npm-release.ts require-root-dependencies
       - name: ${{ env.ROOT_STEP }}
         if: needs.release.outputs.plugin == 'true' && steps.root-ready.outcome == 'success' && steps.plan-root.outputs.attempt == github.run_attempt
         run: |-
           npm publish ./lean-plugin.tgz --tag "$LEAN_TAG" --access public \
             --provenance --ignore-scripts --fetch-retries=0 --registry=https://registry.npmjs.org
-      - name: Verify public integrated package bytes, metadata and provenance
-        id: verify-root
+      - name: Check public integrated package bytes, metadata and provenance
+        id: check-root
         if: needs.release.outputs.plugin == 'true' && steps.root-ready.outcome == 'success'
         env:
           TARBALL: lean-plugin.tgz
           PREVIOUS_TAGS: ${{ steps.plan-root.outputs.previous }}
           SUBMIT_ATTEMPT: ${{ steps.plan-root.outputs.attempt }}
-        run: node .github/scripts/npm-release.ts verify
+        run: node .github/scripts/npm-release.ts check
       - *check-refs
       - name: Require verified scoped dependencies before root promotion
         id: root-promotable
-        if: needs.release.outputs.plugin == 'true' && steps.verify-root.outcome == 'success'
+        if: needs.release.outputs.plugin == 'true' && steps.check-root.outcome == 'success'
         env: *root-dependencies
         run: node .github/scripts/npm-release.ts require-root-dependencies
       - name: Confirm the Lean tag and promote the integrated package to latest
         if: needs.release.outputs.plugin == 'true' && steps.root-promotable.outcome == 'success'
         env:
           TARBALL: lean-plugin.tgz
-          VERIFIED_TAGS: ${{ steps.verify-root.outputs.tags }}
+          VERIFIED_TAGS: ${{ steps.check-root.outputs.tags }}
         run: node .github/scripts/npm-release.ts promote
