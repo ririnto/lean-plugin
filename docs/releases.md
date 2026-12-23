@@ -110,7 +110,7 @@ or keep it until promotion. The workflow leaves pending submissions alone.
 
 ## Pack the clients locally
 
-Install Node.js 24 and Bun 1.4.5. Run these commands from the workspace root.
+Install Node.js 24 and Bun 1.5.0. Run these commands from the workspace root.
 The CLI and MCP server own their source in `apps/cli/src` and `apps/mcp/src`.
 Both clients build with the private verification sources in
 `packages/verification/src`.
