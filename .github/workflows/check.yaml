@@ -102,7 +102,7 @@ jobs:
         if: env.MODE == 'server' || env.MODE == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node .github/scripts/runtime-release.ts verify
+        run: node .github/scripts/runtime-release.ts check
       - name: Pack the npm distribution
         if: env.MODE != 'docs' && env.MODE != 'validation' && env.MODE != 'docs-validation'
         run: bun scripts/pack-main.ts "$RUNNER_TEMP/lean-plugin-mcp.tgz" "$RUNNER_TEMP/lean-plugin-cli.tgz" "$RUNNER_TEMP/lean-plugin.tgz"

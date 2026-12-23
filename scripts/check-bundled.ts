@@ -15,7 +15,7 @@ import path from "node:path";
 
 import { z } from "zod/v4";
 
-import { verifyInstalledRuntime } from "../.github/scripts/runtime-release.ts";
+import { checkInstalledRuntime } from "../.github/scripts/runtime-release.ts";
 import metadata from "../apps/mcp/package.json" with { type: "json" };
 import {
   hostPlatform,
@@ -203,7 +203,7 @@ const project = path.join(root, "assets", "Proof α");
 await install(root, ["mcp"]);
 if (manager === "npm" && runtimes.length === 0) {
   assert.ok(process.env.RUNTIME_INTEGRITY !== undefined);
-  await verifyInstalledRuntime(
+  await checkInstalledRuntime(
     root,
     hostPlatform,
     process.env.RUNTIME_INTEGRITY
