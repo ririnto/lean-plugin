@@ -513,6 +513,28 @@ await test(
       })
     );
     await scenario(
+      "a malformed structured failure cannot fall back to passing text",
+      async (subtest) => {
+        const { host, frame, verify, waitForStatus } = await open(subtest);
+        await host.send({
+          result: {
+            ...passed.result,
+            structuredContent: { status: "failed" }
+          }
+        });
+        await waitForStatus("The verification request could not be completed.");
+        assert.ok(await verify.isEnabled());
+        await verify.click();
+        await host.waitForToolCall(2);
+        await host.send(passed);
+        await waitForStatus("Verification passed.");
+        assert.equal(
+          await frame.locator("pre").textContent(),
+          "Lake check passed."
+        );
+      }
+    );
+    await scenario(
       "a tool execution error appears as literal text",
       async (subtest) => {
         const { page, frame, host, status, verify, waitForStatus } =

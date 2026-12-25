@@ -412,10 +412,8 @@
                 : []
             ).find((item) => isRecord(item) && item.type === "text")?.text;
             const toolError = isRecord(result) && result.isError === true;
-            let report = isRecord(result)
-              ? (result.structuredContent ?? null)
-              : null;
-            if (!isReport(report) && typeof text === "string") {
+            let report = isRecord(result) ? result.structuredContent : null;
+            if (report === undefined && typeof text === "string") {
               try {
                 report = JSON.parse(text);
               } catch (error) {
