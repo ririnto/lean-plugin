@@ -114,7 +114,7 @@ type HostEvent =
         readonly structuredContent?: {
           readonly project?: string;
           readonly status: string;
-          readonly output: string;
+          readonly output?: string;
         };
       };
     }
