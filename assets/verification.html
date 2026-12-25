@@ -10,22 +10,39 @@
         color-scheme: light dark;
         background-color: Canvas;
         color: CanvasText;
+        --muted: light-dark(#46584f, #b4c4bb);
+        --surface: light-dark(#f2f6f3, #202b25);
+        --line: light-dark(#c5d2c9, #53655b);
+        --control-line: light-dark(#778d80, #90a89b);
+        --accent: light-dark(#185b47, #97e4c6);
+        --on-accent: light-dark(white, #102d23);
+        --danger: light-dark(#ac291f, #ff9c8e);
+        --space-1: 0.25rem;
+        --space-2: 0.5rem;
+        --space-3: 0.75rem;
+        --space-4: 1rem;
+        --radius: 0.5rem;
+        --target: 2.75rem;
       }
       body {
         font:
-          1rem/1.4 system-ui,
+          1rem/1.5 system-ui,
           sans-serif;
         margin: 0 auto;
         max-width: 42rem;
-        padding: 1rem;
+        padding: var(--space-4);
         overflow-wrap: anywhere;
       }
       h1 {
         font-size: 1.25rem;
+        line-height: 1.3;
         margin: 0;
       }
       p {
-        margin: 0.5rem 0 0.75rem;
+        margin: var(--space-2) 0 var(--space-3);
+      }
+      h1 + p {
+        color: var(--muted);
       }
       label {
         font-weight: 600;
@@ -34,43 +51,73 @@
         display: block;
         box-sizing: border-box;
         width: 100%;
-        min-height: 44px;
-        margin-top: 0.375rem;
-        padding: 0.5rem;
-        border: 1px solid GrayText;
-        border-radius: 0.5rem;
-        font: inherit;
+        min-height: var(--target);
+        margin-top: var(--space-1);
+        padding: var(--space-2);
+        border: 1px solid var(--control-line);
+        border-radius: var(--radius);
+        background: Canvas;
+        color: CanvasText;
+        font:
+          0.9375rem/1.5 ui-monospace,
+          monospace;
         resize: vertical;
         overflow-wrap: anywhere;
       }
       textarea[aria-invalid="true"] {
-        border-color: light-dark(#ac291f, #ff9c8e);
+        border-color: var(--danger);
       }
       button {
-        min-height: 44px;
-        padding: 0.5rem 1rem;
-        border: 1px solid GrayText;
-        border-radius: 0.5rem;
+        min-height: var(--target);
+        padding: var(--space-2) var(--space-4);
+        border: 1px solid var(--control-line);
+        border-radius: var(--radius);
+        background: Canvas;
+        color: CanvasText;
         font: inherit;
         font-weight: 600;
       }
       button:enabled {
         cursor: pointer;
-        background: light-dark(#185b47, #97e4c6);
-        color: light-dark(white, #102d23);
+      }
+      #verify:enabled {
+        background: var(--accent);
+        color: var(--on-accent);
         border-color: transparent;
       }
+      #verify:enabled:hover {
+        background: color-mix(in srgb, var(--accent) 85%, CanvasText);
+      }
+      #stop:enabled:hover {
+        background: var(--surface);
+      }
+      button:disabled {
+        opacity: 0.65;
+      }
       :focus-visible {
-        outline: 2px solid Highlight;
+        outline: 2px solid var(--accent);
         outline-offset: 2px;
       }
       #project {
         font-size: 0.9375rem;
         white-space: break-spaces;
+        color: var(--muted);
+      }
+      #status {
+        padding: var(--space-2) var(--space-3);
+        border-inline-start: 3px solid var(--control-line);
+        background: var(--surface);
       }
       pre {
         white-space: pre-wrap;
         overflow-wrap: anywhere;
+        padding: var(--space-3);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--surface);
+        font:
+          0.875rem/1.5 ui-monospace,
+          monospace;
       }
     </style>
   </head>
