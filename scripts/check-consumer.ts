@@ -358,7 +358,7 @@ export const checkCli = async () => {
     });
     assert.equal(result.status, expected, result.stderr || result.stdout);
     return z
-      .object({ status: z.string(), output: z.string() })
+      .looseObject({ status: z.string(), output: z.string() })
       .parse(JSON.parse(result.stdout));
   };
   const unknownOption = run("lean-verify", ["--projet"], 2);
@@ -400,6 +400,25 @@ export const checkCli = async () => {
     1
   );
   assert.equal(rejected.status, "failed");
+  await writeFile(
+    path.join(project, "Range.lean"),
+    '/- 😀 -/ def α : Nat := ("wrong",\n  "still wrong")\n'
+  );
+  const ranged = run(
+    "lean-diagnostics",
+    ["Range.lean", "--project", project],
+    1
+  );
+  assert.equal(ranged.status, "failed");
+  assert.partialDeepStrictEqual(ranged.diagnostics, [
+    {
+      file: "Range.lean",
+      severity: "error",
+      line: 1,
+      column: 23,
+      endPos: { line: 2, column: 16 }
+    }
+  ]);
   assert.equal(
     run("lean-verify", ["--project", "relative"], 2).status,
     "invalid_input"

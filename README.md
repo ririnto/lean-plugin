@@ -250,8 +250,9 @@ components.
 For a completed file check (`passed` or `failed`), use `diagnostics` to jump to
 messages in the requested file. Each entry has a project-relative `file`, a
 one-based `line`, a zero-based `column` in Unicode code points, a `severity`
-(`error`, `warning`, or `information`), and a `message`. Convert the column to
-your editor's position encoding before navigating.
+(`error`, `warning`, or `information`), and a `message`. When Lean reports an
+end position, `endPos` contains its `line` and `column` in the same units.
+Convert columns to your editor's position encoding before navigating.
 
 The tool returns up to 64 entries. `diagnosticsTruncated` is true if it omits
 entries, clips a message at 4,096 UTF-16 code units, or skips an oversized JSON

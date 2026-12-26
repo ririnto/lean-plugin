@@ -10,11 +10,13 @@ const severity = z.enum(["error", "warning", "information"]);
 const leanMessage = z.object({
   fileName: z.string(),
   pos: position,
+  endPos: position.nullish().catch(undefined),
   severity,
   data: z.string()
 });
 const entry = position.extend({
   file: z.string(),
+  endPos: position.optional(),
   severity,
   message: z.string()
 });
@@ -56,7 +58,7 @@ export const captureMessages = (
       write(bytes);
       return;
     }
-    const { data, pos, severity: level } = parsed;
+    const { data, pos, endPos, severity: level } = parsed;
     const prefix =
       level === "information"
         ? ""
@@ -72,6 +74,7 @@ export const captureMessages = (
     result.diagnostics.push({
       file,
       ...pos,
+      ...(endPos ? { endPos } : {}),
       severity: level,
       message: message || level
     });
