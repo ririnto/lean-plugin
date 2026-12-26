@@ -112,7 +112,7 @@ export const registerLeanTools = (server: McpServer, check: Check) => {
         diagnostics: diagnosticFields.shape.diagnostics
           .optional()
           .describe(
-            "Messages for the requested file only. Lines start at 1 and columns count Unicode code points from 0. An empty list does not imply success."
+            "Messages for the requested file only. Lines start at 1 and columns count Unicode code points from 0. An endPos is included when Lean reports one. An empty list does not imply success."
           ),
         diagnosticsTruncated: diagnosticFields.shape.diagnosticsTruncated
           .optional()

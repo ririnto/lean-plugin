@@ -66,6 +66,11 @@ These commands use the same verifier as Lean MCP. They run in a disposable
 copy of the project and require Bubblewrap on Linux or `sandbox-exec`
 on macOS. Each check writes one JSON result to standard output.
 
+`lean-diagnostics` includes the start position for each structured diagnostic.
+When Lean reports an end position, the diagnostic includes `endPos` with
+`line` and `column`. Lines start at 1 and columns count Unicode code points
+from 0.
+
 `lean-verify` excludes the default `.lake/build` directory from its
 project copy so Lake rechecks proofs that use `include_str`. The copy
 keeps prepared dependencies. Declare generated inputs with Lake's
