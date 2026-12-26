@@ -30,6 +30,7 @@ import {
   runtimeParts,
   runtimeVersion
 } from "../packages/runtime/src/lean-version.ts";
+import { eligibleRequest } from "../packages/verification/src/workspace.ts";
 import { withInstalledClient } from "../test/support/mcp.ts";
 
 export const [manager, mcpArchive, cliArchive, pluginArchive, ...runtimes] =
@@ -251,7 +252,17 @@ export const writeProof = async (project: string) => {
     "module\npublic import Std\n#eval (List.range 3).length\n"
   );
   const proof = path.join(project, "Proof.lean");
-  await writeFile(proof, "theorem one_add_one : 1 + 1 = 2 := rfl\n");
+  const parts = ["lib", ".", "..", "..."];
+  const requests = [
+    "Main.lean",
+    "/Main.lean",
+    ...parts.flatMap((a) => parts.map((b) => `${a}/${b}/Main.lean`))
+  ];
+  await writeFile(
+    path.join(project, "accepted.txt"),
+    requests.filter(eligibleRequest).join("\n")
+  );
+  await cp(new URL("../examples/Paths.lean", import.meta.url), proof);
   return proof;
 };
 
@@ -350,19 +361,6 @@ export const checkCli = async () => {
       .object({ status: z.string(), output: z.string() })
       .parse(JSON.parse(result.stdout));
   };
-  const accepted = run("lean-verify", ["--project", project], 0);
-  assert.match(accepted.output, /Lean default kernel accepts/u);
-  await writeFile(proof, "theorem broken : 1 + 1 = 3 := rfl\n");
-  const rejected = run(
-    "lean-diagnostics",
-    ["Proof.lean", "--project", project],
-    1
-  );
-  assert.equal(rejected.status, "failed");
-  assert.equal(
-    run("lean-verify", ["--project", "relative"], 2).status,
-    "invalid_input"
-  );
   const env = {
     HOME: home,
     PATH: `${path.dirname(process.execPath)}:${bin}:/usr/bin:/bin`,
@@ -383,6 +381,23 @@ export const checkCli = async () => {
       encoding: "utf-8",
       timeout: 300_000
     }).trim();
+  native(project, "lake", "build");
+  const accepted = run("lean-verify", ["--project", project], 0);
+  assert.match(accepted.output, /Lean default kernel accepts/u);
+  const witness = path.join(project, "accepted.txt");
+  const paths = await readFile(witness, "utf-8");
+  await writeFile(witness, `../${paths}`);
+  assert.equal(run("lean-verify", ["--project", project], 1).status, "failed");
+  const rejected = run(
+    "lean-diagnostics",
+    ["Proof.lean", "--project", project],
+    1
+  );
+  assert.equal(rejected.status, "failed");
+  assert.equal(
+    run("lean-verify", ["--project", "relative"], 2).status,
+    "invalid_input"
+  );
   assert.match(native(root, "lean", path.join(project, "Example.lean")), /3/u);
   assert.match(native(project, "lake", "env", "lean", "Example.lean"), /3/u);
   assert.match(
@@ -399,7 +414,7 @@ export const checkCli = async () => {
   );
   const invalidNative = spawnSync(
     path.join(bin, "lake"),
-    ["env", "lean", "Proof.lean"],
+    ["env", "lean", proof],
     { cwd: project, env, encoding: "utf-8", timeout: 300_000 }
   );
   assert.ifError(invalidNative.error);
