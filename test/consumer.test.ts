@@ -32,6 +32,9 @@ const diagnostics = z.array(
     file: z.string(),
     line: z.int().positive(),
     column: z.int().nonnegative(),
+    endPos: z
+      .strictObject({ line: z.int().positive(), column: z.int().nonnegative() })
+      .optional(),
     severity: z.enum(["error", "warning", "information"]),
     message: z.string().min(1)
   })
@@ -704,6 +707,7 @@ await test(
         assert.match(entries[0].message, /sorry/u);
         assert.match(entries[1].message, /Nat/u);
         assert.match(entries[2].message, /missingName/u);
+        assert.deepEqual(entries[2].endPos, { line: 3, column: 37 });
         assert.match(entries[3].message, /type mismatch/iu);
       }
     );
