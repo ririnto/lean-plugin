@@ -8,6 +8,11 @@ const usage = {
     "lean-diagnostics <relative .lean file> [--project <absolute Lake root>]"
 };
 
+const invalidInvocation = (output: string) => {
+  console.log(JSON.stringify({ status: "invalid_input", output }));
+  process.exitCode = 2;
+};
+
 const withShutdown = async (run: (signal: AbortSignal) => Promise<void>) => {
   const shutdown = new AbortController();
   const stop = (signal: NodeJS.Signals) => {
@@ -67,14 +72,21 @@ export const runNative = async (command: "lean" | "lake" | "leanchecker") => {
 
 export const runCheck = async (kind: keyof typeof usage) => {
   await withShutdown(async (signal) => {
-    const { positionals, values } = parseArgs({
-      args: process.argv.slice(2),
-      allowPositionals: true,
-      options: {
-        project: { type: "string" },
-        help: { type: "boolean", short: "h" }
-      }
-    });
+    let args;
+    try {
+      args = parseArgs({
+        args: process.argv.slice(2),
+        allowPositionals: true,
+        options: {
+          project: { type: "string" },
+          help: { type: "boolean", short: "h" }
+        }
+      });
+    } catch (error) {
+      invalidInvocation(error instanceof Error ? error.message : String(error));
+      return;
+    }
+    const { positionals, values } = args;
     if (values.help === true) {
       console.log(usage[kind]);
       return;
@@ -83,8 +95,7 @@ export const runCheck = async (kind: keyof typeof usage) => {
       process.env.LEAN_PLUGIN_PROJECT ??= values.project;
     }
     if (positionals.length !== (kind === "verify" ? 0 : 1)) {
-      console.error(usage[kind]);
-      process.exitCode = 2;
+      invalidInvocation(usage[kind]);
       return;
     }
     const { installedRuntime } =

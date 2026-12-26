@@ -361,6 +361,12 @@ export const checkCli = async () => {
       .object({ status: z.string(), output: z.string() })
       .parse(JSON.parse(result.stdout));
   };
+  const unknownOption = run("lean-verify", ["--projet"], 2);
+  assert.equal(unknownOption.status, "invalid_input");
+  assert.ok(unknownOption.output.includes("--projet"));
+  const missingFile = run("lean-diagnostics", [], 2);
+  assert.equal(missingFile.status, "invalid_input");
+  assert.match(missingFile.output, /<relative \.lean file>/u);
   const env = {
     HOME: home,
     PATH: `${path.dirname(process.execPath)}:${bin}:/usr/bin:/bin`,
