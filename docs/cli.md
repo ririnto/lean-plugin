@@ -66,6 +66,14 @@ These commands use the same verifier as Lean MCP. They run in a disposable
 copy of the project and require Bubblewrap on Linux or `sandbox-exec`
 on macOS. Each check writes one JSON result to standard output.
 
+`lean-verify` excludes the default `.lake/build` directory from its
+project copy so Lake rechecks proofs that use `include_str`. The copy
+keeps prepared dependencies. Declare generated inputs with Lake's
+`input_file` and `needs` for incremental builds, dependencies and custom
+layouts such as linked build trees.
+See the [path example](https://github.com/ririnto/lean-plugin/blob/main/examples/Paths.lean)
+for a bounded check of observations from TypeScript.
+
 | Exit | Meaning |
 | --- | --- |
 | 0 | The check passed. |

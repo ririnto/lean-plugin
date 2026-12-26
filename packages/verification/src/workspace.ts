@@ -185,7 +185,11 @@ export const withStagedWorkspace = async <T>(
       errorOnExist: true,
       filter: async (entry, destination) => {
         signal.throwIfAborted();
-        if (path.relative(project, entry).split(path.sep).includes(".git")) {
+        const relative = path.relative(project, entry);
+        if (
+          relative.split(path.sep).includes(".git") ||
+          (source === null && relative === path.join(".lake", "build"))
+        ) {
           return false;
         }
         // cp merges directories by default, even with errorOnExist.
