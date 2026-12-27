@@ -71,9 +71,9 @@ When Lean reports an end position, the diagnostic includes `endPos` with
 `line` and `column`. Lines start at 1 and columns count Unicode code points
 from 0.
 
-`lean-verify` excludes the default `.lake/build` directory from its
-project copy so Lake rechecks proofs that use `include_str`. The copy
-keeps prepared dependencies. Declare generated inputs with Lake's
+Both commands exclude the default `.lake/build` directory from the
+project copy so Lake rebuilds local modules that use `include_str`.
+The copy keeps prepared dependencies. Declare generated inputs with Lake's
 `input_file` and `needs` for incremental builds, dependencies and custom
 layouts such as linked build trees.
 See the [path example](https://github.com/ririnto/lean-plugin/blob/main/examples/Paths.lean)
