@@ -188,7 +188,7 @@ export const withStagedWorkspace = async <T>(
         const relative = path.relative(project, entry);
         if (
           relative.split(path.sep).includes(".git") ||
-          (source === null && relative === path.join(".lake", "build"))
+          relative === path.join(".lake", "build")
         ) {
           return false;
         }
