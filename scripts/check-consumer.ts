@@ -388,11 +388,22 @@ export const checkCli = async () => {
       timeout: 300_000
     }).trim();
   native(project, "lake", "build");
+  await writeFile(
+    path.join(project, "Imported.lean"),
+    'import Proof\nexample : accepted.head? = some "Main.lean" := by decide\n'
+  );
+  native(project, "lake", "lean", "Imported.lean");
   const accepted = run("lean-verify", ["--project", project], 0);
   assert.match(accepted.output, /Lean default kernel accepts/u);
   const witness = path.join(project, "accepted.txt");
   const paths = await readFile(witness, "utf-8");
   await writeFile(witness, `../${paths}`);
+  const imported = run(
+    "lean-diagnostics",
+    ["Imported.lean", "--project", project],
+    1
+  );
+  assert.equal(imported.status, "failed");
   assert.equal(run("lean-verify", ["--project", project], 1).status, "failed");
   const rejected = run(
     "lean-diagnostics",
