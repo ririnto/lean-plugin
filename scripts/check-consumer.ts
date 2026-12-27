@@ -345,13 +345,15 @@ export const checkCli = async () => {
   const run = (
     name: "lean-verify" | "lean-diagnostics",
     args: string[],
-    expected: number
+    expected: number,
+    timeoutSeconds?: string
   ) => {
     const result = spawnSync(path.join(bin, name), args, {
       cwd: root,
       env: {
         HOME: home,
-        PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`
+        PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`,
+        LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS: timeoutSeconds
       },
       encoding: "utf-8",
       timeout: 420_000
@@ -367,6 +369,20 @@ export const checkCli = async () => {
   const missingFile = run("lean-diagnostics", [], 2);
   assert.equal(missingFile.status, "invalid_input");
   assert.match(missingFile.output, /<relative \.lean file>/u);
+  const invalidTimeout = "239";
+  assert.equal(
+    run("lean-verify", ["--project", project], 2, invalidTimeout).status,
+    "invalid_input"
+  );
+  assert.equal(
+    run(
+      "lean-diagnostics",
+      ["Example.lean", "--project", project],
+      2,
+      invalidTimeout
+    ).status,
+    "invalid_input"
+  );
   const env = {
     HOME: home,
     PATH: `${path.dirname(process.execPath)}:${bin}:/usr/bin:/bin`,
@@ -393,7 +409,7 @@ export const checkCli = async () => {
     'import Proof\nexample : accepted.head? = some "Main.lean".toList := by decide\n'
   );
   native(project, "lake", "lean", "Imported.lean");
-  const accepted = run("lean-verify", ["--project", project], 0);
+  const accepted = run("lean-verify", ["--project", project], 0, "240");
   assert.match(accepted.output, /Lean default kernel accepts/u);
   const witness = path.join(project, "accepted.txt");
   const paths = await readFile(witness, "utf-8");
