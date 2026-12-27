@@ -2,6 +2,8 @@ import { constants } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
+import { readLakeCheckSeconds } from "../../../packages/verification/src/lake-check-timeout.ts";
+
 const usage = {
   verify: "lean-verify [--project <absolute Lake root>]",
   diagnostics:
@@ -96,6 +98,12 @@ export const runCheck = async (kind: keyof typeof usage) => {
     }
     if (positionals.length !== (kind === "verify" ? 0 : 1)) {
       invalidInvocation(usage[kind]);
+      return;
+    }
+    try {
+      readLakeCheckSeconds();
+    } catch (error) {
+      invalidInvocation(error instanceof Error ? error.message : String(error));
       return;
     }
     const { installedRuntime } =

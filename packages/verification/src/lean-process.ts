@@ -2,6 +2,11 @@ import { spawn } from "node:child_process";
 import { addAbortListener } from "node:events";
 
 import type { Diagnostics } from "./diagnostics.ts";
+import {
+  defaultLakeCheckSeconds,
+  maxLakeCheckSeconds,
+  readLakeCheckSeconds
+} from "./lake-check-timeout.ts";
 import { createOutputCapture } from "./verification-output.ts";
 
 interface CommandResult {
@@ -14,21 +19,7 @@ interface CommandResult {
   readonly output: string;
 }
 
-const defaultLakeCheckSeconds = 240;
-const maxLakeCheckSeconds = 600;
-const lakeCheckSetting = process.env.LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS;
-const lakeCheckSeconds = Number(lakeCheckSetting ?? defaultLakeCheckSeconds);
-
-if (
-  lakeCheckSetting !== undefined &&
-  (!/^\d{3}$/u.test(lakeCheckSetting) ||
-    lakeCheckSeconds < defaultLakeCheckSeconds ||
-    lakeCheckSeconds > maxLakeCheckSeconds)
-) {
-  throw new Error(
-    `LEAN_PLUGIN_LAKE_CHECK_TIMEOUT_SECONDS must be a whole number of seconds from ${defaultLakeCheckSeconds} to ${maxLakeCheckSeconds}.`
-  );
-}
+const lakeCheckSeconds = readLakeCheckSeconds();
 
 const phaseTimeout = {
   "lean version": 5000,
