@@ -85,9 +85,25 @@ await test(
       readme.includes(`https://github.com/leanprover/skills/tree/${commit}`),
       "The packaged README must cite the commit recorded in the skill archive."
     );
-    assert.match(
+    const archiveFile = (entry: string) =>
+      execFileSync("tar", ["-xOzf", "-", entry], {
+        input: archive,
+        encoding: "utf-8"
+      });
+    const skillNames = execFileSync("tar", ["-tzf", "-"], {
+      input: archive,
+      encoding: "utf-8"
+    })
+      .split("\n")
+      .filter((entry) => /^lean-skills\/skills\/[^/]+\/SKILL\.md$/u.test(entry))
+      .map((entry) => path.basename(path.dirname(entry)))
+      .toSorted();
+    assert.ok(skillNames.length > 0);
+    const bundledSkills = await readdir(path.join(bundled, "skills"));
+    assert.deepEqual(bundledSkills.toSorted(), skillNames);
+    assert.equal(
       await readFile(path.join(bundled, "LICENSE"), "utf-8"),
-      /Apache License/u
+      archiveFile("lean-skills/LICENSE")
     );
     await withInstalledClient(
       {
@@ -126,20 +142,7 @@ await test(
         const skills = resources.filter(
           ({ mimeType }) => mimeType === "text/markdown"
         );
-        const skillNames = [
-          "lean-bisect",
-          "lean-mwe",
-          "lean-pr",
-          "lean-proof",
-          "lean-setup",
-          "mathlib-build",
-          "mathlib-pr",
-          "mathlib-review",
-          "nightly-testing"
-        ];
         assert.deepEqual(skills.map(({ name }) => name).toSorted(), skillNames);
-        const bundledSkills = await readdir(path.join(bundled, "skills"));
-        assert.deepEqual(bundledSkills.toSorted(), skillNames);
         await Promise.all(
           skills.map(async ({ uri, name }) => {
             const { contents } = await client.readResource({ uri });
@@ -148,18 +151,9 @@ await test(
             assert.equal(document.uri, uri);
             assert.equal(document.mimeType, "text/markdown");
             assert.ok("text" in document && typeof document.text === "string");
-            assert.ok(
-              document.text.startsWith(
-                `---\nname: ${name === "lean-setup" ? "lean4-setup" : name}\n`
-              )
-            );
-            assert.match(document.text, /\n# \S/u);
             assert.equal(
               document.text,
-              await readFile(
-                path.join(bundled, "skills", name, "SKILL.md"),
-                "utf-8"
-              )
+              archiveFile(`lean-skills/skills/${name}/SKILL.md`)
             );
           })
         );
