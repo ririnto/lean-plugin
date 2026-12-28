@@ -18,14 +18,12 @@ permissions:
 concurrency:
   group: >-
     ${{ startsWith(github.workflow_ref, format('{0}/.github/workflows/check.yaml@', github.repository)) &&
-      (github.event_name == 'pull_request' ||
-        (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/'))) &&
+      github.event_name == 'pull_request' &&
       format('{0}-{1}', github.workflow, github.ref) ||
       format('lean-check-run-{0}', github.run_id) }}
   cancel-in-progress: >-
     ${{ startsWith(github.workflow_ref, format('{0}/.github/workflows/check.yaml@', github.repository)) &&
-      (github.event_name == 'pull_request' ||
-        (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/'))) }}
+      github.event_name == 'pull_request' }}
 
 jobs:
   scope:
