@@ -5,6 +5,8 @@ an MCP Apps host.
 Use [Fluent 2](https://fluent2.microsoft.design/) as the primary reference for
 surfaces, [spacing](https://fluent2.microsoft.design/layout) and proximity.
 Keep the browser's native canvas colors and the existing green action accent.
+Consider [Astryx](https://astryx.atmeta.com/) for accessible control states
+and theme consistency while preserving the existing native controls.
 
 ## Layout and controls
 
