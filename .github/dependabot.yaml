@@ -31,9 +31,6 @@ updates:
     schedule:
       interval: daily
     groups:
-      minor-and-patch:
+      all-dependencies:
         patterns:
           - "*"
-        update-types:
-          - minor
-          - patch
