@@ -73,8 +73,8 @@ const resolveLock = async (target: AuditPackage, deadline: number) => {
     let error: Record<string, unknown>;
     try {
       error = record(record(JSON.parse(result.stdout)).error);
-    } catch {
-      throw new Error(failure);
+    } catch (error_) {
+      throw new Error(failure, { cause: error_ });
     }
     assert.ok(
       result.status === 1 &&
