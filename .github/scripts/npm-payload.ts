@@ -19,10 +19,12 @@ export const checkPayloadSize = (bytes: number, metadata: number) => {
     bytes < archiveLimit,
     `Keep each npm archive below 100 MiB. The archive has ${bytes} bytes.`
   );
+  const length = 4 * Math.ceil(bytes / 3) + metadata;
   assert.ok(
-    4 * Math.ceil(bytes / 3) + metadata + provenanceReserve <= requestLimit,
+    length + provenanceReserve <= requestLimit,
     `A ${bytes}-byte tarball exceeds the ${requestLimit}-byte npm request budget with Base64, metadata and provenance.`
   );
+  return length;
 };
 
 const preflight = (archive: string) => {
@@ -63,11 +65,6 @@ const preflight = (archive: string) => {
     size,
     integrity
   });
-  const attachment = {
-    content_type: "application/octet-stream",
-    data: "",
-    length: size
-  };
   const body = {
     _id: name,
     name,
@@ -79,12 +76,19 @@ const preflight = (archive: string) => {
         dist: { integrity, shasum: hash("sha1", bytes) }
       }
     },
-    _attachments: { [`${name}-${version}.tgz`]: attachment }
+    _attachments: {
+      [`${name}-${version}.tgz`]: {
+        content_type: "application/octet-stream",
+        data: "",
+        length: size
+      }
+    }
   };
-  checkPayloadSize(size, Buffer.byteLength(JSON.stringify(body)));
-  attachment.data = bytes.toString("base64");
-  const length = Buffer.byteLength(JSON.stringify(body));
-  assert.ok(length + provenanceReserve <= requestLimit);
+  // JSON does not escape Base64 characters.
+  const length = checkPayloadSize(
+    size,
+    Buffer.byteLength(JSON.stringify(body))
+  );
   console.log(JSON.stringify({ name, version, size, integrity, length }));
 };
 
