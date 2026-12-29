@@ -10,8 +10,9 @@ import { isDeepStrictEqual } from "node:util";
 import { leanBaseVersion } from "../../packages/runtime/src/lean-version.ts";
 import { assertNewer, releaseVersion } from "../../scripts/release-version.ts";
 import { clientFilename, inspectClient } from "./client-package.ts";
-import { installForAudit } from "./npm-install.ts";
 import {
+  auditSignatures,
+  installRegistryPackage,
   checkArtifacts,
   checkProvenance,
   checkRegistry,
@@ -218,21 +219,13 @@ const check = async () => {
   await using directory = await mkdtempDisposable(
     path.join(tmpdir(), "lean-release-")
   );
-  await installForAudit(directory.path, { name, version, integrity }, start);
+  await installRegistryPackage(
+    directory.path,
+    { name, version, integrity },
+    start
+  );
   const certificate = checkProvenance(
-    JSON.parse(
-      execFileSync(
-        "npm",
-        [
-          "audit",
-          "signatures",
-          "--include-attestations",
-          "--json",
-          `--registry=${registry}`
-        ],
-        { cwd: directory.path, encoding: "utf-8", maxBuffer: 16_777_216 }
-      )
-    ),
+    auditSignatures(directory.path),
     tag,
     hash("sha512", bytes),
     source,
@@ -295,25 +288,13 @@ const checkDependency = async () => {
   await using directory = await mkdtempDisposable(
     path.join(tmpdir(), "lean-dependency-")
   );
-  await installForAudit(
+  await installRegistryPackage(
     directory.path,
     { name, version, integrity: expected },
     performance.now()
   );
   const { statement, certificate } = verifiedProvenance(
-    JSON.parse(
-      execFileSync(
-        "npm",
-        [
-          "audit",
-          "signatures",
-          "--include-attestations",
-          "--json",
-          `--registry=${registry}`
-        ],
-        { cwd: directory.path, encoding: "utf-8", maxBuffer: 16_777_216 }
-      )
-    ),
+    auditSignatures(directory.path),
     name,
     version,
     hash("sha512", downloaded)

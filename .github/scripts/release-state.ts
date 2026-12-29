@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
+import { readdir, readFile, unlink, writeFile } from "node:fs/promises";
+import path from "node:path";
 import timers from "node:timers/promises";
 
 import cli from "../../apps/cli/package.json" with { type: "json" };
@@ -84,6 +87,131 @@ export const waitFor = async <T extends object | true>(
   };
   return await poll();
 };
+
+export const installRegistryPackage = async (
+  cwd: string,
+  {
+    name,
+    version,
+    integrity
+  }: { name: string; version: string; integrity: string },
+  start?: number,
+  options: string[] = [],
+  missingOptional?: () => Promise<boolean>
+) => {
+  const manifest = {
+    [missingOptional === undefined ? "dependencies" : "optionalDependencies"]: {
+      [name]: version
+    }
+  };
+  await writeFile(path.join(cwd, "package.json"), JSON.stringify(manifest));
+  const flags = [
+    "--ignore-scripts",
+    "--no-audit",
+    "--no-fund",
+    `--registry=${registry}`,
+    ...options
+  ];
+  if (start === undefined) {
+    childProcess.execFileSync("npm", ["install", ...flags], {
+      cwd,
+      stdio: "inherit"
+    });
+  } else {
+    const exact = `${name}@${version}`;
+    await waitFor(
+      `${exact} installation`,
+      async (deadline) => {
+        const remaining = Math.floor(deadline - performance.now());
+        if (remaining <= 0) {
+          return "installation deadline reached";
+        }
+        const result = childProcess.spawnSync(
+          "npm",
+          [
+            "install",
+            "--package-lock-only",
+            "--prefer-online",
+            "--fetch-retries=0",
+            "--json",
+            ...flags
+          ],
+          { cwd, encoding: "utf-8", timeout: Math.min(60_000, remaining) }
+        );
+        assert.ifError(result.error);
+        assert.equal(result.signal, null);
+        if (result.status !== 0) {
+          assert.deepEqual(await readdir(cwd), ["package.json"]);
+          const failure = `npm failed to resolve ${exact}`;
+          let error: unknown;
+          try {
+            ({ error } = record(JSON.parse(result.stdout)));
+          } catch (error_) {
+            throw new Error(failure, { cause: error_ });
+          }
+          assert.equal(result.status, 1, failure);
+          assert.partialDeepStrictEqual(
+            error,
+            {
+              code: "ETARGET",
+              summary: `No matching version found for ${exact}.`
+            },
+            failure
+          );
+          return "npm returned ETARGET for the tested version";
+        }
+        const lockfile = path.join(cwd, "package-lock.json");
+        const packages = record(
+          record(JSON.parse(await readFile(lockfile, "utf-8"))).packages
+        );
+        assert.deepEqual(packages[""], manifest);
+        const key = `node_modules/${name}`;
+        if (missingOptional !== undefined && !Object.hasOwn(packages, key)) {
+          assert.deepEqual(Object.keys(packages), [""]);
+          assert.ok(
+            await missingOptional(),
+            `npm omitted the available platform ${name}`
+          );
+          // npm can resolve from its existing lock, so retry without the empty lock.
+          await unlink(lockfile);
+          return "platform version missing from npm install metadata";
+        }
+        assert.partialDeepStrictEqual(packages[key], {
+          version,
+          resolved: `${registry}/${name}/-/${path.basename(name)}-${version}.tgz`,
+          integrity
+        });
+        return true as const;
+      },
+      undefined,
+      start
+    );
+    childProcess.execFileSync("npm", ["ci", "--fetch-retries=0", ...flags], {
+      cwd,
+      stdio: "inherit"
+    });
+  }
+  const installed = await readFile(
+    path.join(cwd, "node_modules", name, "package.json"),
+    "utf-8"
+  );
+  assert.partialDeepStrictEqual(JSON.parse(installed), { name, version });
+};
+
+export const auditSignatures = (cwd: string): unknown =>
+  JSON.parse(
+    childProcess.execFileSync(
+      "npm",
+      [
+        "audit",
+        "signatures",
+        "--include-attestations",
+        "--json",
+        `--registry=${registry}`
+      ],
+      { cwd, encoding: "utf-8", maxBuffer: 16_777_216 }
+    )
+  );
 
 export const provenanceUrl = (
   name: string,

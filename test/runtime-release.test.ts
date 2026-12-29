@@ -10,9 +10,9 @@ import { test } from "node:test";
 import timers from "node:timers/promises";
 import { zstdCompressSync } from "node:zlib";
 
-import { installForAudit } from "../.github/scripts/npm-install.ts";
 import {
   clients,
+  installRegistryPackage,
   registry,
   repository
 } from "../.github/scripts/release-state.ts";
@@ -570,10 +570,10 @@ const mockInstall = (
 
 const locked = { version: runtimeVersion, resolved: tarball, integrity };
 
-await test("npm resolution uses fresh directories and the remaining archive deadline", async (context) => {
+await test("npm resolution retries without a partial lock and respects the remaining archive deadline", async (context) => {
   useClock(context);
   const ci = mockInstall(context, part.name);
-  const directories = new Set<string>();
+  let attempts = 0;
   const call = context.mock.method(
     childProcess,
     "spawnSync",
@@ -591,9 +591,9 @@ await test("npm resolution uses fresh directories and the remaining archive dead
           args.includes("--ignore-scripts") &&
           args.includes("--fetch-retries=0")
       );
-      assert.ok(!directories.has(cwd));
-      directories.add(cwd);
-      return directories.size === 2
+      assert.ok(!existsSync(path.join(cwd, "package-lock.json")));
+      attempts += 1;
+      return attempts === 2
         ? writeLock(cwd, part.name, locked)
         : unavailable(part.name);
     }
@@ -607,9 +607,6 @@ await test("npm resolution uses fresh directories and the remaining archive dead
   await assert.rejects(installInTemp(part), /1200s/u);
   assert.equal(call.mock.callCount(), 23);
   assert.equal(ci.mock.callCount(), 1);
-  for (const cwd of directories) {
-    assert.ok(!existsSync(cwd));
-  }
 });
 
 await test("unrelated npm errors, partial locks and wrong resolved bytes are terminal", async (context) => {
@@ -687,6 +684,7 @@ await test("a silent platform omission only waits for a confirmed missing instal
     "spawnSync",
     (_cmd: string, args: string[], { cwd }: { cwd: string }) => {
       assert.ok(args.includes("--include=optional"));
+      assert.ok(!existsSync(path.join(cwd, "package-lock.json")));
       const entry = installable ? { ...locked, resolved } : undefined;
       installable = true;
       return writeLock(cwd, name, entry);
@@ -738,7 +736,7 @@ await test("client installs require the exact locked release and never retry npm
     await using directory = await mkdtempDisposable(
       path.join(tmpdir(), "client-audit-")
     );
-    await installForAudit(directory.path, target, 0);
+    await installRegistryPackage(directory.path, target, 0);
   };
   await run();
   ci.mock.mockImplementationOnce(() => {

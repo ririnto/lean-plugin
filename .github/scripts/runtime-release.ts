@@ -28,9 +28,10 @@ import {
   runtimeVersion
 } from "../../packages/runtime/src/lean-version.ts";
 import { clientFilename, inspectClient } from "./client-package.ts";
-import { installForAudit } from "./npm-install.ts";
 import { checkPayloadSize } from "./npm-payload.ts";
 import {
+  auditSignatures,
+  installRegistryPackage,
   scopedClients,
   clientVersion,
   get,
@@ -263,26 +264,25 @@ export const installRuntime = async (
   expected: string,
   start: number | undefined
 ) => {
-  await installForAudit(
-    cwd,
-    {
-      name: target.name,
-      version: runtimeVersion,
-      integrity: expected,
-      ...("os" in target
-        ? {
-            options: [
-              `--os=${target.os}`,
-              `--cpu=${target.cpu}`,
-              ...(target.os === "linux" ? ["--libc=glibc"] : []),
-              "--include=optional"
-            ],
-            missingOptional: async () => await missingOptional(target, expected)
-          }
-        : { options: ["--omit=optional"] })
-    },
-    start
-  );
+  const expectedPackage = {
+    name: target.name,
+    version: runtimeVersion,
+    integrity: expected
+  };
+  await ("os" in target
+    ? installRegistryPackage(
+        cwd,
+        expectedPackage,
+        start,
+        [
+          `--os=${target.os}`,
+          `--cpu=${target.cpu}`,
+          ...(target.os === "linux" ? ["--libc=glibc"] : []),
+          "--include=optional"
+        ],
+        async () => await missingOptional(target, expected)
+      )
+    : installRegistryPackage(cwd, expectedPackage, start, ["--omit=optional"]));
 };
 
 const signedRuntime = async (target: RuntimePackage, expected?: string) => {
@@ -358,19 +358,7 @@ const checkInstalled = async (
   const { packages } = record(
     JSON.parse(await readFile(path.join(cwd, "package-lock.json"), "utf-8"))
   );
-  const report: unknown = JSON.parse(
-    execFileSync(
-      "npm",
-      [
-        "audit",
-        "signatures",
-        "--include-attestations",
-        "--json",
-        `--registry=${registry}`
-      ],
-      { cwd, encoding: "utf-8", maxBuffer: 16_777_216 }
-    )
-  );
+  const report = auditSignatures(cwd);
   for (const { name } of targets) {
     const expected = checked[name];
     assert.ok(typeof expected === "string");
