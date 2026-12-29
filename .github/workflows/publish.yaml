@@ -57,10 +57,10 @@ jobs:
       RUNTIME_VERSION: ${{ inputs.runtime_version }}
       CHECKED_RUN: ${{ inputs.checked_run }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7.2.0
+      - uses: actions/setup-node@v7
         with:
           node-version: "24.24.0"
           package-manager-cache: false
@@ -116,10 +116,10 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.runtime.outputs.subjects) }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7.2.0
+      - uses: actions/setup-node@v7
         with:
           node-version: "24.24.0"
           package-manager-cache: false
@@ -159,11 +159,11 @@ jobs:
       mcp: ${{ steps.release.outputs.mcp }}
       plugin: ${{ steps.release.outputs.plugin }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v7.2.0
+      - uses: actions/setup-node@v7
         with:
           node-version: "24.24.0"
       - name: Check the release tag against the client versions
@@ -190,7 +190,7 @@ jobs:
       artifact: ${{ steps.builds.outputs.id }}
       digest: ${{ steps.builds.outputs.digest }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - &builds
@@ -235,7 +235,7 @@ jobs:
           for file in lean-plugin-cli.tgz lean-plugin-mcp.tgz lean-plugin.tgz; do
             unzip -p "$1" "$file" > "$GITHUB_WORKSPACE/$file"
           done
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: "24.24.0"
       - uses: oven-sh/setup-bun@v2.2.0
@@ -277,10 +277,10 @@ jobs:
       MCP_STEP: Publish the verified MCP tarball
       ROOT_STEP: Publish the verified integrated tarball
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7.2.0
+      - uses: actions/setup-node@v7
         with:
           node-version: "24.24.0"
           package-manager-cache: false
