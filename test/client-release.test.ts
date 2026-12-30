@@ -252,54 +252,40 @@ const workflow = z
     )
   );
 
-await test("runs client writes in a single Linux publisher after successful checks and preflight", () => {
-  const mutation =
-    /\bnpm (?:publish|dist-tag add)\b|\.github\/scripts\/(?:npm-release\.ts promote|runtime-release\.ts publish)\b/u;
-  assert.deepEqual(
-    Object.entries(workflow.jobs)
-      .filter(
-        ([, job]) =>
-          job.steps?.some(({ run }) => mutation.test(run ?? "")) === true
+await test("the release graph allows independent scoped clients but blocks root on a failed dependency", () => {
+  const completed = new Set(["release", "check", "preflight"]);
+  const ready = (id: string) => {
+    const dependencies = workflow.jobs[id]?.needs;
+    return (
+      dependencies !== undefined &&
+      (Array.isArray(dependencies) ? dependencies : [dependencies]).every(
+        (dependency) => completed.has(dependency)
       )
-      .map(([id]) => id),
-    ["publish"]
-  );
-  const publisher = workflow.jobs.publish;
-  assert.match(publisher["runs-on"] ?? "", /^ubuntu-/u);
-  assert.equal(publisher.strategy, undefined);
-  assert.equal(publisher.needs?.includes("preflight"), true);
-  assert.equal(publisher.needs?.includes("check"), true);
-  assert.match(publisher.if ?? "", /!cancelled\(\)/u);
-  assert.match(
-    publisher.if ?? "",
-    /github.event_name == 'push' && needs.release.result == 'success'\s*&&\s*needs.check.result == 'success'\s*&&\s*needs.preflight.result == 'success'/u
-  );
-  const steps = publisher.steps ?? [];
-  for (const [approval, operation] of [
-    ["root-ready", "npm publish ./lean-plugin.tgz"],
-    ["root-promotable", "npm-release.ts promote"]
-  ]) {
-    const gate = steps.findIndex(({ id }) => id === approval);
-    const write = steps.findIndex(
-      (step) =>
-        step.run?.includes(operation) === true &&
-        step.if?.includes(`steps.${approval}.outcome == 'success'`) === true
     );
-    assert.ok(gate !== -1 && write > gate);
-    assert.match(steps[gate].run ?? "", /require-root-dependencies/u);
-    for (const client of ["cli", "mcp"]) {
-      const checkId = `check-${client}`;
-      const dependency = `dependency-${client}`;
-      assert.equal(
-        steps[gate].env?.[`${client.toUpperCase()}_VERIFIED`],
-        `\${{ steps.${checkId}.outcome == 'success' || steps.${dependency}.outcome == 'success' }}`
-      );
-      for (const id of [checkId, dependency]) {
-        const check = steps.findIndex((step) => step.id === id);
-        assert.ok(check !== -1 && check < gate);
-      }
-    }
-  }
+  };
+  assert.equal(ready("publish-cli"), true);
+  assert.equal(ready("publish-mcp"), true);
+  assert.equal(ready("check-cli"), false);
+  completed.add("publish-cli");
+  assert.equal(ready("check-cli"), true);
+  assert.equal(ready("check-mcp"), false);
+  assert.equal(ready("promote-cli"), false);
+  completed.add("check-cli");
+  assert.equal(ready("promote-cli"), true);
+  completed.add("promote-cli");
+  assert.equal(ready("publish-root"), false);
+  completed.add("publish-mcp");
+  completed.add("check-mcp");
+  assert.equal(ready("promote-mcp"), true);
+  assert.equal(ready("publish-root"), false);
+  completed.add("promote-mcp");
+  assert.equal(ready("publish-root"), true);
+  assert.equal(ready("check-root"), false);
+  completed.add("publish-root");
+  assert.equal(ready("check-root"), true);
+  assert.equal(ready("promote-root"), false);
+  completed.add("check-root");
+  assert.equal(ready("promote-root"), true);
 });
 
 await test("requires exact packed root dependencies before publication", async (context) => {

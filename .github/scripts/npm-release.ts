@@ -21,6 +21,7 @@ import {
   clientVersion,
   get,
   previewVersion,
+  promotionState,
   record,
   registry,
   repository,
@@ -37,6 +38,7 @@ const {
   GITHUB_SHA = "",
   SUBMIT_ATTEMPT = "",
   SUBMIT_STEP = "",
+  SUBMIT_JOB = "",
   TARBALL
 } = process.env;
 const [operation] = process.argv.slice(2);
@@ -115,7 +117,8 @@ const plan = async () => {
   const attempt = submissionAttempt(
     JSON.parse(readFileSync(0, "utf-8")),
     SUBMIT_STEP,
-    current
+    current,
+    SUBMIT_JOB
   );
   if (attempt === current) {
     const previous = await unpublished();
@@ -396,8 +399,8 @@ switch (operation) {
     break;
   }
   case "promote": {
-    const tags = record(JSON.parse(process.env.VERIFIED_TAGS ?? ""));
-    assert.deepEqual(await registryState(), tags);
+    const verified = record(JSON.parse(process.env.VERIFIED_TAGS ?? ""));
+    const tags = promotionState(await registryState(), verified, version);
     await confirmAlias(toolsTag, tags);
     if (tags.latest !== version) {
       assert.deepEqual(await registryState(), tags);

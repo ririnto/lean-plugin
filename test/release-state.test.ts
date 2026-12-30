@@ -7,6 +7,7 @@ import {
   checkArtifacts,
   checkProvenance,
   checkRegistry,
+  promotionState,
   submissionAttempt,
   tagWaitMs,
   waitFor
@@ -127,7 +128,7 @@ const job = (attempt: number, conclusion: string) => ({
 
 await test("rerunning a failed job never repeats a submission that may have reached npm", () => {
   assert.equal(
-    submissionAttempt([{ jobs: [job(1, "skipped")] }], "Submit", 2),
+    submissionAttempt([{ jobs: [job(1, "skipped")] }], "Submit", 2, "publish"),
     2
   );
   for (const conclusion of ["success", "failure", "cancelled"]) {
@@ -135,7 +136,8 @@ await test("rerunning a failed job never repeats a submission that may have reac
       submissionAttempt(
         [{ jobs: [job(1, conclusion)] }, { jobs: [job(2, "skipped")] }],
         "Submit",
-        3
+        3,
+        "publish"
       ),
       1
     );
@@ -145,14 +147,65 @@ await test("rerunning a failed job never repeats a submission that may have reac
     [job(1, "unknown")],
     [job(1, "failure"), job(1, "success")]
   ]) {
-    assert.throws(() => submissionAttempt([{ jobs }], "Submit", 2));
+    assert.throws(() => submissionAttempt([{ jobs }], "Submit", 2, "publish"));
   }
   assert.throws(() =>
     submissionAttempt(
       [{ jobs: [job(1, "failure"), job(2, "success")] }],
       "Submit",
-      3
+      3,
+      "publish"
     )
+  );
+});
+
+await test("independent publish retries ignore sibling submissions and skipped intermediate attempts", () => {
+  const cli = { ...job(1, "success"), name: "publish-cli" };
+  const mcp = { ...job(1, "skipped"), name: "publish-mcp" };
+  const history = [
+    { jobs: [cli, mcp, { ...job(2, "success"), name: "publish-cli" }] }
+  ];
+  assert.equal(submissionAttempt(history, "Submit", 3, "publish-mcp"), 3);
+  assert.equal(
+    submissionAttempt([{ jobs: [cli, mcp] }], "Submit", 3, "publish-cli"),
+    1
+  );
+  assert.throws(() =>
+    submissionAttempt([{ jobs: [cli] }], "Submit", 2, "publish-mcp")
+  );
+});
+
+await test("a cancelled job that never received a runner can submit on retry", () => {
+  const cancelled = {
+    ...job(1, "skipped"),
+    conclusion: "cancelled",
+    runner_id: null,
+    steps: []
+  };
+  assert.equal(
+    submissionAttempt([{ jobs: [cancelled] }], "Submit", 2, "publish"),
+    2
+  );
+  assert.throws(() =>
+    submissionAttempt(
+      [{ jobs: [{ ...cancelled, runner_id: 42 }] }],
+      "Submit",
+      2,
+      "publish"
+    )
+  );
+});
+
+await test("promotion resumes when only the intended latest alias was already moved", () => {
+  const verified = { latest: previous, [toolsTag]: version };
+  const promoted = { ...verified, latest: version };
+  assert.deepEqual(promotionState(verified, verified, version), verified);
+  assert.deepEqual(promotionState(promoted, verified, version), promoted);
+  assert.throws(() =>
+    promotionState({ ...promoted, [toolsTag]: previous }, verified, version)
+  );
+  assert.throws(() =>
+    promotionState({ ...verified, latest: "unexpected" }, verified, version)
   );
 });
 

@@ -3,6 +3,7 @@ import childProcess from "node:child_process";
 import { readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import timers from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 
 import cli from "../../apps/cli/package.json" with { type: "json" };
 import mcp from "../../apps/mcp/package.json" with { type: "json" };
@@ -364,28 +365,70 @@ export const checkRegistry = (
   return tags;
 };
 
+export const promotionState = (
+  current: Record<string, unknown>,
+  verified: Record<string, unknown>,
+  version: string
+) => {
+  assert.ok(
+    isDeepStrictEqual(current, verified) ||
+      isDeepStrictEqual(current, { ...verified, latest: version }),
+    "Unexpected concurrent promotion state"
+  );
+  return current;
+};
+
 export const submissionAttempt = (
   history: unknown,
   stepName: string,
-  current: number
+  current: number,
+  jobName: string
 ) => {
-  assert.ok(stepName);
+  assert.ok(stepName && jobName);
   const jobs = records(history)
     .flatMap((page) => records(page.jobs))
-    .filter((job) => job.name === "publish");
+    .filter((job) => job.name === jobName);
   assert.ok(Number.isSafeInteger(current) && current > 0);
   let submitted: number | undefined;
-  for (let attempt = 1; attempt < current; attempt += 1) {
-    const prior = jobs.filter((job) => job.run_attempt === attempt);
-    assert.equal(prior.length, 1, "Missing or duplicate publish job");
-    if (prior[0].conclusion !== "skipped") {
+  const attempts = jobs.map((job) => job.run_attempt);
+  assert.ok(
+    attempts.every(
+      (attempt) =>
+        typeof attempt === "number" &&
+        Number.isSafeInteger(attempt) &&
+        attempt > 0 &&
+        attempt <= current
+    ),
+    "Invalid publish job history"
+  );
+  assert.equal(
+    new Set(attempts).size,
+    attempts.length,
+    "Duplicate publish job"
+  );
+  const previous = jobs.filter(
+    (job) => typeof job.run_attempt === "number" && job.run_attempt < current
+  );
+  assert.ok(
+    current === 1 || previous.length > 0,
+    "Missing publish job history"
+  );
+  for (const prior of previous) {
+    const attempt = prior.run_attempt;
+    assert.ok(typeof attempt === "number");
+    const neverStarted =
+      prior.conclusion === "cancelled" &&
+      (prior.runner_id === null || prior.runner_id === 0) &&
+      Array.isArray(prior.steps) &&
+      prior.steps.length === 0;
+    if (prior.conclusion !== "skipped" && !neverStarted) {
       assert.ok(
         ["success", "failure", "cancelled", "timed_out"].some(
-          (value) => value === prior[0].conclusion
+          (value) => value === prior.conclusion
         ),
         "Unknown publish job result"
       );
-      const step = records(prior[0].steps).filter(
+      const step = records(prior.steps).filter(
         (entry) => entry.name === stepName
       );
       assert.equal(step.length, 1, "Unknown submission state");
