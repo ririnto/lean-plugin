@@ -28,6 +28,7 @@ permissions:
 concurrency:
   group: publish-lean-plugin
   cancel-in-progress: false
+  queue: max
 
 jobs:
   runtime-build:
@@ -278,11 +279,14 @@ jobs:
           SUBMIT_STEP: Submit tested package
         run: node .github/scripts/npm-release.ts plan < "$RUNNER_TEMP/jobs.json"
 
-  publish:
+  runtime-publish-preflight:
     needs: runtime-build
     if: >-
       !cancelled() && github.repository == 'ririnto/lean-plugin' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_runtime && ((inputs.checked_run == '' && needs.runtime-build.result == 'success') ||
        (inputs.checked_run != '' && needs.runtime-build.result == 'skipped'))
+    outputs:
+      dependencies: ${{ steps.archives.outputs.dependencies }}
+      integration: ${{ steps.archives.outputs.integration }}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     permissions:
@@ -320,6 +324,7 @@ jobs:
           path: ${{ runner.temp }}/runtimes
           digest-mismatch: error
       - name: Verify the complete runtime archives and publication metadata
+        id: archives
         env:
           PUBLISH_RUNTIME: "true"
           GH_TOKEN: ${{ github.token }}
@@ -327,10 +332,184 @@ jobs:
       - uses: actions/attest@v4
         with:
           subject-path: ${{ runner.temp }}/runtimes/runtime-*/*.tgz
-      - name: Publish missing runtimes and verify the complete set
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node .github/scripts/runtime-release.ts publish
+
+  publish-runtime-dependencies:
+    name: Publish runtime (${{ matrix.packageName }})
+    needs: runtime-publish-preflight
+    if: needs.runtime-publish-preflight.result == 'success'
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.runtime-publish-preflight.outputs.dependencies) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env: &runtime-package
+      RUNTIME_VERSION: ${{ inputs.runtime_version }}
+      RUNTIME_PACKAGE: ${{ matrix.packageName }}
+      EXPECTED_INTEGRITY: ${{ matrix.expected }}
+      PREVIOUS_STATE: ${{ toJSON(matrix.before) }}
+      SUBMIT_JOB: Publish runtime (${{ matrix.packageName }})
+      GH_TOKEN: ${{ github.token }}
+    steps: &submit-runtime
+      - &runtime-checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - &runtime-node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24.24.0"
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: "12.28.0"
+          cache: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.checked_run || github.run_id }}
+          path: ${{ runner.temp }}/checked
+          digest-mismatch: error
+      - name: Reconcile original package and previous submission attempts
+        id: plan
+        run: node .github/scripts/runtime-release.ts plan-submission
+      - name: Submit runtime package
+        if: steps.plan.outputs.submit == 'true'
+        run: node .github/scripts/runtime-release.ts submit
+
+  check-runtime-dependencies:
+    name: Check runtime (${{ matrix.packageName }})
+    needs: [runtime-publish-preflight, publish-runtime-dependencies]
+    if: needs.publish-runtime-dependencies.result == 'success'
+    permissions:
+      attestations: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.runtime-publish-preflight.outputs.dependencies) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env: *runtime-package
+    steps: &check-runtime
+      - *runtime-checkout
+      - *runtime-node
+      - run: node .github/scripts/runtime-release.ts check-module
+
+  publish-runtime-integration:
+    name: Publish runtime (${{ matrix.packageName }})
+    needs: [runtime-publish-preflight, check-runtime-dependencies]
+    if: needs.check-runtime-dependencies.result == 'success'
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.runtime-publish-preflight.outputs.integration) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env: *runtime-package
+    steps: *submit-runtime
+
+  check-runtime-integration:
+    name: Check runtime (${{ matrix.packageName }})
+    needs: [runtime-publish-preflight, publish-runtime-integration]
+    if: needs.publish-runtime-integration.result == 'success'
+    permissions:
+      attestations: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.runtime-publish-preflight.outputs.integration) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env: *runtime-package
+    steps: *check-runtime
+
+  promote-runtime-dependencies:
+    name: Promote runtime (${{ matrix.packageName }})
+    needs:
+      [
+        runtime-publish-preflight,
+        check-runtime-dependencies,
+        check-runtime-integration
+      ]
+    if: needs.check-runtime-dependencies.result == 'success' && needs.check-runtime-integration.result == 'success'
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.runtime-publish-preflight.outputs.dependencies) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env: *runtime-package
+    steps: &promote-runtime
+      - *runtime-checkout
+      - *runtime-node
+      - run: node .github/scripts/runtime-release.ts promote-module
+
+  check-runtime-dependency-promotion:
+    name: Check runtime promotion (${{ matrix.packageName }})
+    needs: [runtime-publish-preflight, promote-runtime-dependencies]
+    if: needs.promote-runtime-dependencies.result == 'success'
+    permissions:
+      attestations: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.runtime-publish-preflight.outputs.dependencies) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env: *runtime-package
+    steps: &check-promotion
+      - *runtime-checkout
+      - *runtime-node
+      - run: node .github/scripts/runtime-release.ts check-promotion
+
+  promote-runtime-integration:
+    name: Promote runtime (${{ matrix.packageName }})
+    needs: [runtime-publish-preflight, check-runtime-dependency-promotion]
+    if: needs.check-runtime-dependency-promotion.result == 'success'
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.runtime-publish-preflight.outputs.integration) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env: *runtime-package
+    steps: *promote-runtime
+
+  check-runtime-integration-promotion:
+    name: Check runtime promotion (${{ matrix.packageName }})
+    needs: [runtime-publish-preflight, promote-runtime-integration]
+    if: needs.promote-runtime-integration.result == 'success'
+    permissions:
+      attestations: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.runtime-publish-preflight.outputs.integration) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env: *runtime-package
+    steps: *check-promotion
 
   publish-cli:
     needs: [release, preflight]

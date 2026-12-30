@@ -41,6 +41,7 @@ import {
   record,
   registry,
   repository,
+  submissionAttempt,
   tagWaitMs,
   verifiedProvenance,
   waitFor
@@ -495,11 +496,11 @@ const checkSource = () => {
   );
 };
 
-const prepare = async (preflight: boolean) => {
+const prepare = async () => {
   checkMain();
   assert.ok(process.env.RUNNER_TEMP !== undefined);
   const root = path.join(process.env.RUNNER_TEMP, "runtimes");
-  const publishes = !preflight || process.env.PUBLISH_RUNTIME === "true";
+  const publishes = process.env.PUBLISH_RUNTIME === "true";
   if (publishes) {
     assert.equal(
       execFileSync("pnpm", ["--version"], {
@@ -550,35 +551,33 @@ const prepare = async (preflight: boolean) => {
       if (!("os" in target)) {
         modules[target.name] = expected;
       }
-      if (preflight) {
-        const packed: unknown = JSON.parse(
-          execFileSync(
-            publishes ? "pnpm" : "npm",
-            publishes
-              ? [...publishArgs(file), "--dry-run", "--json"]
-              : [
-                  "pack",
-                  "--dry-run",
-                  "--json",
-                  "--offline",
-                  "--ignore-scripts",
-                  file
-                ],
-            { cwd: folder, encoding: "utf-8" }
-          )
-        );
-        if (!publishes) {
-          assert.ok(Array.isArray(packed) && packed.length === 1);
-        }
-        const summary = record(Array.isArray(packed) ? packed[0] : packed);
-        assert.partialDeepStrictEqual(summary, {
-          name: target.name,
-          version: runtimeVersion,
-          size,
-          integrity: expected
-        });
-        console.log(JSON.stringify(summary));
+      const packed: unknown = JSON.parse(
+        execFileSync(
+          publishes ? "pnpm" : "npm",
+          publishes
+            ? [...publishArgs(file), "--dry-run", "--json"]
+            : [
+                "pack",
+                "--dry-run",
+                "--json",
+                "--offline",
+                "--ignore-scripts",
+                file
+              ],
+          { cwd: folder, encoding: "utf-8" }
+        )
+      );
+      if (!publishes) {
+        assert.ok(Array.isArray(packed) && packed.length === 1);
       }
+      const summary = record(Array.isArray(packed) ? packed[0] : packed);
+      assert.partialDeepStrictEqual(summary, {
+        name: target.name,
+        version: runtimeVersion,
+        size,
+        integrity: expected
+      });
+      console.log(JSON.stringify(summary));
       return { target, file, expected };
     }
   );
@@ -662,7 +661,8 @@ const readState = async (
     exists: boolean;
     history: string[];
   },
-  expected?: string
+  expected?: string,
+  allowPromotion = false
 ) => {
   const response = await get(`${registry}/${target.name.replace("/", "%2f")}`);
   assert.equal(response.status, 200, `Missing public package ${target.name}`);
@@ -680,7 +680,15 @@ const readState = async (
       metadata.versions = previous;
     }
   }
-  const { tags } = runtimeState(metadata, target, before?.tags);
+  const previousTags = before?.tags;
+  const tagsBefore =
+    allowPromotion &&
+    previousTags !== undefined &&
+    record(metadata["dist-tags"]).latest === runtimeVersion &&
+    previousTags.latest !== stubVersion
+      ? { ...previousTags, latest: runtimeVersion }
+      : previousTags;
+  const { tags } = runtimeState(metadata, target, tagsBefore);
   if (before !== undefined) {
     assert.ok(!before.exists || exists, "Published runtime disappeared");
     const replacedStub =
@@ -730,87 +738,208 @@ export const planRuntime = async (target: RuntimePackage, expected: string) => {
   );
 };
 
-const publish = async () => {
+type RuntimeState = Awaited<ReturnType<typeof planRuntime>>;
+
+const runtimeSelection = () => {
+  const target = [...commonPackages, ...leanPlatforms].find(
+    ({ name }) => name === process.env.RUNTIME_PACKAGE
+  );
+  assert.ok(target);
+  const expected = process.env.EXPECTED_INTEGRITY ?? "";
+  assert.match(expected, /^sha512-[A-Za-z0-9+/]{86}==$/u);
+  const raw = record(JSON.parse(process.env.PREVIOUS_STATE ?? ""));
+  assert.ok(typeof raw.exists === "boolean");
+  assert.ok(Array.isArray(raw.history));
+  const history: string[] = raw.history.map((entry: unknown) => {
+    assert.ok(typeof entry === "string");
+    return entry;
+  });
+  const before: RuntimeState = {
+    exists: raw.exists,
+    history,
+    tags: record(raw.tags)
+  };
+  assert.ok(process.env.RUNNER_TEMP !== undefined);
+  return {
+    target,
+    expected,
+    before,
+    file: path.join(process.env.RUNNER_TEMP, "checked", filename(target))
+  };
+};
+
+const checkPublisher = () => {
+  checkMain();
   assert.ok((process.env.ACTIONS_ID_TOKEN_REQUEST_URL ?? "") !== "");
   assert.ok((process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN ?? "") !== "");
   assert.equal(process.env.NODE_AUTH_TOKEN ?? "", "");
   assert.equal(process.env.NPM_TOKEN ?? "", "");
-  const artifacts = await prepare(false);
-  const plan = await Array.fromAsync(
-    artifacts,
-    async ({ target, file, expected }) => {
-      const state = await planRuntime(target, expected);
-      if (state.exists) {
-        assert.equal(await signedRuntime(target, expected), expected);
-      } else {
-        assert.equal(
-          process.env.GITHUB_RUN_ATTEMPT,
-          "1",
-          "Reconcile missing submissions before a new dispatch"
-        );
-        assert.notEqual(state.tags[tag], runtimeVersion);
-      }
-      return { target, file, expected, state };
-    }
+  assert.equal(
+    execFileSync("npm", ["--version"], { encoding: "utf-8" }).trim(),
+    "11.21.3"
   );
-  const [integration, ...dependencies] = plan;
-  assert.equal(integration.target.name, runtimePackage.name);
-  const ordered = [...dependencies, integration];
-  await Array.fromAsync(ordered, async ({ target, file, expected, state }) => {
-    if (!state.exists) {
-      assert.deepEqual(await planRuntime(target, expected), state);
-      checkMain();
-      execFileSync("pnpm", [...publishArgs(file), "--provenance"], {
-        cwd: path.dirname(file),
-        stdio: "inherit"
-      });
-      assert.equal(await signedRuntime(target, expected), expected);
-    }
+};
+
+const checkSelectedArchive = async (
+  selected: ReturnType<typeof runtimeSelection>
+) => {
+  const { file, target, expected } = selected;
+  const { size } = await stat(file);
+  checkPayloadSize(size, inspectArchive(file, target, "built"));
+  assert.equal(await integrity(file), expected);
+};
+
+const reconciledRuntimeState = async (
+  target: RuntimePackage,
+  expected: string,
+  before: RuntimeState
+) => await readState(target, before, expected, true);
+
+export const planRuntimeSubmission = async (
+  target: RuntimePackage,
+  expected: string,
+  before: RuntimeState,
+  history: unknown,
+  current: number,
+  jobName: string
+) => {
+  const attempt = submissionAttempt(
+    history,
+    "Submit runtime package",
+    current,
+    jobName
+  );
+  const state = await planRuntime(target, expected);
+  assert.deepEqual(
+    await reconciledRuntimeState(target, expected, before),
+    state
+  );
+  if (state.exists) {
+    return false;
+  }
+  assert.equal(
+    attempt,
+    current,
+    "Reconcile the previous runtime submission before retrying"
+  );
+  assert.deepEqual(state, before);
+  return true;
+};
+
+const planSubmission = async () => {
+  checkPublisher();
+  const selected = runtimeSelection();
+  await checkSelectedArchive(selected);
+  const { target, expected, before } = selected;
+  const history: unknown = JSON.parse(
+    execFileSync(
+      "gh",
+      [
+        "api",
+        "--paginate",
+        "--slurp",
+        `repos/${repo}/actions/runs/${process.env.GITHUB_RUN_ID}/jobs?filter=all&per_page=100`
+      ],
+      { encoding: "utf-8" }
+    )
+  );
+  const submit = await planRuntimeSubmission(
+    target,
+    expected,
+    before,
+    history,
+    Number(process.env.GITHUB_RUN_ATTEMPT),
+    process.env.SUBMIT_JOB ?? ""
+  );
+  assert.ok(process.env.GITHUB_OUTPUT !== undefined);
+  await appendFile(process.env.GITHUB_OUTPUT, `submit=${submit}\n`);
+};
+
+const submitRuntime = async () => {
+  checkPublisher();
+  const { target, expected, before, file } = runtimeSelection();
+  assert.deepEqual(await planRuntime(target, expected), before);
+  assert.equal(before.exists, false);
+  assert.equal(
+    execFileSync("pnpm", ["--version"], {
+      cwd: path.dirname(file),
+      encoding: "utf-8"
+    }).trim(),
+    "12.28.0"
+  );
+  checkMain();
+  execFileSync("pnpm", [...publishArgs(file), "--provenance"], {
+    cwd: path.dirname(file),
+    stdio: "inherit"
   });
-  await Array.fromAsync(ordered, async ({ target, state, expected }) => {
-    const current = await waitFor<Record<string, unknown>>(
-      `${target.name} ${tag}`,
+};
+
+const checkModule = async () => {
+  const { target, expected, before } = runtimeSelection();
+  assert.equal(await signedRuntime(target, expected), expected);
+  await waitFor(
+    target.name,
+    async () => {
+      const state = await reconciledRuntimeState(target, expected, before);
+      return state.tags[tag] === runtimeVersion
+        ? (true as const)
+        : "waiting for Lean tag";
+    },
+    tagWaitMs
+  );
+};
+
+const promoteModule = async () => {
+  checkPublisher();
+  const { target, expected, before } = runtimeSelection();
+  const { tags: current } = await reconciledRuntimeState(
+    target,
+    expected,
+    before
+  );
+  assert.equal(current[tag], runtimeVersion);
+  if (current.latest !== runtimeVersion) {
+    checkMain();
+    execFileSync(
+      "npm",
+      [
+        "dist-tag",
+        "add",
+        `${target.name}@${runtimeVersion}`,
+        "latest",
+        "--fetch-retries=0",
+        `--registry=${registry}`
+      ],
+      { stdio: "inherit" }
+    );
+    await waitFor(
+      target.name,
       async () => {
-        const { tags: updated } = await readState(target, state, expected);
-        return updated[tag] === runtimeVersion
-          ? updated
-          : "waiting for Lean tag";
+        const { tags: updated } = await reconciledRuntimeState(
+          target,
+          expected,
+          before
+        );
+        if (updated.latest !== runtimeVersion) {
+          assert.deepEqual(updated, current);
+          return "waiting for latest";
+        }
+        assert.deepEqual(updated, { ...current, latest: runtimeVersion });
+        return true as const;
       },
       tagWaitMs
     );
-    if (current.latest !== runtimeVersion) {
-      checkMain();
-      execFileSync(
-        "npm",
-        [
-          "dist-tag",
-          "add",
-          `${target.name}@${runtimeVersion}`,
-          "latest",
-          "--fetch-retries=0",
-          `--registry=${registry}`
-        ],
-        { stdio: "inherit" }
-      );
-      await waitFor(
-        target.name,
-        async () => {
-          const { tags: updated } = await readState(
-            target,
-            undefined,
-            expected
-          );
-          if (updated.latest !== runtimeVersion) {
-            assert.deepEqual(updated, current);
-            return "waiting for latest";
-          }
-          assert.deepEqual(updated, { ...current, latest: runtimeVersion });
-          return true as const;
-        },
-        tagWaitMs
-      );
-    }
-  });
+  }
+};
+
+export const checkRuntimePromotion = async (
+  target: RuntimePackage,
+  expected: string,
+  before: RuntimeState
+) => {
+  const { tags } = await reconciledRuntimeState(target, expected, before);
+  assert.equal(tags[tag], runtimeVersion);
+  assert.equal(tags.latest, runtimeVersion);
 };
 
 const subject = (
@@ -833,7 +962,7 @@ if (import.meta.main) {
       break;
     }
     case "prepare": {
-      const artifacts = await prepare(true);
+      const artifacts = await prepare();
       const [modules] = artifacts;
       assert.equal(modules.target.name, runtimePackage.name);
       assert.ok(process.env.GITHUB_OUTPUT !== undefined);
@@ -846,6 +975,28 @@ if (import.meta.main) {
           path.basename(path.dirname(file))
         )
       );
+      if (process.env.PUBLISH_RUNTIME === "true") {
+        const packages = await Array.fromAsync(
+          artifacts,
+          async ({ target, file, expected }) => {
+            const before = await planRuntime(target, expected);
+            if (before.exists) {
+              assert.equal(await signedRuntime(target, expected), expected);
+            }
+            return {
+              packageName: target.name,
+              artifact: path.basename(path.dirname(file)),
+              expected,
+              before
+            };
+          }
+        );
+        const [integration, ...dependencies] = packages;
+        await appendFile(
+          process.env.GITHUB_OUTPUT,
+          `dependencies=${JSON.stringify(dependencies)}\nintegration=${JSON.stringify([integration])}\n`
+        );
+      }
       if (process.env.PUBLISH_RUNTIME === "false") {
         assert.ok(process.env.RUNNER_TEMP !== undefined);
         const folder = path.join(process.env.RUNNER_TEMP, "clients");
@@ -876,8 +1027,25 @@ if (import.meta.main) {
       );
       break;
     }
-    case "publish": {
-      await publish();
+    case "plan-submission": {
+      await planSubmission();
+      break;
+    }
+    case "submit": {
+      await submitRuntime();
+      break;
+    }
+    case "check-module": {
+      await checkModule();
+      break;
+    }
+    case "promote-module": {
+      await promoteModule();
+      break;
+    }
+    case "check-promotion": {
+      const { target, expected, before } = runtimeSelection();
+      await checkRuntimePromotion(target, expected, before);
       break;
     }
     case "check": {
@@ -901,7 +1069,9 @@ if (import.meta.main) {
       break;
     }
     default: {
-      throw new Error("Expected source, prepare, publish, or check");
+      throw new Error(
+        "Expected source, prepare, plan-submission, submit, check-module, promote-module, check-promotion, or check"
+      );
     }
   }
 }
