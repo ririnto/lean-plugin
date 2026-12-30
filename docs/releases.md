@@ -3,7 +3,7 @@
 Use the [Publish workflow](../.github/workflows/publish.yaml) for packages
 with a trusted publisher. [Update the runtime](#update-the-runtime) with a
 manual run, then [release the clients](#update-the-cli-and-mcp-server) with
-a Git tag. The Linux `publish` job handles npm writes for both routes using
+a Git tag. Linux publishing and promotion jobs handle npm writes using
 GitHub Actions OIDC.
 
 ## Prepare a new package name
@@ -141,11 +141,12 @@ bun scripts/pack-main.ts /tmp/lean-plugin-mcp.tgz /tmp/lean-plugin-cli.tgz /tmp/
 4. All four platform jobs verify the existing published runtime. The publisher
    checks job history as evidence and compares the three tarballs from
    `linux-proof`'s `lean-plugin-clients` artifact with a clean pack of the tag.
-   The `publish` job submits only the matching packages under the permanent
-   Lean tag. It verifies their contents, dependencies, signatures and submitting
-   workflow before moving `latest`. It verifies both exact scoped dependencies
-   before publishing or promoting the integrated package. An unchanged dependency
-   must match the tested archive and carry provenance from its earlier release.
+   CLI and MCP can be submitted, checked and promoted independently under the
+   permanent Lean tag. The read-only check verifies contents, dependencies,
+   signatures and the submitting workflow before promotion moves `latest`.
+   Integrated publication and promotion wait for both exact scoped dependencies.
+   An unchanged dependency must match the tested archive and carry provenance
+   from its earlier release. A check retry never submits a package.
    npm makes each version and tag update visible separately.
 
 ## Refresh the Glama listing
