@@ -20,7 +20,9 @@ import {
   checkRun,
   checkRuntimeJobs,
   checkRuntimeManifest,
+  checkRuntimePromotion,
   planRuntime,
+  planRuntimeSubmission,
   installRuntime,
   runtimeArchive,
   runtimeState
@@ -1118,4 +1120,121 @@ await test("runtime publication requires current successful evidence for all fou
     "17",
     true
   );
+});
+
+await test("runtime submission retries only its own unstarted job and reconciles a lost receipt", async (context) => {
+  const jobName = `Publish runtime (${part.name})`;
+  let current: {
+    name: string;
+    versions: Record<string, unknown>;
+    "dist-tags": Record<string, string>;
+  } = stub;
+  context.mock.method(globalThis, "fetch", (url: string) => {
+    if (url === exact) {
+      return Object.hasOwn(current.versions, runtimeVersion)
+        ? Response.json(published)
+        : Response.json(`version not found: ${runtimeVersion}`, {
+            status: 404
+          });
+    }
+    assert.equal(url, metadata);
+    return Response.json(current);
+  });
+  const before = await planRuntime(part, integrity);
+  const unstarted = {
+    name: jobName,
+    run_attempt: 1,
+    conclusion: "cancelled",
+    runner_id: null,
+    steps: []
+  };
+  const started = {
+    ...unstarted,
+    runner_id: 123,
+    conclusion: "failure",
+    steps: [{ name: "Submit runtime package", conclusion: "failure" }]
+  };
+  const history = (job: unknown) => [
+    {
+      jobs: [
+        job,
+        { ...started, name: `Publish runtime (${runtimeParts[1].name})` }
+      ]
+    }
+  ];
+  assert.equal(
+    await planRuntimeSubmission(
+      part,
+      integrity,
+      before,
+      [{ jobs: [] }],
+      1,
+      jobName
+    ),
+    true
+  );
+  assert.equal(
+    await planRuntimeSubmission(
+      part,
+      integrity,
+      before,
+      history(unstarted),
+      2,
+      jobName
+    ),
+    true
+  );
+  await assert.rejects(
+    planRuntimeSubmission(
+      part,
+      integrity,
+      before,
+      history(started),
+      2,
+      jobName
+    ),
+    /Reconcile the previous runtime submission/u
+  );
+  current = {
+    ...stub,
+    versions: { ...stub.versions, [runtimeVersion]: published },
+    "dist-tags": { ...stub["dist-tags"], ...releaseTags }
+  };
+  assert.equal(
+    await planRuntimeSubmission(
+      part,
+      integrity,
+      before,
+      history(started),
+      2,
+      jobName
+    ),
+    false
+  );
+});
+
+await test("runtime promotion readback accepts the exact advanced latest and rejects alias drift", async (context) => {
+  const versions = { ...priorRelease.versions, [runtimeVersion]: published };
+  let tags: Record<string, string> = {
+    ...priorRelease["dist-tags"],
+    ...releaseTags,
+    latest: runtimeVersion
+  };
+  context.mock.method(globalThis, "fetch", (url: string) => {
+    assert.equal(url, metadata);
+    return Response.json({ name: part.name, versions, "dist-tags": tags });
+  });
+  const before = {
+    tags: priorRelease["dist-tags"],
+    exists: false,
+    history: [priorVersion]
+  };
+  await checkRuntimePromotion(part, integrity, before);
+  tags = { ...tags, next: runtimeVersion };
+  await assert.rejects(
+    checkRuntimePromotion(part, integrity, before),
+    /Unexpected concurrent tag change/u
+  );
+  tags = { ...priorRelease["dist-tags"], ...releaseTags };
+  await assert.rejects(checkRuntimePromotion(part, integrity, before));
 });

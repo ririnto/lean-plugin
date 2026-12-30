@@ -99,10 +99,11 @@ revision
 such as `4.38.0-rc2.1`.
 
 Set `checked_run` to the successful Check run on the current main commit,
-enter the exact `runtime_version` and select `publish_runtime`. A single
-job checks the complete set, publishes both module packages, the four
-native packages and the runtime in sequence, then verifies their public
-bytes and provenance before promoting `latest`.
+enter the exact `runtime_version` and select `publish_runtime`.
+The workflow verifies the complete archive set before submission.
+Module and native packages submit and check independently.
+The integrated runtime waits for their public bytes and provenance to pass.
+Promotion and its read-only check follow the same dependency order.
 
 If npm has only a registration stub under `latest`, the workflow accepts
 that initial state. npm may replace the stub on the first direct publish
@@ -181,9 +182,9 @@ When macOS succeeds, the publisher still checks the `linux-proof` upload from
 its earlier successful attempt of that run. Artifacts from other runs or
 commits cannot supply that evidence.
 
-For later runtime releases, reconcile each submission before dispatching
-again with the same Check run. The workflow skips exact published versions
-and stops on a mismatch or newer version. For the CLI and MCP server,
-rerun failed jobs in the original run. The workflow verifies the CLI before
-submitting the MCP server. If the outcome of a submission is uncertain,
-verify the original bytes and provenance before continuing.
+For later runtime and client releases, rerun failed jobs in the original run.
+A check retry never submits a package.
+An unstarted submission may retry against the original checked archive.
+If a submission may have reached npm, reconcile its public bytes and
+provenance before dispatching again.
+The workflow skips exact published versions and stops on a mismatch or newer version.
