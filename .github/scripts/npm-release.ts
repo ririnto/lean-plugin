@@ -249,7 +249,7 @@ const check = async () => {
 };
 
 const checkDependency = async () => {
-  assert.ok(scopedClients.some((client) => client === name));
+  assert.ok(scopedClients.includes(name));
   const priorTag = version
     .slice(leanBaseVersion.length + 1)
     .replace(/\.(?=\d+$)/u, "-");

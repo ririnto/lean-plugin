@@ -278,7 +278,7 @@ const checkLatest = (
   name: string
 ) => {
   if (tags.latest === undefined) {
-    assert.ok(clients.some((client) => client === name));
+    assert.ok(clients.includes(name));
     assert.deepEqual(tags, {
       [toolsTag]: integrity === undefined ? previewVersion : version
     });
@@ -423,9 +423,10 @@ export const submissionAttempt = (
       prior.steps.length === 0;
     if (prior.conclusion !== "skipped" && !neverStarted) {
       assert.ok(
-        ["success", "failure", "cancelled", "timed_out"].some(
-          (value) => value === prior.conclusion
-        ),
+        typeof prior.conclusion === "string" &&
+          ["success", "failure", "cancelled", "timed_out"].includes(
+            prior.conclusion
+          ),
         "Unknown publish job result"
       );
       const step = records(prior.steps).filter(
@@ -434,9 +435,8 @@ export const submissionAttempt = (
       assert.equal(step.length, 1, "Unknown submission state");
       if (step[0].conclusion !== "skipped") {
         assert.ok(
-          ["success", "failure", "cancelled"].some(
-            (value) => value === step[0].conclusion
-          ),
+          typeof step[0].conclusion === "string" &&
+            ["success", "failure", "cancelled"].includes(step[0].conclusion),
           "Unknown submission result"
         );
         assert.equal(submitted, undefined, "Multiple submission attempts");
@@ -509,7 +509,7 @@ export const checkProvenance = (
   name: string,
   source: "main" | "tag" = "tag"
 ) => {
-  assert.ok(clients.some((client) => client === name));
+  assert.ok(clients.includes(name));
   const version =
     source === "main" ? clientVersion(name) : releaseVersion(tag).version;
   const ref = source === "main" ? "refs/heads/main" : `refs/tags/${tag}`;
