@@ -80,11 +80,6 @@ await test(
       encoding: "utf-8"
     }).trim();
     assert.match(commit, /^[0-9a-f]{40}$/u);
-    const readme = await readFile(path.join(installed, "README.md"), "utf-8");
-    assert.ok(
-      readme.includes(`https://github.com/leanprover/skills/tree/${commit}`),
-      "The packaged README must cite the commit recorded in the skill archive."
-    );
     const archiveFile = (entry: string) =>
       execFileSync("tar", ["-xOzf", "-", entry], {
         input: archive,

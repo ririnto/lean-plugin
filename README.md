@@ -350,9 +350,9 @@ set `LEAN_SYSROOT` to the absolute path of the
   `rejects a proof with sorry` both passed rather than skipped.
 
 [editor]: https://marketplace.visualstudio.com/items?itemName=leanprover.lean4
-[plugin-cwd]: https://github.com/openai/codex/blob/753549cc325cec9b21b912e761f3fb96505b57e9/codex-rs/codex-mcp/src/agent_plugin_config.rs#L217-L230
+[plugin-cwd]: https://github.com/openai/codex/blob/main/codex-rs/codex-mcp/src/agent_plugin_config.rs
 [release]: https://github.com/leanprover/lean4/releases/tag/v4.38.0-rc2
 [seatbelt]: https://github.com/leanprover/lean4/pull/16739
-[skills]: https://github.com/leanprover/skills/tree/7d3da0282e7b724b07620e45cf212f2e05e19334
+[skills]: https://github.com/leanprover/skills
 [stable-check]: https://github.com/leanprover/lean4/blob/v4.37.0/src/lake/Lake/CLI/Check.lean#L898-L915
 [system-ca]: https://nodejs.org/docs/latest-v24.x/api/cli.html#node_use_system_ca1

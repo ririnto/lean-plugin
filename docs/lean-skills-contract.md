@@ -1,7 +1,7 @@
 # Lean skill interfaces
 
-The bundled guides match
-[`leanprover/skills` at `7d3da0282e7b724b07620e45cf212f2e05e19334`](https://github.com/leanprover/skills/tree/7d3da0282e7b724b07620e45cf212f2e05e19334/skills).
+The bundled guides come from [`leanprover/skills`](https://github.com/leanprover/skills).
+Read the archived source revision with the command in [Update the bundled Lean skills](update-lean-skills.md).
 Their commands run on trusted projects with the caller's permissions.
 The installed `lean` and `lake` commands use this package's pinned toolchain.
 They do not install alternate toolchains, external repositories, executables,
