@@ -10,3 +10,9 @@ git -C "$UPSTREAM_CLONE" archive --format=tar.gz --prefix=lean-skills/ \
 ```
 
 Check for new license notices or supporting files required by the guides.
+
+Read the source revision from the archive itself:
+
+```sh
+gzip -dc assets/lean-skills.tar.gz | git get-tar-commit-id
+```
